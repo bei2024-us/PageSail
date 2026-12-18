@@ -2,9 +2,11 @@
 
 部署资产以腾讯云实际导出包为基线。历史服务器 build、上线、冒烟测试及证书模拟续期见 [05 实施与验收报告](../docs/deployment/05_后端部署实施与验收报告.md)。本次仓库整理对配置、路径和授权 SQL 做离线静态核对。
 
+播客功能的模型、私有桶和第 016 号迁移配置见[播客部署说明](podcast-service/README.md)。
+
 ## 构建和启动容器
 
-1. 新环境应对团队指定的 Supabase 项目按顺序应用 [001–013 迁移](../backend/migrations/)，再由数据库维护者核对并视实际权限执行 [service_role 授权 SQL](supabase/grant-service-role.sql)。已有环境先核对迁移历史、权限和数据备份。服务端高权限 Key 只供后端。
+1. 新环境应对团队指定的 Supabase 项目按顺序应用 [001–016 迁移](../backend/migrations/)，再由数据库维护者核对并视实际权限执行 [service_role 授权 SQL](supabase/grant-service-role.sql)。已有环境先核对迁移历史、权限和数据备份。服务端高权限 Key 只供后端。
 2. 在仓库根创建 Docker 专用环境文件。通过授权渠道填入 Supabase URL、服务端 Key 及所需供应商凭据。
 3. 使用 Docker Compose v2 从源码构建镜像。在已有部署上，先确认原 Compose 项目名和数据卷，规划好变更窗口。
 

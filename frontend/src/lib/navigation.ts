@@ -22,16 +22,17 @@ type TransitionParams = {
 };
 
 type RootNavState = { readverse: true; kind: 'root' };
-type ViewNavState = { readverse: true; kind: 'view'; view: AppView };
+type ViewNavState = { readverse: true; kind: 'view'; view: AppView; from?: AppView };
 
 export type ReadVerseNavState = RootNavState | ViewNavState;
 
 const ROOT_NAV_STATE: RootNavState = { readverse: true, kind: 'root' };
 
 export const getRootNavState = () => ROOT_NAV_STATE;
-export const getViewNavState = (view: AppView): ViewNavState => ({
+export const getViewNavState = (view: AppView, from?: AppView): ViewNavState => ({
   readverse: true,
   kind: 'view',
+  from,
   view,
 });
 

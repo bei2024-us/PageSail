@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from app.core.db import get_supabase_client
+from app.core.config import settings
+from app.utils.oss_client import playback_url
 from app.core.deps import get_device_uuid
 from app.core.errors import internal_error
 from app.core.rate_limit import enforce_paid_rate_limit
@@ -33,7 +35,7 @@ from app.services.background_job_service import (
 )
 from app.services.object_deletion_service import enqueue_pending_object_deletion_from_public_url
 from app.services.prompt_safety import looks_like_prompt_injection, sanitize_untrusted_audio_text
-from app.services.tts_service import synthesize_podcast_to_oss
+from app.services.tts_service import synthesize_measured_podcast, synthesize_podcast_to_oss
 from app.utils.oss_client import delete_file_by_public_url
 
 router = APIRouter(prefix="/api/v1/mind-sync", tags=["Mind Sync"])
@@ -210,6 +212,7 @@ def _recover_stale_mind_sync_jobs(
                 metadata.get("tts_voice"),
                 metadata.get("speech_rate"),
                 job_id,
+                *([metadata["hosts"]] if metadata.get("hosts") else []),
             )
             recovered.add(archive_id)
         except Exception:
@@ -378,7 +381,7 @@ def _build_theme_and_script(docs: list[dict], force_regenerate: bool) -> tuple[s
             "阅读空窗期回顾（0篇）",
             "\n".join(
                 [
-                    "主持人A：欢迎来到知境ReadVerse。",
+                    "主持人A：欢迎收听页航 PageSail 的思想织锦。",
                     "主持人B：你最近还没有新增阅读记录。",
                     "主持人A：建议先导入一篇长文，我们会在下一期生成真正的思想织锦。",
                 ]
@@ -417,7 +420,7 @@ def _build_theme_and_script(docs: list[dict], force_regenerate: bool) -> tuple[s
 
     script_text = "\n".join(
         [
-            "主持人A：欢迎来到知境ReadVerse，本期进入你的思想织锦回顾。",
+            "主持人A：欢迎收听页航 PageSail 的思想织锦。",
             f"主持人B：我们聚合了最近的{doc_count}篇阅读，主题聚焦在{keywords[0]}、{keywords[1]}与{keywords[2]}。",
             f"主持人A：高频出现的文章包括：{title_line}。",
             f"主持人B：关键洞察可以浓缩为：{highlight_line}。",
@@ -436,10 +439,11 @@ def _to_trigger_response(item: dict) -> MindSyncTriggerResponse:
         device_uuid=item["device_uuid"],
         theme=item["theme"],
         status=item["status"],
-        audio_url=item["audio_url"],
+        audio_url=playback_url(item["audio_url"], item["device_uuid"]),
         script_text=item.get("script_text", ""),
         error_code=item.get("error_code"),
         error_message=item.get("error_message"),
+        transcript=item.get("transcript") or [],
         source_doc_ids=source_doc_ids,
         created_at=item["created_at"],
     )
@@ -453,10 +457,11 @@ def _to_latest_response(item: dict) -> MindSyncLatestResponse:
         device_uuid=item["device_uuid"],
         theme=item["theme"],
         status=item["status"],
-        audio_url=item["audio_url"],
+        audio_url=playback_url(item["audio_url"], item["device_uuid"]),
         script_text=item.get("script_text", ""),
         error_code=item.get("error_code"),
         error_message=item.get("error_message"),
+        transcript=item.get("transcript") or [],
         source_doc_ids=source_doc_ids,
         progress_sec=item.get("progress_sec", 0),
         duration_sec=item.get("duration_sec", 0),
@@ -471,6 +476,7 @@ def _generate_audio_and_update_archive(
     tts_voice: str | None = None,
     speech_rate: str | None = None,
     background_job_id: str | None = None,
+    hosts: list[str] | None = None,
 ) -> None:
     """Background worker: generate audio then update pending archive status."""
     client = scoped_client(get_supabase_client(), device_uuid)
@@ -482,16 +488,18 @@ def _generate_audio_and_update_archive(
         resource_id=archive_id,
     )
     try:
-        audio_url = synthesize_podcast_to_oss(
-            script_text=script_text,
-            device_uuid=device_uuid,
-            vcn=tts_voice,
-            speech_rate=speech_rate,
-        )
+        measured = {}
+        if hosts:
+            audio_url, lines = synthesize_measured_podcast(script_text, device_uuid, hosts, speech_rate)
+            measured = {"transcript": lines, "duration_sec": round(lines[-1]["endTime"])}
+        else:
+            audio_url = synthesize_podcast_to_oss(script_text=script_text, device_uuid=device_uuid,
+                                                  vcn=tts_voice, speech_rate=speech_rate)
         (
             client.table("mind_sync_archives")
             .update(
                 {
+                    **measured,
                     "audio_url": audio_url,
                     "status": "ready",
                     "error_code": None,
@@ -671,6 +679,7 @@ def _create_mind_sync_archive(
     tts_voice: str | None,
     speech_rate: str | None,
     trigger_source: str,
+    hosts: list[str] | None = None,
 ) -> MindSyncTriggerResponse:
     source_doc_ids = [str(item["id"]) for item in docs]
     theme, script_text = _build_theme_and_script(docs, force_regenerate)
@@ -708,6 +717,7 @@ def _create_mind_sync_archive(
             "theme": theme,
             "source_doc_ids": source_doc_ids,
             "trigger_source": trigger_source,
+            "hosts": hosts,
             "tts_voice": tts_voice,
             "speech_rate": speech_rate,
         },
@@ -720,6 +730,7 @@ def _create_mind_sync_archive(
         tts_voice,
         speech_rate,
         background_job_id,
+        *([hosts] if hosts else []),
     )
     return _to_trigger_response(created)
 
@@ -738,7 +749,16 @@ async def trigger_mind_sync(
         existing_pending = _fetch_pending_mind_sync_archive(client, device_uuid)
         if existing_pending:
             return _to_trigger_response(existing_pending)
-        docs = _fetch_recent_mind_sync_documents(client, device_uuid, 5)
+        if payload.source_doc_ids is None:
+            docs = _fetch_recent_mind_sync_documents(client, device_uuid, 5)
+        else:
+            source_ids = [str(value) for value in payload.source_doc_ids]
+            docs = (client.table("documents").select("id,title,raw_content,created_at")
+                    .in_("id", source_ids).execute().data or []) if source_ids else []
+            by_id = {str(row["id"]): row for row in docs}
+            if any(doc_id not in by_id for doc_id in source_ids):
+                raise HTTPException(status_code=404, detail="本期来源文档未同步到当前设备的业务账户")
+            docs = [by_id[doc_id] for doc_id in source_ids]
         return _create_mind_sync_archive(
             client=client,
             device_uuid=device_uuid,
@@ -748,6 +768,7 @@ async def trigger_mind_sync(
             tts_voice=payload.tts_voice,
             speech_rate=payload.speech_rate,
             trigger_source="manual",
+            hosts=[payload.host_a or settings.qwen_tts_voice_a, payload.host_b or settings.qwen_tts_voice_b] if payload.host_a or payload.host_b else None,
         )
     except HTTPException:
         raise
@@ -859,6 +880,7 @@ async def auto_trigger_mind_sync_if_needed(
             tts_voice=None,
             speech_rate="normal",
             trigger_source="auto",
+            hosts=[payload.host_a or settings.qwen_tts_voice_a, payload.host_b or settings.qwen_tts_voice_b] if payload.host_a or payload.host_b else None,
         )
         return MindSyncAutoTriggerResponse(
             status="triggered",
@@ -887,7 +909,7 @@ async def get_latest_mind_sync(
         _reap_stale_pending(client, device_uuid, background_tasks=background_tasks)
         result = (
             client.table("mind_sync_archives")
-            .select("id, device_uuid, theme, status, audio_url, script_text, error_code, error_message, source_doc_ids, progress_sec, duration_sec, created_at")
+            .select("id, device_uuid, theme, status, audio_url, script_text, error_code, error_message, source_doc_ids, transcript, progress_sec, duration_sec, created_at")
             .eq("device_uuid", device_uuid)
             .order("created_at", desc=True)
             .limit(1)
@@ -916,7 +938,7 @@ async def list_mind_sync_archives(
         _reap_stale_pending(client, device_uuid, background_tasks=background_tasks)
         result = (
             client.table("mind_sync_archives")
-            .select("id, device_uuid, theme, status, audio_url, script_text, error_code, error_message, source_doc_ids, progress_sec, duration_sec, created_at")
+            .select("id, device_uuid, theme, status, audio_url, script_text, error_code, error_message, source_doc_ids, transcript, progress_sec, duration_sec, created_at")
             .eq("device_uuid", device_uuid)
             .order("created_at", desc=True)
             .range(offset, offset + limit - 1)
@@ -1028,6 +1050,7 @@ async def retry_mind_sync_archive(
             # CAS：状态已不是 failed（多为另一并发 retry 抢先翻成 pending）→ 不重复派发。
             raise HTTPException(status_code=409, detail="Archive not in retryable state")
 
+        hosts = ([payload.host_a or settings.qwen_tts_voice_a, payload.host_b or settings.qwen_tts_voice_b] if payload.host_a or payload.host_b else None) if payload else None
         background_job_id = create_background_job(
             client=client,
             device_uuid=device_uuid,
@@ -1037,6 +1060,7 @@ async def retry_mind_sync_archive(
                 "theme": archive.get("theme"),
                 "source_doc_ids": archive.get("source_doc_ids") or [],
                 "retry": True,
+                "hosts": hosts,
                 "tts_voice": payload.tts_voice if payload else None,
                 "speech_rate": payload.speech_rate if payload else None,
             },
@@ -1049,6 +1073,7 @@ async def retry_mind_sync_archive(
             payload.tts_voice if payload else None,
             payload.speech_rate if payload else None,
             background_job_id,
+            *([hosts] if hosts else []),
         )
         return _to_trigger_response(updated[0])
     except HTTPException:

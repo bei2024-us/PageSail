@@ -60,7 +60,7 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
     try {
       await removeCachedAudio(record.kind, record.ownerId);
       await refreshRecords();
-      setAudioActionMessage(`已删除《${record.title}》的本地音频缓存；云端播客仍保留，下次播放会按需重新下载。`);
+      setAudioActionMessage(`已删除《${record.title}》的本地音频缓存。`);
     } finally {
       setIsAudioActionLoading(false);
     }
@@ -139,7 +139,7 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
             </button>
           </div>
 
-          <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <div className="audio-stats mt-4 grid gap-3 md:grid-cols-3">
             <div className={cn('rounded-2xl border p-4', isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-[#FAFAFC]')}>
               <div className={cn('text-[12px] uppercase tracking-[0.14em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>缓存条数</div>
               <div className={cn('mt-2 text-base font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
@@ -154,7 +154,7 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
             </div>
             <div className={cn('rounded-2xl border p-4', isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-[#FAFAFC]')}>
               <div className={cn('text-[12px] uppercase tracking-[0.14em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>最近更新</div>
-              <div className={cn('mt-2 text-base font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+              <div className={cn('audio-updated mt-2 text-base font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
                 {formatDateTime(audioRecords[0]?.cachedAt)}
               </div>
             </div>
@@ -182,7 +182,7 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
                 >
                   <div className="min-w-0">
                     <div className={cn('text-[11px] uppercase tracking-[0.18em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
-                      {resolveAudioKindLabel(record.kind)}
+                      {record.ownerId.startsWith('tts-cloud:') ? '电脑百炼 · OSS' : record.ownerId.startsWith('tts-mock:') ? '电脑替身 · 测试' : resolveAudioKindLabel(record.kind)}
                     </div>
                     <div className={cn('mt-1 truncate text-base font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
                       {record.title}

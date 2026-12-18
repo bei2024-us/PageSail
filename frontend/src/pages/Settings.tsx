@@ -1,5 +1,6 @@
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, BookOpen, Headphones, MessageCircle, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowLeft, BookOpen, Play, Square, Headphones, MessageCircle, RotateCcw, Sparkles } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -12,7 +13,8 @@ import {
   type ReadingWidth,
 } from '../lib/readingPreferences';
 import { ANSWER_LENGTH_OPTIONS, EVIDENCE_DENSITY_OPTIONS } from '../lib/readerQaPreferences';
-import { TTS_SPEECH_RATE_OPTIONS, TTS_VOICE_OPTIONS } from '../lib/ttsPreferences';
+import { PodcastPicker, VoiceLabel, speedOptions } from '../components/PodcastPicker';
+import { DEFAULT_TTS_PREFERENCES, podcastVoices } from '../lib/ttsPreferences';
 
 type SettingsSectionMeta = {
   key: string;
@@ -46,8 +48,35 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     resetReaderQaPreferences,
     ttsPreferences,
     updateTtsPreferences,
-    resetTtsPreferences,
   } = useAppStore();
+  const preview = useRef<HTMLAudioElement | null>(null);
+  const [playingPreview, setPlayingPreview] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  useEffect(() => () => { preview.current?.pause(); }, []);
+  useEffect(() => {
+    if (preview.current) preview.current.playbackRate = ttsPreferences.playbackRate;
+  }, [ttsPreferences.playbackRate]);
+  function stopPreview() {
+    preview.current?.pause();
+    preview.current = null;
+    setPlayingPreview('');
+    setPreviewError('');
+  }
+  async function playPreview(host: string, voice: string) {
+    const wasPlaying = host === playingPreview;
+    stopPreview();
+    if (wasPlaying) return;
+    useAppStore.getState().pausePlayback();
+    const audio = new Audio(import.meta.env.BASE_URL + 'voice-previews/' + encodeURIComponent(voice) + '.mp3');
+    audio.defaultPlaybackRate = ttsPreferences.playbackRate;
+    audio.playbackRate = ttsPreferences.playbackRate;
+    audio.preservesPitch = true;
+    preview.current = audio;
+    setPlayingPreview(host);
+    audio.onended = () => { if (preview.current === audio) stopPreview(); };
+    try { await audio.play(); }
+    catch { if (preview.current === audio) { stopPreview(); setPreviewError('此版本尚未包含该音色的试听。'); } }
+  }
   const isDarkMode = theme === 'dark';
 
   const segmentClass = (active: boolean) =>
@@ -318,85 +347,80 @@ export default function Settings({ onBack }: { onBack: () => void }) {
 
         <section
           className={cn(
-            'rounded-[28px] border p-5 backdrop-blur-xl',
+            'rounded-[28px] border p-6 backdrop-blur-xl',
             isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
           )}
         >
-          <div className="flex items-start justify-between">
+          <div className="flex items-start gap-3">
             <div>
               <p className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
                 TTS & Podcast
               </p>
-              <h2 className={cn('mt-2 text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+              <h2 className={cn('mt-1 text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
                 朗读与播客
               </h2>
               <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
-                语速和音色只影响之后新生成的单篇播客与思想织锦，已生成音频保持原样。
+                选择两位主持人的音色，用于新生成的伴读和思想织锦。
               </p>
             </div>
             <div
               className={cn(
-                'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
+                'order-first flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl',
                 isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
               )}
             >
-              <Headphones className="h-5 w-5" />
+              <Headphones size={18} />
             </div>
           </div>
           <div className="mt-4 space-y-5">
             <div className="space-y-2">
-              <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>语速</span>
-              <div className={segmentGroupClass}>
-                {TTS_SPEECH_RATE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    onClick={() => updateTtsPreferences({ speechRate: option.value })}
-                    className={segmentClass(ttsPreferences.speechRate === option.value)}
-                    title={option.helper}
-                  >
-                    {option.label}
-                  </button>
+              <span id="podcast-speed-label" className="text-sm font-medium">播放与试听倍速</span>
+              <div role="group" aria-labelledby="podcast-speed-label" className={segmentGroupClass}>
+                {speedOptions.map(({ value, label }) => (
+                  <button key={value} type="button" aria-pressed={ttsPreferences.playbackRate === Number(value)}
+                    className={segmentClass(ttsPreferences.playbackRate === Number(value))}
+                    onClick={() => updateTtsPreferences({ playbackRate: Number(value) })}>{label}</button>
                 ))}
               </div>
             </div>
-
-            <div className="space-y-2">
-              <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>音色</span>
-              <div className={segmentGroupClass}>
-                {TTS_VOICE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    onClick={() => updateTtsPreferences({ voice: option.value })}
-                    className={segmentClass(ttsPreferences.voice === option.value)}
-                    title={option.helper}
-                  >
-                    {option.label}
+            {(['hostA', 'hostB'] as const).map(host => {
+              const label = '主持人 ' + (host === 'hostA' ? 'A' : 'B');
+              const listening = playingPreview === host;
+              const selected = podcastVoices.find(v => v.id === ttsPreferences[host])!;
+              return <div key={host} className="space-y-2 border-t border-black/5 pt-4 [.dark_&]:border-white/10">
+                <div className="text-sm font-medium">{label}</div>
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1 rounded-[14px] border-[1.5px] border-[#6B46C1] bg-[#F4F0FF] px-3 py-2.5 text-[#6B46C1] [.dark_&]:bg-[#332840] [.dark_&]:text-[#D6BCFA]">
+                    <VoiceLabel name={selected.name + ' ' + selected.id} gender={selected.gender} />
+                  </div>
+                  <button type="button" aria-label={(listening ? '停止试听' : '试听') + label} aria-pressed={listening}
+                    className="grid size-[34px] shrink-0 place-items-center rounded-full bg-[#F4F0FF] text-[#6B46C1] [.dark_&]:bg-white/8 [.dark_&]:text-[#D6BCFA]"
+                    onClick={() => void playPreview(host, ttsPreferences[host])}>
+                    {listening ? <Square size={14} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-px" />}
                   </button>
-                ))}
-              </div>
-            </div>
-
-            <div
-              className={cn(
-                'rounded-2xl border px-4 py-3 text-sm leading-6',
-                isDarkMode ? 'border-white/6 bg-white/[0.02] text-gray-400' : 'border-black/5 bg-[#FAFAFA] text-gray-600',
-              )}
-            >
-              当前：{TTS_SPEECH_RATE_OPTIONS.find((option) => option.value === ttsPreferences.speechRate)?.label}
-              语速 · {ttsPreferences.voice} 音色
-            </div>
+                  <PodcastPicker label={'选择' + label} value={ttsPreferences[host]}
+                    options={podcastVoices.map(v => ({ value: v.id, label: v.name + ' ' + v.id, gender: v.gender }))}
+                    onChange={value => { stopPreview(); updateTtsPreferences({ [host]: value }); }} />
+                </div>
+              </div>;
+            })}
+            {previewError && <p role="status" className="text-xs">{previewError}</p>}
 
             <button
-              onClick={resetTtsPreferences}
+              onClick={() => {
+                stopPreview();
+                const { hostA, hostB } = DEFAULT_TTS_PREFERENCES;
+                updateTtsPreferences({ hostA, hostB });
+              }}
               className={cn(
-                'inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium transition-colors',
+                'inline-flex w-full items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium transition-colors',
                 isDarkMode
                   ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
                   : 'border-black/10 bg-white text-gray-600 hover:bg-gray-50',
               )}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              恢复默认朗读偏好
+              恢复默认主持人
             </button>
           </div>
         </section>

@@ -4,6 +4,7 @@ export type MindSyncArchiveItem = {
   theme: string;
   status: string;
   audio_url: string;
+  transcript?: import('../store/useAppStore').TranscriptItem[];
   script_text: string;
   error_code?: string | null;
   error_message?: string | null;
@@ -15,8 +16,11 @@ export type MindSyncArchiveItem = {
 
 export type MindSyncTriggerPayload = {
   force_regenerate?: boolean;
+  source_doc_ids?: string[];
   speech_rate?: 'slow' | 'normal' | 'fast';
   tts_voice?: 'Elias' | 'Ethan';
+  host_a?: string;
+  host_b?: string;
 };
 
 export type AutoMindSyncTriggerRequest = {

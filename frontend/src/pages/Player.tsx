@@ -1,6 +1,8 @@
+import { podcastOwner } from '../lib/podcastBackend';
 import { AnimatePresence, motion } from 'motion/react';
+import { PodcastPicker, speedOptions } from '../components/PodcastPicker';
 import { Check, ChevronDown, Download, MoreHorizontal, Play, Pause, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../store/useAppStore';
@@ -25,6 +27,7 @@ export default function Player({
     duration,
     currentAudioKind,
     currentAudioDocumentId,
+    currentAudioCacheOwnerId,
     currentMindSyncArchiveId,
     currentDocumentPodcastId,
     currentMindSyncTheme,
@@ -88,6 +91,8 @@ export default function Player({
   const transcriptContainerRef = useRef<HTMLDivElement>(null);
   const activeItemRef = useRef<HTMLDivElement>(null);
   const [isUserScrolling, setIsUserScrolling] = useState(false);
+  const playbackRate = useAppStore(s => s.ttsPreferences.playbackRate);
+  const updateTtsPreferences = useAppStore(s => s.updateTtsPreferences);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isAudioCachedLocally, setIsAudioCachedLocally] = useState(false);
   const [isAudioActionPending, setIsAudioActionPending] = useState(false);
@@ -109,7 +114,7 @@ export default function Player({
   const playerRootRef = useRef<HTMLDivElement>(null);
 
   const currentAudioOwnerId =
-    currentAudioKind === 'document' ? currentAudioDocumentId : currentMindSyncArchiveId;
+    currentAudioKind === 'document' && currentAudioDocumentId ? (currentAudioCacheOwnerId || podcastOwner(currentAudioDocumentId)) : currentMindSyncArchiveId;
 
   const currentAudioTitle =
     currentAudioKind === 'document'
@@ -330,24 +335,43 @@ export default function Player({
     }
   };
 
-  // Auto-scroll to active item
-  useEffect(() => {
-    if (Date.now() < suppressAutoCenterUntilRef.current) {
-      return;
-    }
-    if (!isUserScrolling && activeItemRef.current && transcriptContainerRef.current) {
-      const container = transcriptContainerRef.current;
-      const item = activeItemRef.current;
-      
-      const containerCenter = container.clientHeight / 2;
-      const itemCenter = item.offsetTop + item.clientHeight / 2;
-      
-      container.scrollTo({
-        top: itemCenter - containerCenter,
-        behavior: 'smooth'
-      });
-    }
-  }, [activeTranscriptId, isUserScrolling]);
+  const centeredId = activeTranscriptId ?? transcript[0]?.id;
+  const hasCentered = useRef(false);
+  useLayoutEffect(() => {
+    const container = transcriptContainerRef.current;
+    const item = activeItemRef.current;
+    if (isUserScrolling || !container || !item) return;
+
+    const center = () => {
+      const bounds = item.getBoundingClientRect();
+      const pane = container.getBoundingClientRect();
+      const landscape = window.matchMedia('(min-width: 1000px) and (orientation: landscape)').matches;
+      const targetY = landscape ? window.innerHeight * 0.48 : pane.top + pane.height / 2;
+      const offset = bounds.top + bounds.height / 2 - targetY;
+      container.scrollTo({ top: container.scrollTop + offset, behavior: hasCentered.current ? 'smooth' : 'instant' });
+      hasCentered.current = true;
+    };
+    const delay = suppressAutoCenterUntilRef.current - Date.now();
+    const timer = delay > 0 ? window.setTimeout(center, delay) : undefined;
+    if (timer === undefined) center();
+
+    let width = container.clientWidth;
+    let height = container.clientHeight;
+    let itemHeight = item.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      if (width === container.clientWidth && height === container.clientHeight && itemHeight === item.offsetHeight) return;
+      width = container.clientWidth;
+      height = container.clientHeight;
+      itemHeight = item.offsetHeight;
+      if (Date.now() >= suppressAutoCenterUntilRef.current) center();
+    });
+    observer.observe(container);
+    observer.observe(item);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [centeredId, isUserScrolling, transcript]);
 
   const replayTranscriptItem = useCallback((item: typeof transcript[number]) => {
     suppressAutoCenterUntilRef.current = Date.now() + AUTO_CENTER_SUPPRESS_MS;
@@ -546,10 +570,11 @@ export default function Player({
         <button onClick={onBack} className={cn("p-2 -ml-2 rounded-full transition-colors", isDarkMode ? "hover:bg-white/10" : "hover:bg-black/5")}>
           <ChevronDown className={cn("w-6 h-6", isDarkMode ? "text-gray-300" : "text-gray-600")} />
         </button>
-        <div className="text-center">
+        <div className="absolute left-1/2 -translate-x-1/2 text-center">
           <span className={cn("text-[10px] font-bold uppercase tracking-[0.2em]", isDarkMode ? "text-gray-500" : "text-gray-400")}>AUDIO DIGEST</span>
         </div>
-        <div className="relative" ref={menuContainerRef}>
+        <div className="relative flex items-center gap-2" ref={menuContainerRef}>
+
           <button
             onClick={() => setIsMenuOpen((open) => !open)}
             className={cn("p-2 -mr-2 rounded-full transition-colors", isDarkMode ? "hover:bg-white/10" : "hover:bg-black/5")}
@@ -613,9 +638,9 @@ export default function Player({
             className="flex-1 overflow-y-auto hide-scrollbar px-6 relative"
           >
             {/* Top Spacer */}
-            <div className="h-[40vh]" />
+            <div aria-hidden="true" className="h-1/2" />
             
-            <div className="flex flex-col gap-6 pb-[40vh]">
+            <div className="transcript-list flex flex-col gap-6">
               {showTranscriptDebugHints && currentAudioKind === 'document' && (
                 <div className="px-1">
                   <div
@@ -632,11 +657,12 @@ export default function Player({
                 </div>
               )}
               {transcript.map((item) => {
-                const isActive = item.id === activeTranscriptId;
+                const isActive = item.id === centeredId;
                 return (
                   <div 
                     key={item.id}
                     ref={isActive ? activeItemRef : null}
+                    aria-current={isActive ? 'true' : undefined}
                     onClick={() => void handleTranscriptTap(item)}
                     className={cn(
                       "p-5 rounded-3xl transition-all duration-500 cursor-pointer",
@@ -649,7 +675,7 @@ export default function Player({
                       "text-[10px] font-bold uppercase tracking-wider mb-2",
                       isActive ? (isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]") : (isDarkMode ? "text-gray-500" : "text-gray-400")
                     )}>
-                      {item.speaker}
+                      {item.speaker}{item.voice ? ` · ${item.voice}` : ''}
                     </div>
                     <p className={cn(
                       "text-[17px] leading-relaxed font-serif transition-colors duration-500",
@@ -698,6 +724,7 @@ export default function Player({
                 );
               })}
             </div>
+            <div aria-hidden="true" className="transcript-tail h-1/2" />
           </div>
 
           {/* Bottom Blur Mask */}
@@ -763,7 +790,7 @@ export default function Player({
               {audioError}
             </p>
           )}
-          <div className="flex items-center justify-center gap-12">
+          <div className="relative flex items-center justify-center gap-[clamp(0.5rem,4vw,3rem)]">
             <button 
               onClick={() => {
                 const newTime = Math.max(0, currentTime - 15);
@@ -777,6 +804,7 @@ export default function Player({
             
             <motion.button 
               whileTap={{ scale: 0.9 }}
+              aria-label={isPlaying ? "暂停" : "播放"}
               onClick={togglePlay}
               className={cn("w-20 h-20 rounded-full flex items-center justify-center shadow-lg transition-colors duration-700", isDarkMode ? "bg-white text-black" : "bg-black text-white")}
             >
@@ -797,6 +825,10 @@ export default function Player({
             >
               <RotateCw className="w-6 h-6 stroke-[1.5]" />
             </button>
+            <div className="absolute right-0">
+              <PodcastPicker compact label="播放倍速" value={String(playbackRate)} options={speedOptions}
+                onChange={value => updateTtsPreferences({ playbackRate: Number(value) })} />
+            </div>
           </div>
         </div>
       </footer>

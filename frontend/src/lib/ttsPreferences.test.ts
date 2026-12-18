@@ -46,11 +46,17 @@ test('save/load 在 localStorage 中往返保留 TTS 偏好', () => {
   const store = installMemoryStorage();
   try {
     saveTtsPreferences({
+      hostA: 'Cherry',
+      hostB: 'Neil',
+      playbackRate: 1.25,
       speechRate: 'slow',
       voice: 'Ethan',
     });
     assert.ok(store.has(TTS_PREFERENCES_STORAGE_KEY));
     assert.deepEqual(loadTtsPreferences(), {
+      hostA: 'Cherry',
+      hostB: 'Neil',
+      playbackRate: 1.25,
       speechRate: 'slow',
       voice: 'Ethan',
     });

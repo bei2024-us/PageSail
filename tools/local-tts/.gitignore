@@ -1,0 +1,3 @@
+service.env
+*.sqlite3*
+*.code

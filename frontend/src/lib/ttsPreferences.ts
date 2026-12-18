@@ -1,9 +1,15 @@
+import voices from './podcastVoices.json';
+export const podcastVoices = voices;
+export const playbackRates = [0.75, 1, 1.25, 1.5, 2];
 export type TtsSpeechRate = 'slow' | 'normal' | 'fast';
 export type TtsVoice = 'Elias' | 'Ethan';
 
 export type TtsPreferences = {
   speechRate: TtsSpeechRate;
   voice: TtsVoice;
+  hostA: string;
+  hostB: string;
+  playbackRate: number;
 };
 
 export const TTS_PREFERENCES_STORAGE_KEY = 'readverse.preferences.tts.v1';
@@ -23,13 +29,16 @@ export const TTS_VOICE_OPTIONS: Array<{
   label: string;
   helper: string;
 }> = [
-  { value: 'Elias', label: 'Elias', helper: '默认男声' },
+  { value: 'Elias', label: 'Elias', helper: '墨讲师（女）' },
   { value: 'Ethan', label: 'Ethan', helper: '备选男声' },
 ];
 
 export const DEFAULT_TTS_PREFERENCES: TtsPreferences = {
   speechRate: 'normal',
   voice: 'Elias',
+  hostA: 'Cherry',
+  hostB: 'Neil',
+  playbackRate: 1,
 };
 
 const SPEECH_RATE_VALUES = TTS_SPEECH_RATE_OPTIONS.map((option) => option.value);
@@ -41,6 +50,9 @@ export const normalizeTtsPreferences = (value: unknown): TtsPreferences => {
   }
   const candidate = value as Partial<TtsPreferences>;
   return {
+    hostA: voices.some(v => v.id === candidate.hostA) ? candidate.hostA! : DEFAULT_TTS_PREFERENCES.hostA,
+    hostB: voices.some(v => v.id === candidate.hostB) ? candidate.hostB! : DEFAULT_TTS_PREFERENCES.hostB,
+    playbackRate: playbackRates.includes(candidate.playbackRate as number) ? candidate.playbackRate! : 1,
     speechRate: SPEECH_RATE_VALUES.includes(candidate.speechRate as TtsSpeechRate)
       ? (candidate.speechRate as TtsSpeechRate)
       : DEFAULT_TTS_PREFERENCES.speechRate,

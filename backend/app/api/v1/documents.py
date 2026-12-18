@@ -15,6 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTT
 from fastapi.responses import StreamingResponse
 
 from app.core.db import get_supabase_client
+from app.utils.oss_client import playback_url
 from app.core.deps import get_device_uuid
 from app.core.errors import internal_error
 from app.core.rate_limit import enforce_paid_rate_limit
@@ -70,7 +71,7 @@ from app.services.object_deletion_service import (
 )
 from app.services.parser_service import fetch_clean_markdown
 from app.services.prompt_safety import sanitize_untrusted_audio_text
-from app.services.tts_service import synthesize_podcast_to_oss
+from app.services.tts_service import synthesize_measured_podcast, synthesize_podcast_to_oss
 from app.utils.oss_client import delete_file_by_public_url, upload_file
 from app.services.vectorizer_service import chunk_and_store
 from app.utils.chroma_client import get_or_create_collection
@@ -889,6 +890,7 @@ def _run_voice_note_task(
     trimmed_note: str,
     local_path: str,
     background_job_id: str | None = None,
+    hosts: list[str] | None = None,
 ) -> None:
     path = Path(local_path)
     client = scoped_client(get_supabase_client(), device_uuid)
@@ -1359,6 +1361,7 @@ def _run_document_parse_task(
     device_uuid: str,
     local_path: str,
     background_job_id: str | None = None,
+    hosts: list[str] | None = None,
 ) -> None:
     path = Path(local_path)
     _update_upload_task(task_id, status="processing")
@@ -1541,6 +1544,7 @@ def _run_markdown_upload_task(
     device_uuid: str,
     local_path: str,
     background_job_id: str | None = None,
+    hosts: list[str] | None = None,
 ) -> None:
     path = Path(local_path)
     _update_upload_task(task_id, status="processing", rag_status="processing")
@@ -1887,7 +1891,7 @@ def _to_document_podcast_item(item: dict) -> DocumentPodcastItem:
         device_uuid=item["device_uuid"],
         theme=item["theme"],
         status=item["status"],
-        audio_url=item["audio_url"],
+        audio_url=playback_url(item["audio_url"], item["device_uuid"]),
         script_text=item.get("script_text", ""),
         error_code=item.get("error_code"),
         error_message=item.get("error_message"),
@@ -2009,6 +2013,7 @@ def _recover_stale_document_podcast_jobs(
                 metadata.get("tts_voice"),
                 metadata.get("speech_rate"),
                 job_id,
+                *([metadata["hosts"]] if metadata.get("hosts") else []),
             )
             recovered.add(podcast_id)
         except Exception:
@@ -2086,6 +2091,7 @@ def _generate_audio_and_update_document_podcast(
     tts_voice: str | None = None,
     speech_rate: str | None = None,
     background_job_id: str | None = None,
+    hosts: list[str] | None = None,
 ) -> None:
     client = scoped_client(get_supabase_client(), device_uuid)
     mark_background_job_processing(
@@ -2096,16 +2102,23 @@ def _generate_audio_and_update_document_podcast(
         resource_id=podcast_id,
     )
     try:
-        audio_url = synthesize_podcast_to_oss(
-            script_text=script_text,
-            device_uuid=device_uuid,
-            vcn=tts_voice,
-            speech_rate=speech_rate,
-        )
+        measured = {}
+        if hosts:
+            audio_url, lines = synthesize_measured_podcast(script_text, device_uuid, hosts, speech_rate)
+            rows = _fetch_document_podcast_details(client=client, filters=[("id", podcast_id), ("device_uuid", device_uuid)])
+            anchors = rows[0]["transcript"] if rows else []
+            if len(anchors) != len(lines):
+                raise ValueError("Missing source anchors for synthesized transcript")
+            lines = [dict(anchor, **timing) for anchor, timing in zip(anchors, lines)]
+            measured = {"transcript": lines, "duration_sec": round(lines[-1]["endTime"])}
+        else:
+            audio_url = synthesize_podcast_to_oss(script_text=script_text, device_uuid=device_uuid,
+                                                  vcn=tts_voice, speech_rate=speech_rate)
         (
             client.table("document_podcasts")
             .update(
                 {
+                    **measured,
                     "audio_url": audio_url,
                     "status": "ready",
                     "error_code": None,
@@ -2440,7 +2453,10 @@ async def proxy_audio_download(
     device_uuid: str = Depends(get_device_uuid),
 ):
     """Proxy remote podcast audio for same-origin downloads on Android/WebView."""
-    del device_uuid
+    try:
+        url = playback_url(url, device_uuid)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Audio access denied") from exc
     target_url = _validate_audio_proxy_url(url)
 
     try:
@@ -3050,7 +3066,7 @@ async def generate_document_podcast(
             doc.get("title", "未命名文章"),
             doc.get("raw_content", ""),
         )
-        logger.info("Document podcast transcript anchors generated: doc_id=%s transcript=%s", doc_id, transcript)
+        logger.info("Document podcast anchors generated: %s turns", len(transcript))
         try:
             create_result = (
                 client.table("document_podcasts")
@@ -3104,6 +3120,7 @@ async def generate_document_podcast(
 
         created = data[0]
         created.setdefault("transcript", transcript)
+        hosts = [payload.host_a or settings.qwen_tts_voice_a, payload.host_b or settings.qwen_tts_voice_b] if payload.host_a or payload.host_b else None
         background_job_id = create_background_job(
             client=client,
             device_uuid=device_uuid,
@@ -3112,6 +3129,7 @@ async def generate_document_podcast(
             metadata={
                 "doc_id": str(doc_id),
                 "theme": theme,
+                "hosts": hosts,
                 "tts_voice": payload.tts_voice,
                 "speech_rate": payload.speech_rate,
             },
@@ -3124,6 +3142,7 @@ async def generate_document_podcast(
             payload.tts_voice,
             payload.speech_rate,
             background_job_id,
+            *([hosts] if hosts else []),
         )
         return _to_document_podcast_item(created)
     except HTTPException:

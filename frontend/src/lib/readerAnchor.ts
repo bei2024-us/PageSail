@@ -132,3 +132,16 @@ export const resolveParagraphIndexByContent = (
   }
   return null;
 };
+
+export const stripMarkdownSyntax = (text: string): string =>
+  text
+    .replace(/\r\n/g, '\n')
+    .replace(/```[\s\S]*?```/g, (match) => match.replace(/```/g, ''))
+    .replace(/^>\s?/gm, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
+    .replace(/[*_~`>#|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();

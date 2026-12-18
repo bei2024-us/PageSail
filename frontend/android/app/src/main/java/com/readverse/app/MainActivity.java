@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(PageSailSharePlugin.class);
+        registerPlugin(LocalPodcastPlugin.class);
         super.onCreate(savedInstanceState);
         applyTabletFullscreen();
     }

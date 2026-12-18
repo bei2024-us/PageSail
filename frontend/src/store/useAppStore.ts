@@ -48,6 +48,8 @@ export type TranscriptItem = {
   endTime: number;
   speechUnits?: number;
   estimatedWeight?: number;
+  measuredTiming?: boolean;
+  voice?: string;
   sourceDocId?: string | null;
   sourceParagraphId?: string | null;
   sourceParagraphIndex?: number | null;
@@ -117,6 +119,7 @@ interface AppState {
   audioError: string | null;
   currentAudioKind: AudioKind;
   currentAudioDocumentId: string | null;
+  currentAudioCacheOwnerId: string | null;
   currentMindSyncArchiveId: string | null;
   currentDocumentPodcastId: string | null;
   currentMindSyncTheme: string | null;
@@ -135,6 +138,7 @@ interface AppState {
     options?: {
       archiveId?: string | null;
       documentPodcastId?: string | null;
+      cacheOwnerId?: string | null;
       documentId?: string | null;
       theme?: string | null;
       audioKind?: AudioKind;
@@ -275,7 +279,7 @@ const mergeDocumentListWithKnownFullContent = (
 };
 
 const alignTranscriptToDuration = (transcript: TranscriptItem[], duration: number): TranscriptItem[] => {
-  if (duration <= 0 || transcript.length === 0) {
+  if (duration <= 0 || transcript.length === 0 || transcript.every(item => item.measuredTiming)) {
     return transcript;
   }
 
@@ -491,6 +495,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   audioError: null,
   currentAudioKind: null,
   currentAudioDocumentId: null,
+  currentAudioCacheOwnerId: null,
   currentMindSyncArchiveId: null,
   currentDocumentPodcastId: null,
   currentMindSyncTheme: null,
@@ -545,6 +550,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       audioError: null,
       currentAudioKind: options?.audioKind || null,
       currentAudioDocumentId: options?.documentId || null,
+      currentAudioCacheOwnerId: options?.cacheOwnerId || null,
       currentMindSyncArchiveId: options?.archiveId || null,
       currentDocumentPodcastId: options?.documentPodcastId || null,
       currentMindSyncTheme: options?.theme || null,
@@ -567,6 +573,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       audioError: null,
       currentAudioKind: null,
       currentAudioDocumentId: null,
+      currentAudioCacheOwnerId: null,
       currentMindSyncArchiveId: null,
       currentDocumentPodcastId: null,
       currentMindSyncTheme: null,

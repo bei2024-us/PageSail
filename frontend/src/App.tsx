@@ -67,6 +67,15 @@ export default function App() {
     }
   };
   const audioRef = useRef<HTMLAudioElement>(null);
+  const playbackRate = useAppStore(s => s.ttsPreferences.playbackRate);
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.defaultPlaybackRate = playbackRate;
+      audio.playbackRate = playbackRate;
+      audio.preservesPitch = true;
+    }
+  }, [playbackRate, audioUrl]);
   const currentViewRef = useRef<AppView>('home');
   const navTransitionRef = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(false);
@@ -228,15 +237,23 @@ export default function App() {
       return;
     }
 
+    // A subtitle jump reopens the reader already beneath the player.
+    const entry = window.history.state;
+    if (from === 'player' && nextView === 'reader' && entry?.from === 'reader') {
+      window.history.back();
+      return;
+    }
     if (nextView === 'reader') {
-      readerOrigin.current = from;
+      readerOrigin.current = from === 'player' ? entry?.from ?? 'home' : from;
       if (from === 'home') libraryScroll.current = window.scrollY;
     }
     if (typeof window !== 'undefined') {
       if (isHomeView(nextView)) {
         window.history.replaceState(getRootNavState(), '');
+      } else if (from === 'player' && nextView === 'reader') {
+        window.history.replaceState(getViewNavState(nextView, entry?.from), '');
       } else {
-        window.history.pushState(getViewNavState(nextView), '');
+        window.history.pushState(getViewNavState(nextView, from), '');
       }
     }
 

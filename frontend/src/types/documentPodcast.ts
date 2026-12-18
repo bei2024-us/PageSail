@@ -27,6 +27,8 @@ export type DocumentPodcastGeneratePayload = {
   force_regenerate?: boolean;
   speech_rate?: 'slow' | 'normal' | 'fast';
   tts_voice?: 'Elias' | 'Ethan';
+  host_a?: string;
+  host_b?: string;
 };
 
 export type DocumentPodcastProgressPayload = {

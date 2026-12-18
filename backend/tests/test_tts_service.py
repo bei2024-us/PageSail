@@ -19,7 +19,7 @@ class TtsServiceTest(unittest.TestCase):
         self.assertEqual(_resolve_tts_speed("unknown"), 1.0)
         self.assertEqual(_resolve_tts_speed(None), 1.0)
 
-    def test_build_qwen_tts_payload_includes_voice_and_speed(self):
+    def test_flash_payload_uses_validated_voice_and_language(self):
         payload = _build_qwen_tts_payload(
             text="测试播客语音",
             voice="Ethan",
@@ -28,9 +28,8 @@ class TtsServiceTest(unittest.TestCase):
 
         self.assertEqual(payload["input"]["text"], "测试播客语音")
         self.assertEqual(payload["input"]["voice"], "Ethan")
-        self.assertEqual(payload["input"]["speed"], 1.15)
-        self.assertEqual(payload["parameters"]["voice"], "Ethan")
-        self.assertEqual(payload["parameters"]["speed"], 1.15)
+        self.assertEqual(payload["input"]["language_type"], "Chinese")
+        self.assertNotIn("speed", payload["input"])
 
     def test_qwen_tts_length_counts_han_as_two(self):
         # 实测单位：汉字=2，标点/字母/数字=1（与官方 instructions 计长规则一致）。

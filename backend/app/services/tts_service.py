@@ -8,12 +8,14 @@ import logging
 from pathlib import Path
 import re
 import tempfile
+from urllib.parse import urlsplit
 import uuid
 import wave
 
 import httpx
 
 from app.core.config import settings
+from app.services.podcast_pcm import MAX_AUDIO, prepare_wav
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +189,8 @@ def _resolve_tts_speed(speech_rate: str | None) -> float:
 
 
 def _build_qwen_tts_payload(*, text: str, voice: str, speech_rate: str | None) -> dict:
+    if settings.qwen_tts_model == "qwen3-tts-flash":
+        return {"model": settings.qwen_tts_model, "input": {"text": text, "voice": voice, "language_type": "Chinese"}}
     speed = _resolve_tts_speed(speech_rate)
     return {
         "model": settings.qwen_tts_model,
@@ -216,15 +220,25 @@ def _download_audio_from_url_to_file(url: str) -> tuple[Path, str]:
 
             tmp_audio = tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False)
             tmp_path = Path(tmp_audio.name)
-            with tmp_audio:
-                for chunk in response.iter_bytes(chunk_size=64 * 1024):
-                    if chunk:
+            try:
+                with tmp_audio:
+                    for chunk in response.iter_bytes(chunk_size=64 * 1024):
+                        if tmp_audio.tell() + len(chunk) > MAX_AUDIO:
+                            raise ValueError("TTS segment too large")
                         tmp_audio.write(chunk)
+                if ext == "wav":
+                    tmp_path.write_bytes(prepare_wav(tmp_path.read_bytes()))
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
             return tmp_path, ext
 
 
 def _synthesize_one_chunk(text: str, voice: str, speech_rate: str | None) -> tuple[Path, str]:
     """One Qwen TTS call for a single chunk already within the length limit."""
+    endpoint = urlsplit(settings.qwen_tts_endpoint)
+    if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password:
+        raise ValueError("QWEN_TTS_ENDPOINT requires HTTPS")
     headers = {
         "Authorization": f"Bearer {settings.qwen_api_key}",
         "Content-Type": "application/json",
@@ -233,19 +247,17 @@ def _synthesize_one_chunk(text: str, voice: str, speech_rate: str | None) -> tup
     payload = _build_qwen_tts_payload(text=text, voice=voice, speech_rate=speech_rate)
     with httpx.Client(timeout=90.0, trust_env=settings.ai_trust_env_proxy) as client:
         response = client.post(
-            "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+            settings.qwen_tts_endpoint,
             headers=headers,
             json=payload,
         )
         if response.status_code >= 400:
-            detail = response.text.strip()
             logger.error(
-                "Qwen TTS request failed: status=%s model=%s voice=%s text_units=%s response=%s",
+                "Qwen TTS request failed: status=%s model=%s voice=%s text_units=%s",
                 response.status_code,
                 settings.qwen_tts_model,
                 voice,
                 text_units,
-                detail,
             )
             raise RuntimeError(f"Qwen TTS request failed (status={response.status_code})")
         result = response.json()
@@ -255,16 +267,23 @@ def _synthesize_one_chunk(text: str, voice: str, speech_rate: str | None) -> tup
     if isinstance(audio_obj, dict):
         audio_url = audio_obj.get("url", "")
         if audio_url:
+            target = urlsplit(audio_url)
+            if target.scheme not in ("https", "http") or not (target.hostname or "").endswith(".aliyuncs.com") or target.username or target.password:
+                raise ValueError("Unexpected TTS audio location")
+            audio_url = target._replace(scheme="https").geturl()
             return _download_audio_from_url_to_file(audio_url)
         audio_data = audio_obj.get("data", "")
         if audio_data:
+            if len(audio_data) > 4 * ((MAX_AUDIO + 2) // 3):
+                raise ValueError("TTS segment too large")
+            pcm = prepare_wav(base64.b64decode(audio_data, validate=True))
             tmp_audio = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
             tmp_path = Path(tmp_audio.name)
             with tmp_audio:
-                tmp_audio.write(base64.b64decode(audio_data))
+                tmp_audio.write(pcm)
             return tmp_path, "wav"
 
-    raise RuntimeError(f"Qwen TTS response missing audio field: {result}")
+    raise RuntimeError("Qwen TTS response missing audio field")
 
 
 def _gen_audio_file_qwen(
@@ -318,6 +337,37 @@ def _gen_audio_file_qwen(
     finally:
         for part in part_files:
             part.unlink(missing_ok=True)
+
+
+def synthesize_measured_podcast(script_text, device_uuid, hosts, speech_rate=None):
+    """Render each turn once and measure the PCM used in the published file."""
+    from app.utils.oss_client import upload_file
+
+    lines = []
+    parts = []
+    elapsed = 0.0
+    try:
+        for index, (speaker, text) in enumerate(_split_dialogue_script(script_text)):
+            if speaker not in ("A", "B"):
+                raise ValueError("Expected a labeled podcast turn")
+            voice = hosts[0 if speaker == "A" else 1]
+            path, ext = _gen_audio_file_qwen(text, voice, speech_rate)
+            parts.append(path)
+            if ext != "wav":
+                raise ValueError("Measured podcast requires PCM WAV")
+            with wave.open(str(path), "rb") as source:
+                end = elapsed + source.getnframes() / source.getframerate()
+            lines.append({"id": f"chunk-{index+1}", "speaker": f"主持人{speaker}", "text": text,
+                          "voice": voice, "startTime": elapsed, "endTime": end, "measuredTiming": True})
+            elapsed = end
+        with tempfile.TemporaryDirectory() as directory:
+            merged = Path(directory) / "podcast.wav"
+            _concat_wav_files(parts, merged, silence_sec=0)
+            url = upload_file(merged, f"podcasts/{device_uuid}/{uuid.uuid4().hex}.wav")
+        return url, lines
+    finally:
+        for path in parts:
+            path.unlink(missing_ok=True)
 
 
 def synthesize_podcast_to_oss(

@@ -14,6 +14,8 @@ class DocumentPodcastGenerateRequest(BaseModel):
     force_regenerate: bool = False
     speech_rate: TtsSpeechRate = "normal"
     tts_voice: TtsVoice | None = None
+    host_a: Literal["Cherry", "Serena", "Elias", "Ethan", "Neil", "Eldric Sage"] | None = None
+    host_b: Literal["Cherry", "Serena", "Elias", "Ethan", "Neil", "Eldric Sage"] | None = None
 
 
 class DocumentPodcastProgressUpdateRequest(BaseModel):
@@ -25,6 +27,9 @@ class DocumentPodcastTranscriptChunk(BaseModel):
     id: str
     speaker: str
     text: str
+    startTime: float | None = None
+    endTime: float | None = None
+    voice: str | None = None
     source_doc_id: str
     source_paragraph_id: str | None = None
     source_paragraph_index: int

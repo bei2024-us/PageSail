@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import oss2
 
@@ -51,8 +51,29 @@ def _bucket() -> oss2.Bucket:
     if not settings.oss_bucket:
         raise ValueError("OSS_BUCKET is required")
 
+    if settings.oss_region:
+        credentials = oss2.credentials.StaticCredentialsProvider(settings.oss_access_key_id,
+            settings.oss_access_key_secret, settings.oss_security_token)
+        return oss2.Bucket(oss2.ProviderAuthV4(credentials), _normalized_endpoint(),
+                           settings.oss_bucket, region=settings.oss_region)
     auth = oss2.Auth(settings.oss_access_key_id, settings.oss_access_key_secret)
     return oss2.Bucket(auth, _normalized_endpoint(), settings.oss_bucket)
+
+
+def playback_url(url: str, device_uuid: str) -> str:
+    """Re-sign our own podcast objects on read, never persist a temporary signature."""
+    if not url or not settings.oss_bucket or not settings.oss_endpoint:
+        return url
+    parsed = urlparse(url)
+    if parsed.netloc.lower() != _public_bucket_netloc():
+        return url
+    key = unquote(parsed.path.lstrip("/"))
+    if not key.startswith("podcasts/"):
+        return url
+    import re
+    if not re.fullmatch(r"podcasts/" + re.escape(str(device_uuid)) + r"/[A-Za-z0-9_-]+\.(?:wav|mp3)", key):
+        raise PermissionError("Audio belongs to another device or is not a podcast object")
+    return _bucket().sign_url("GET", key, 900, slash_safe=True)
 
 
 def upload_file(local_path: str | Path, object_key: str) -> str:
@@ -79,7 +100,7 @@ def extract_object_key_from_public_url(url: str, *, allowed_prefix: str | None =
     if parsed.netloc.lower() != _public_bucket_netloc():
         return None
 
-    object_key = parsed.path.lstrip("/")
+    object_key = unquote(parsed.path.lstrip("/"))
     if not object_key:
         return None
     if allowed_prefix and not object_key.startswith(allowed_prefix):

@@ -15,7 +15,7 @@ import {
   isAudioCached,
   listCachedAudioRecords,
   removeCachedAudio,
-  resolvePreferredAudioSource,
+  resolveArchiveAudio,
   updateCachedAudioMetadata,
 } from '../offline/audioCache';
 import type { MindSyncArchiveItem } from '../types/mindSync';
@@ -341,7 +341,7 @@ export default function MindSyncArchive({
       const created = await triggerMindSync({
         force_regenerate: true,
         speech_rate: ttsPreferences.speechRate,
-        tts_voice: ttsPreferences.voice,
+        host_a: ttsPreferences.hostA, host_b: ttsPreferences.hostB,
       });
       setArchives((prev) => [created, ...prev.filter((item) => item.archive_id !== created.archive_id)]);
       setNextOffset((prev) => prev + 1);
@@ -403,7 +403,9 @@ export default function MindSyncArchive({
       savedDuration > 0 &&
       savedProgress >= Math.max(0, savedDuration - RESUME_RESTART_THRESHOLD_SEC);
     const resumeSec = nearEnd ? 0 : savedProgress;
-    const source = await resolvePreferredAudioSource('mind_sync', item.archive_id, item.audio_url);
+    const source = await resolveArchiveAudio({kind: 'mind_sync', ownerId: item.archive_id, remoteUrl: item.audio_url,
+      title: item.theme, theme: item.theme, scriptText: item.script_text, sourceDocIds: item.source_doc_ids,
+      transcript: item.transcript, durationSec: item.duration_sec});
     const effectiveTheme = source.source === 'local' ? source.record?.theme || item.theme : item.theme;
     const effectiveScript =
       source.source === 'local'
@@ -412,7 +414,7 @@ export default function MindSyncArchive({
 
     setAudioData(
       source.playbackUrl,
-      buildTranscriptFromScript(effectiveScript, effectiveTheme),
+      Array.isArray(source.record?.transcript) && source.record.transcript.length ? source.record.transcript : item.transcript?.length ? item.transcript : buildTranscriptFromScript(effectiveScript, effectiveTheme),
       {
         archiveId: item.archive_id,
         theme: effectiveTheme,
@@ -434,7 +436,7 @@ export default function MindSyncArchive({
     try {
       const updated = await retryMindSyncArchive(archiveId, {
         speech_rate: ttsPreferences.speechRate,
-        tts_voice: ttsPreferences.voice,
+        host_a: ttsPreferences.hostA, host_b: ttsPreferences.hostB,
       });
       setArchives((prev) => prev.map((item) => (item.archive_id === archiveId ? updated : item)));
       setHasMore(true);
@@ -507,7 +509,7 @@ export default function MindSyncArchive({
         <div className="text-center"><div className={cn("text-[11px] font-medium tracking-[0.3em] uppercase", isDarkMode ? "text-gray-400" : "text-gray-500")}>Mind Sync Archive</div>
           <h1 className="mt-2 text-lg font-semibold">思想织锦</h1>
         </div>
-        <div className="w-10" /> {/* Spacer */}
+        <div className="w-10" />
       </header>
 
       {/* Content Area - Vertical Flow */}
@@ -639,7 +641,7 @@ export default function MindSyncArchive({
                           : '已就绪，可播放'
                         : item.status === 'pending'
                           ? '生成中'
-                          : '生成失败'}
+                          : item.status === 'audio_removed' ? '本地音频已移除' : '生成失败'}
                     </p>
                     {item.status === 'failed' && (
                       <p className={cn(
@@ -650,7 +652,7 @@ export default function MindSyncArchive({
                       </p>
                     )}
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {item.status === 'failed' && (
+                      {(item.status === 'failed' || item.status === 'audio_removed') && (
                         <button
                           onClick={(event) => {
                             event.stopPropagation();
@@ -665,7 +667,7 @@ export default function MindSyncArchive({
                               : "bg-red-50 border-red-300/55 text-red-700 hover:bg-red-100"
                           )}
                         >
-                          {retryingArchiveId === item.archive_id ? '重试中...' : '重试生成'}
+                          {retryingArchiveId === item.archive_id ? '重试中...' : item.status === 'audio_removed' ? '重新生成' : '重试生成'}
                         </button>
                       )}
                       <button
@@ -713,11 +715,21 @@ export default function MindSyncArchive({
               >
                 {isLoadingMore ? '加载中...' : '加载更多归档'}
               </button>
-            ) : (
-              <p className={cn("text-xs text-center", isDarkMode ? "text-gray-500" : "text-gray-500")}>
-                已加载全部归档
-              </p>
-            )}
+            ) : null}
+            <div className="flex flex-wrap items-center justify-center gap-x-2 text-xs">
+              {!hasMore && <span className="text-gray-500">已加载全部归档</span>}
+              <button
+                type="button"
+                onClick={handleTrigger}
+                disabled={isGenerating || archives.some(item => item.status === 'pending')}
+                className={cn(
+                  "min-h-11 px-1 font-medium hover:underline disabled:opacity-50",
+                  isDarkMode ? "text-blue-300" : "text-blue-700",
+                )}
+              >
+                {isGenerating || archives.some(item => item.status === 'pending') ? '正在整理新一期…' : '把最近的阅读整理成新一期'}
+              </button>
+            </div>
           </div>
         )}
       </main>

@@ -59,4 +59,4 @@ app.include_router(insight_tree_router)
 @app.get("/health", tags=["System"])
 async def health_check() -> dict[str, bool | str]:
     """Return API and database connectivity status."""
-    return {"status": "ok", "db_connected": check_db_connection()}
+    return {"status": "ok", "db_connected": check_db_connection(), "podcast_protocol": "measured-v1"}

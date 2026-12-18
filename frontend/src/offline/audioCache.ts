@@ -282,13 +282,36 @@ export const cacheAudioFile = async (params: {
   return record;
 };
 
+export async function saveLocalPodcast(blob: Blob, metadata: Pick<AudioCacheRecord,
+  'ownerId' | 'title' | 'theme' | 'transcript' | 'scriptText' | 'durationSec' | 'sourceDocIds'>, kind: AudioCacheKind = 'document') {
+  const blobKey = createBlobKey(kind, metadata.ownerId) + '_' + crypto.randomUUID();
+  await putAudioBlobRecord(blobKey, { blob, mimeType: blob.type });
+  const record: AudioCacheRecord = { ...metadata, kind, blobKey, remoteUrl: '',
+    mimeType: blob.type, cachedAt: new Date().toISOString(), byteSize: blob.size };
+  const index = readAudioCacheIndex();
+  const next = [record, ...index.filter(item => item.kind !== kind || item.ownerId !== record.ownerId)].slice(0, 100);
+  try {
+    writeAudioCacheIndex(next);
+  } catch (error) {
+    await deleteAudioBlobRecord(blobKey);
+    throw error;
+  }
+  for (const old of index.filter(item => !next.includes(item))) {
+    await deleteAudioBlobRecord(old.blobKey);
+    const url = objectUrlStore.get(old.blobKey);
+    if (url) URL.revokeObjectURL(url);
+    objectUrlStore.delete(old.blobKey);
+  }
+}
+
 export const resolvePreferredAudioSource = async (
   kind: AudioCacheKind,
   ownerId: string,
   remoteUrl: string | null | undefined,
+  accepts: (record: AudioCacheRecord) => boolean = () => true,
 ): Promise<ResolveAudioSourceResult> => {
   const cached = await getCachedAudioRecord(kind, ownerId);
-  if (cached) {
+  if (cached && accepts(cached)) {
     const blobRecord = await getAudioBlobRecord(cached.blobKey);
     if (blobRecord?.blob) {
       return {
@@ -312,6 +335,19 @@ export const resolvePreferredAudioSource = async (
 
   throw new Error('No cached audio or remote audio available');
 };
+
+export async function resolveArchiveAudio(params: Parameters<typeof cacheAudioFile>[0]) {
+  const matches = (r: AudioCacheRecord) => !params.podcastId || r.podcastId === params.podcastId;
+  const source = await resolvePreferredAudioSource(params.kind, params.ownerId, params.remoteUrl, matches);
+  if (source.source === 'local') return source;
+  try {
+    await cacheAudioFile(params);
+    return await resolvePreferredAudioSource(params.kind, params.ownerId, null, matches);
+  } catch (error) {
+    console.warn("[AudioCache] Unable to save podcast for offline playback", error);
+    return source;
+  }
+}
 
 export const removeCachedAudio = async (
   kind: AudioCacheKind,
