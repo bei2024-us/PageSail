@@ -1,4 +1,16 @@
-import { memo, useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
+import { classic } from '../lib/quietMode';
+import { scheduledFor } from '../lib/exploration';
+import { Ellipsis as ReaderMore, ChevronDown as ExpandIdeas } from 'lucide-react';
+import { Fragment } from 'react';
+import { Rediscovery } from '../components/Rediscovery';
+import { buildConnections, type Connection } from '../offline/connections';
+import { getOrCreateDeviceUUID } from '../utils/device';
+import { sharedUrl } from '../lib/sharedUrl';
+import { Exploration } from '../components/Exploration';
+import { RecallPicker } from '../components/RecallPicker';
+import { sheetMotion } from '../lib/sheetMotion';
+import { ReaderOutlineContents } from '../components/ReaderOutlineContents';
+import { memo, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type CSSProperties, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -41,13 +53,11 @@ import { embedTexts } from '../offline/localEmbeddingRuntime';
 import type { LocalEmbeddingProfile } from '../offline/localEmbeddingIndex';
 import {
   getCachedAudioRecord,
-  isAudioCached,
   resolvePreferredAudioSource,
 } from '../offline/audioCache';
 import { ensureLocalVectorStoreHydrated, getLocalVectorChunkCount, markVectorDocAccessed } from '../offline/vectorStore';
 import { upsertReadingProgress } from '../offline/readingProgress';
 import { askReaderQaLocalFirst } from '../api/readerQa';
-import { BlueLmModerationError } from '../native/blueLm';
 import {
   fetchLatestDocumentPodcast,
   generateDocumentPodcast,
@@ -89,6 +99,7 @@ import {
 import {
   addReaderAnnotation,
   isReaderAnnotationLimitReached,
+  incomingRecalls,
   listReaderAnnotationsByDoc,
   removeReaderAnnotation,
   type ReaderAnnotation,
@@ -174,6 +185,7 @@ const READER_QA_ACTIONS: Array<{
 ];
 
 const FALLBACK_TITLE = '端侧大模型部署白皮书：重塑移动计算的未来';
+const NO_PARAGRAPHS: string[] = [];
 const FALLBACK_PARAGRAPHS = [
   '在过去的几年里，人工智能的重心主要集中在云端。巨大的算力池和海量的数据让云端模型变得无所不能。然而，随着用户对隐私、延迟和离线可用性的要求不断提高，将 AI 能力下放到边缘设备已成为不可逆转的趋势。',
   '端侧部署的核心挑战在于如何在极其有限的内存和功耗预算下，运行参数量庞大的模型。这需要我们在模型压缩、量化技术以及异构计算调度上取得突破。',
@@ -184,7 +196,7 @@ const VOICE_NOTE_EMPTY_PARAGRAPHS = [
   '原始录音已保存。',
   '自动转写能力接入后，这里会展示整理后的正文内容。',
 ];
-const SHOW_RAG_DEBUG = import.meta.env.DEV || import.meta.env.VITE_SHOW_RAG_DEBUG === 'true';
+const SHOW_RAG_DEBUG = import.meta.env.VITE_SHOW_RAG_DEBUG === 'true';
 const SHOW_RAG_TRACE = SHOW_RAG_DEBUG && import.meta.env.VITE_SHOW_RAG_TRACE === 'true';
 const READER_RAG_CLOUD_SOFT_TIMEOUT_MS = 1200;
 const READER_RAG_CLOUD_HARD_TIMEOUT_MS = 2500;
@@ -597,6 +609,7 @@ type ReaderBlockViewProps = {
   documentImageAssetsVersion: string;
   renderBlockBody: (block: ReaderBlock) => ReactNode;
   renderRagVisibilityStatus: (status: ReaderRagVisibilityStatus | null) => ReactNode;
+  onRecallJump: (docId: string, excerpt: string) => void;
   onRemoveAnnotation: (annotationId: string) => void;
 };
 
@@ -610,10 +623,12 @@ const ReaderBlockView = memo(function ReaderBlockView({
   renderBlockBody,
   renderRagVisibilityStatus,
   onRemoveAnnotation,
+  onRecallJump,
 }: ReaderBlockViewProps) {
   return (
     <motion.div
       data-rag-paragraph={block.id}
+      data-active={shouldShowRagVisibility || undefined}
       data-rag-legacy-paragraph={block.legacyId}
       initial={false}
       animate={
@@ -687,8 +702,19 @@ const ReaderBlockView = memo(function ReaderBlockView({
               <BookmarkPlus className="h-3.5 w-3.5" />
             )}
           </span>
-          <span className="min-w-0 flex-1 break-words">
-            {annotation.kind === 'qa_excerpt' ? (
+          <div className="min-w-0 flex-1 break-words">
+            {annotation.kind === 'recall' ? (
+              <details>
+                <summary className="cursor-pointer font-medium">先回忆一下 · {annotation.question}</summary>
+                {annotation.originalIdea && <p>{annotation.originalIdea}</p>}
+                <span className="block opacity-75">「{annotation.selectedText}」{annotation.via && ' · ' + annotation.via}</span>
+                <p className="my-2 border-l-2 border-current/30 pl-3">{annotation.note}</p>
+                <button type="button" className="text-left font-semibold underline underline-offset-4"
+                  onClick={() => annotation.sourceDocId && onRecallJump(annotation.sourceDocId, annotation.note)}>
+                  回到原文 · {annotation.sourceTitle || '来源文档'} ↗
+                </button>
+              </details>
+            ) : annotation.kind === 'qa_excerpt' ? (
               <>
                 <span className="font-medium">Q：{annotation.question}</span>
                 <br />
@@ -704,7 +730,7 @@ const ReaderBlockView = memo(function ReaderBlockView({
                 {annotation.note && <span className="font-medium">{annotation.note}</span>}
               </>
             )}
-          </span>
+          </div>
           <button
             type="button"
             aria-label="删除批注"
@@ -899,7 +925,7 @@ const buildReaderBlocks = (
 
     if (/^#{1,6}\s+/.test(firstLine)) {
       kind = 'heading';
-      level = Math.min(3, Math.max(1, (firstLine.match(/^#+/)?.[0].length || 1)));
+      level = firstLine.match(/^#+/)?.[0].length || 1;
     } else if (lines.length > 1 && lines.every((line) => /^\s*[-*+]\s+/.test(line))) {
       kind = 'unordered-list';
       items = lines.map((line) => line.replace(/^\s*[-*+]\s+/, '').trim()).filter(Boolean);
@@ -1246,6 +1272,7 @@ export default function Reader({
     clearPendingWormholeTarget,
     setPendingWormholeTarget,
     setCurrentReadingDocument,
+    documents,
     findDocumentById,
     ensureDocumentDetail,
     pausePlayback,
@@ -1258,8 +1285,18 @@ export default function Reader({
     ttsPreferences,
   } = useAppStore();
   const isDarkMode = theme === 'dark';
+  const moreTools = useRef<HTMLDialogElement>(null);
   const [isTypographyOpen, setIsTypographyOpen] = useState(false);
-  const [isOutlineOpen, setIsOutlineOpen] = useState(false);
+  const insightTriggerRef = useRef<HTMLElement | null>(null);
+  const [insightAnchor, setInsightAnchor] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    if (!isInsightOpen) return;
+    const update = () => setInsightAnchor(insightTriggerRef.current?.getBoundingClientRect() ?? null);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [isInsightOpen]);
+
+  const [isOutlineOpen, setIsOutlineOpen] = useState(() => classic && window.matchMedia('(min-width: 1000px) and (orientation: landscape)').matches);
   const [sourceJumpNotice, setSourceJumpNotice] = useState<string | null>(null);
   const sourceJumpNoticeTimerRef = useRef<number | null>(null);
   const [annotations, setAnnotations] = useState<ReaderAnnotation[]>([]);
@@ -1267,6 +1304,7 @@ export default function Reader({
     paragraphId: string;
     text: string;
   } | null>(null);
+  const [isRecallOpen, setRecallOpen] = useState(false);
   const [isNoteInputOpen, setIsNoteInputOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
 
@@ -1313,7 +1351,6 @@ export default function Reader({
   const [qaQuestion, setQaQuestion] = useState('');
   const [qaLoading, setQaLoading] = useState(false);
   const [qaError, setQaError] = useState<string | null>(null);
-  const [qaErrorKind, setQaErrorKind] = useState<'general' | 'moderation'>('general');
   const [qaStreamingItem, setQaStreamingItem] = useState<ReaderQaHistoryItem | null>(null);
   const [ragFeedbackByParagraphId, setRagFeedbackByParagraphId] = useState<Record<string, RagUserFeedbackValue>>({});
   const [qaFeedbackById, setQaFeedbackById] = useState<Record<string, RagUserFeedbackValue>>({});
@@ -1329,6 +1366,25 @@ export default function Reader({
   const wormholeAnimationFrameRef = useRef<number | null>(null);
   const feedbackNoticeTimerRef = useRef<number | null>(null);
   const currentReadingDocumentId = currentReadingDocument?.id;
+  const podcastLookup = useRef<AbortController | null>(null);
+  const [checkingPodcast, setCheckingPodcast] = useState(false);
+
+  useEffect(() => {
+    setCheckingPodcast(false);
+    setPodcastModalOpen(false);
+    return () => {
+      podcastLookup.current?.abort();
+      podcastLookup.current = null;
+    };
+  }, [currentReadingDocumentId]);
+
+  const dismissPodcastModal = () => {
+    podcastLookup.current?.abort();
+    podcastLookup.current = null;
+    setCheckingPodcast(false);
+    setPodcastModalOpen(false);
+  };
+
   const activeParagraphIdRef = useRef<string | null>(null);
   const focusScanFrameRef = useRef<number | null>(null);
   const paragraphNodesRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -1390,7 +1446,10 @@ export default function Reader({
     ? FALLBACK_PARAGRAPHS
     : currentReadingDocument.document_type === 'voice_note'
       ? VOICE_NOTE_EMPTY_PARAGRAPHS
-      : [];
+      : NO_PARAGRAPHS;
+  const bookmarkUrl = useMemo(() =>
+    !webSourceUrl && readingSourceContent.length <= 2000 ? sharedUrl(readingSourceContent) : null,
+    [webSourceUrl, readingSourceContent]);
   const readingBlocks = useMemo(
     () => buildReaderBlocks(readingSourceContent, readingTitle, readingFallbackParagraphs),
     [readingFallbackParagraphs, readingSourceContent, readingTitle],
@@ -1424,10 +1483,9 @@ export default function Reader({
           current.documentKey === renderDocumentKey
             ? current.limit
             : getInitialReaderRenderLimit(readingBlocks.length);
-        return {
-          documentKey: renderDocumentKey,
-          limit: updater(baseLimit),
-        };
+        const limit = updater(baseLimit);
+        if (current.documentKey === renderDocumentKey && current.limit === limit) return current;
+        return { documentKey: renderDocumentKey, limit };
       });
     },
     [readingBlocks.length, renderDocumentKey],
@@ -1481,7 +1539,12 @@ export default function Reader({
     if (!targetNode) {
       return false;
     }
-    targetNode.scrollIntoView({ behavior: 'smooth', block });
+    if (block === 'start') {
+      const headerBottom = document.querySelector('.reader-bar')?.getBoundingClientRect().bottom ?? 64;
+      window.scrollTo({ top: window.scrollY + targetNode.getBoundingClientRect().top - headerBottom - 12, behavior: 'smooth' });
+    } else {
+      targetNode.scrollIntoView({ behavior: 'smooth', block });
+    }
     setWormholeParagraphId(paragraphId);
     if (wormholeTimerRef.current) {
       window.clearTimeout(wormholeTimerRef.current);
@@ -1508,8 +1571,110 @@ export default function Reader({
     return true;
   };
 
+  const [outlineIndex, setOutlineIndex] = useState(0);
+  const readerColumn = useRef<HTMLDivElement>(null);
+  const columnPanel = isReaderQaOpen ? 'qa' : isOutlineOpen ? 'outline' : 'none';
+
+  // Track the line below the toolbar separately from the paragraph used for AI suggestions.
+  useLayoutEffect(() => {
+    const column = readerColumn.current;
+    if (!column) return;
+    const nodes = Array.from(column.querySelectorAll<HTMLElement>('[data-rag-paragraph]'));
+    if (!nodes.length) return;
+    const reader = column.closest<HTMLElement>('.reader-page');
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let tailSpace = 0;
+    let frame = 0;
+    let adjusting = false;
+    let index = 0;
+    let offset = 0;
+    let atEnd = false;
+    const capture = () => {
+      if (adjusting || reader?.dataset.leaving || width !== window.innerWidth || height !== window.innerHeight) return;
+      const guide = (document.querySelector('.reader-bar')?.getBoundingClientRect().bottom ?? 64) + 16;
+      let low = 0;
+      let high = nodes.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (nodes[middle].getBoundingClientRect().top <= guide) low = middle + 1;
+        else high = middle;
+      }
+      index = Math.max(0, low - 1);
+      offset = nodes[index].getBoundingClientRect().top;
+      const remaining = document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+      if (tailSpace && remaining > tailSpace + 3) {
+        tailSpace = 0;
+        column.style.removeProperty('padding-bottom');
+      }
+      atEnd = window.scrollY > 0 && remaining <= (tailSpace ? 1 : 3);
+      setOutlineIndex(atEnd ? nodes.length - 1 : index);
+    };
+    const main = column.querySelector('main')!;
+    let mainLeft = main.getBoundingClientRect().left;
+    let translation: Animation | undefined;
+    const settle = (duringResize: boolean) => {
+      cancelAnimationFrame(frame);
+      adjusting = true;
+      width = window.innerWidth;
+      height = window.innerHeight;
+      const until = performance.now() + (duringResize ? 250 : 0);
+      const restore = () => {
+        const naturalEnd = document.documentElement.scrollHeight - tailSpace - window.innerHeight;
+        const target = window.scrollY + nodes[index].getBoundingClientRect().top - offset;
+        // A taller viewport can clamp the scroll position before the anchored paragraph reaches
+        // the toolbar. Reserve just the missing space until the user scrolls back into the text.
+        const required = !atEnd && target > naturalEnd ? Math.ceil(target - naturalEnd) + 4 : 0;
+        if (required !== tailSpace) {
+          tailSpace = required;
+          column.style.paddingBottom = required ? required + 'px' : '';
+        }
+        window.scrollTo(0, atEnd ? document.documentElement.scrollHeight : target);
+        if (performance.now() < until) frame = requestAnimationFrame(restore);
+        else { adjusting = false; capture(); }
+      };
+      restore();
+    };
+    const resize = () => { if (width !== window.innerWidth || height !== window.innerHeight) {
+      translation?.cancel();
+      mainLeft = main.getBoundingClientRect().left;
+      settle(true);
+    } };
+    const interrupt = () => { cancelAnimationFrame(frame); adjusting = false; capture(); };
+    const panelObserver = new MutationObserver(() => {
+      const shift = new DOMMatrixReadOnly(getComputedStyle(main).transform === 'none' ? undefined : getComputedStyle(main).transform).m41;
+      translation?.cancel();
+      const nextLeft = main.getBoundingClientRect().left;
+      const distance = mainLeft + shift - nextLeft;
+      mainLeft = nextLeft;
+      if (!window.matchMedia('(min-width: 1000px) and (orientation: landscape)').matches) return;
+      settle(false);
+      if (distance && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        translation = main.animate(
+          [{ transform: `translateX(${distance}px)` }, { transform: 'translateX(0)' }],
+          { duration: 210, easing: 'cubic-bezier(.2,.7,.25,1)' },
+        );
+      }
+    });
+    panelObserver.observe(column, { attributes: true, attributeFilter: ['data-panel'] });
+    capture();
+    window.addEventListener('scroll', capture, { passive: true });
+    window.addEventListener('resize', resize);
+    window.addEventListener('pointerdown', interrupt);
+    window.addEventListener('wheel', interrupt, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      translation?.cancel();
+      panelObserver.disconnect();
+      column.style.removeProperty('padding-bottom');
+      window.removeEventListener('scroll', capture);
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('pointerdown', interrupt);
+      window.removeEventListener('wheel', interrupt);
+    };
+  }, [readingBlocks, renderedBlockLimit]);
+
   const jumpToOutlineParagraph = (paragraphId: string) => {
-    setIsOutlineOpen(false);
     scrollToReaderParagraph(paragraphId);
   };
 
@@ -1548,7 +1713,7 @@ export default function Reader({
       return;
     }
     const targetDoc = findDocumentById(docId);
-    if (!targetDoc || !targetDoc.raw_content?.trim()) {
+    if (!targetDoc) {
       showSourceJumpNotice('该来源文章不在本机，联网同步文档列表后才能打开');
       return;
     }
@@ -1645,11 +1810,8 @@ export default function Reader({
   }, []);
 
   useEffect(() => {
-    if (!currentReadingDocumentId || !activeParagraphId) {
-      return;
-    }
-    const index = readingBlocks.findIndex((block) => block.id === activeParagraphId);
-    if (index < 0) {
+    const index = outlineIndex;
+    if (!currentReadingDocumentId || !readingBlocks[index]) {
       return;
     }
     // 切换文档时重置“已写 index”基线，避免与上一篇段号撞号被误去重。
@@ -1680,7 +1842,7 @@ export default function Reader({
       flushReadingPosition,
       READING_POSITION_WRITE_DEBOUNCE_MS,
     );
-  }, [activeParagraphId, currentReadingDocumentId, readingBlocks, readingTitle, flushReadingPosition]);
+  }, [outlineIndex, currentReadingDocumentId, readingBlocks, readingTitle, flushReadingPosition]);
 
   // 换文档 / 卸载前立即落盘待写位置，确保防抖窗口内的最后一次位置不丢失。
   useEffect(() => {
@@ -1708,10 +1870,17 @@ export default function Reader({
     setAnnotations(
       currentReadingDocumentId ? listReaderAnnotationsByDoc(currentReadingDocumentId) : [],
     );
+    setRecallOpen(false);
     setPendingSelection(null);
     setIsNoteInputOpen(false);
     setNoteDraft('');
   }, [currentReadingDocumentId]);
+
+  const jumpRef = useRef(handleOpenRagSourceDoc);
+  useLayoutEffect(() => { jumpRef.current = handleOpenRagSourceDoc; });
+  const jumpToRecall = useCallback((id: string, excerpt: string) => {
+    void jumpRef.current(id, excerpt);
+  }, []);
 
   const refreshAnnotations = useCallback(() => {
     if (currentReadingDocumentId) {
@@ -1751,6 +1920,52 @@ export default function Reader({
     }
     return map;
   }, [annotations, readingBlocks, readingParagraphs]);
+
+  const incoming = useMemo(() => {
+    const byBlock = new Map<string, ReaderAnnotation[]>();
+    if (!currentReadingDocumentId) return byBlock;
+    for (const item of incomingRecalls(currentReadingDocumentId)) {
+      if (!documents.some(doc => doc.id === item.docId && doc.device_uuid === getOrCreateDeviceUUID())) continue;
+      const index = resolveParagraphIndexByContent(readingParagraphs, item.note);
+      if (index === null) continue;
+      const id = readingBlocks[index].id;
+      byBlock.set(id, [...(byBlock.get(id) || []), item]);
+    }
+    return byBlock;
+  }, [currentReadingDocumentId, documents, readingParagraphs, readingBlocks]);
+
+  const nearby = useMemo(() => {
+    if (!currentReadingDocumentId || degradedNotice || readerReadBlockReason) return null;
+    return buildConnections(documents, getOrCreateDeviceUUID(), currentReadingDocumentId);
+  }, [currentReadingDocumentId, documents, degradedNotice, readerReadBlockReason]);
+
+  const discovery = useMemo(() => {
+    if (!nearby) return null;
+    let best: { id: string; hit: Connection } | null = null;
+    for (const block of readingBlocks.slice(0, 32)) {
+      if (block.plainText.length < 10) continue;
+      const hit = nearby(block.plainText)[0];
+      if (hit && (!best || hit.score > best.hit.score)) best = { id: block.id, hit };
+    }
+    return best;
+  }, [nearby, readingBlocks]);
+
+  const saveConnection = (id: string, question: string, hit: Connection, selection?: string) => {
+    if (!currentReadingDocumentId) return false;
+    const preview = readingTextByParagraphId.get(id) || '';
+    const saved = addReaderAnnotation({
+      kind: 'recall', docId: currentReadingDocumentId, paragraphId: id,
+      paragraphIndex: resolveParagraphIndex(id), paragraphPreview: preview,
+      selectedText: selection || preview.slice(0, 65), question, note: hit.excerpt,
+      sourceDocId: hit.docId, sourceTitle: hit.title,
+      via: hit.via ? hit.reason + ' · ' + hit.via.title : undefined,
+    });
+    if (saved) {
+      refreshAnnotations();
+      showSourceJumpNotice('已连接两篇资料。展开问题，去原文看看另一端。');
+    }
+    return Boolean(saved);
+  };
 
   // WD-Q4：正文变短/重导入后，paragraphIndex 越界的批注会挂不上当前段落而静默消失——
   // 检测越界批注数并对每篇提示一次「可能错位」，而非让用户以为批注丢了（不做完整再定位，
@@ -1795,6 +2010,7 @@ export default function Reader({
       if (!paragraphId) {
         return;
       }
+      setRecallOpen(false);
       setPendingSelection({ paragraphId, text: text.slice(0, 300) });
       setIsNoteInputOpen(false);
       setNoteDraft('');
@@ -1802,6 +2018,7 @@ export default function Reader({
   };
 
   const clearPendingSelection = () => {
+    setRecallOpen(false);
     setPendingSelection(null);
     setIsNoteInputOpen(false);
     setNoteDraft('');
@@ -1853,6 +2070,18 @@ export default function Reader({
     } else {
       showSourceJumpNotice('本机存储已满，笔记未能保存');
     }
+  };
+
+  const saveIdea = (paragraphId: string, question: string, idea: string, selectedText?: string) => {
+    if (!currentReadingDocumentId) return false;
+    const saved = addReaderAnnotation({
+      docId: currentReadingDocumentId, paragraphId, paragraphIndex: resolveParagraphIndex(paragraphId),
+      paragraphPreview: readingTextByParagraphId.get(paragraphId),
+      kind: 'qa_excerpt', selectedText, question: (import.meta.env.VITE_READER_LAB === 'true'
+        ? '本地对照 · ' : 'AI 探索 · 待查证 · ') + question, note: idea,
+    });
+    if (saved) refreshAnnotations();
+    return Boolean(saved);
   };
 
   const handleSaveQaExcerpt = (item: ReaderQaHistoryItem) => {
@@ -2573,7 +2802,7 @@ export default function Reader({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!pendingWormholeTarget || !currentReadingDocument?.id) {
       return;
     }
@@ -2609,6 +2838,15 @@ export default function Reader({
     const tryScrollToTarget = () => {
       const targetNode = findReaderParagraphNode(targetParagraphId);
       if (targetNode) {
+        if (pendingWormholeTarget.resumeReading) {
+          const bar = document.querySelector('.reader-bar')?.getBoundingClientRect().bottom ?? 64;
+          const top = targetRenderIndex === readingBlocks.length - 1
+            ? document.documentElement.scrollHeight
+            : window.scrollY + targetNode.getBoundingClientRect().top - bar - 12;
+          window.scrollTo(0, top);
+          clearPendingWormholeTarget();
+          return;
+        }
         targetNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetNode.focus?.({ preventScroll: true });
         setWormholeParagraphId(targetParagraphId);
@@ -2635,7 +2873,8 @@ export default function Reader({
       wormholeAnimationFrameRef.current = window.requestAnimationFrame(tryScrollToTarget);
     };
 
-    wormholeAnimationFrameRef.current = window.requestAnimationFrame(tryScrollToTarget);
+    if (pendingWormholeTarget.resumeReading) tryScrollToTarget();
+    else wormholeAnimationFrameRef.current = window.requestAnimationFrame(tryScrollToTarget);
 
     return () => {
       if (wormholeAnimationFrameRef.current) {
@@ -2660,7 +2899,9 @@ export default function Reader({
 
     let selectedHit: RagInlineHit | null = null;
     let phrase: string | null = null;
-    for (const hit of ragHits) {
+    // Keep current-document matches as a fallback when no related document can be highlighted.
+    const relatedFirst = [...ragHits].sort((a, b) => Number(a.doc_id === currentReadingDocumentId) - Number(b.doc_id === currentReadingDocumentId));
+    for (const hit of relatedFirst) {
       const candidate = pickHighlightPhrase(plainText, hit.content);
       if (candidate) {
         selectedHit = hit;
@@ -2685,7 +2926,7 @@ export default function Reader({
     const before = markdownText.slice(0, start);
     const after = markdownText.slice(start + phrase.length);
     const citationTitle = selectedHit.doc_id
-      ? `关联文档片段 · ${selectedHit.doc_id.slice(0, 8)}`
+      ? findDocumentById(selectedHit.doc_id)?.title || `关联文档片段 · ${selectedHit.doc_id.slice(0, 8)}`
       : '关联文档片段';
 
     return (
@@ -2693,7 +2934,9 @@ export default function Reader({
         {renderInlineMarkdown(before, `${paragraphId}-before`)}
         <motion.span
           whileTap={{ scale: 0.98 }}
-          onClick={() => {
+          onClick={(event) => {
+            insightTriggerRef.current = event.currentTarget;
+            setInsightAnchor(event.currentTarget.getBoundingClientRect());
             openInsight({
               text: selectedHit.content,
               citations: [
@@ -2987,7 +3230,7 @@ export default function Reader({
     );
   };
 
-  const openDocumentPodcastPlayer = async (archive: DocumentPodcastItem) => {
+  const openDocumentPodcastPlayer = async (archive: DocumentPodcastItem, signal: AbortSignal) => {
     const anchoredArchive = archive as AnchoredDocumentPodcastItem;
     const savedProgress = Math.max(0, archive.progress_sec || 0);
     const savedDuration = Math.max(0, archive.duration_sec || 0);
@@ -2996,6 +3239,7 @@ export default function Reader({
       savedProgress >= Math.max(0, savedDuration - PODCAST_RESUME_RESTART_THRESHOLD_SEC);
     const resumeSec = nearEnd ? 0 : savedProgress;
     const source = await resolvePreferredAudioSource('document', archive.doc_id, archive.audio_url);
+    if (signal.aborted) return;
     const sourceRecord = source.record;
     const effectiveTheme = source.source === 'local' ? sourceRecord?.theme || archive.theme : archive.theme;
     const effectiveScript =
@@ -3031,7 +3275,7 @@ export default function Reader({
     onNavigate('player');
   };
 
-  const openCachedDocumentPodcastPlayer = async () => {
+  const openCachedDocumentPodcastPlayer = async (signal: AbortSignal) => {
     if (!currentReadingDocument?.id) {
       throw new Error('当前文档不可用');
     }
@@ -3042,6 +3286,7 @@ export default function Reader({
     }
 
     const source = await resolvePreferredAudioSource('document', currentReadingDocument.id, null);
+    if (signal.aborted) return;
     setAudioData(
       source.playbackUrl,
       buildTranscriptFromAnchors(
@@ -3063,7 +3308,7 @@ export default function Reader({
   };
 
   const handleOpenPodcast = async () => {
-    if (isPodcastLoading) {
+    if (isPodcastLoading || podcastLookup.current) {
       return;
     }
     if (!currentReadingDocument?.id) {
@@ -3090,12 +3335,20 @@ export default function Reader({
       return;
     }
 
-    setIsPodcastLoading(true);
+    const controller = new AbortController();
+    const { signal } = controller;
+    podcastLookup.current = controller;
+    setCheckingPodcast(true);
+    setPodcastModalTitle('正在检查本篇播客…');
+    setPodcastModalMessage('正在查找可播放的伴读播客。');
+    setPodcastModalCanGenerate(false);
+    setPodcastModalOpen(true);
     try {
-      const matched = await fetchLatestDocumentPodcast(currentReadingDocument.id);
+      const matched = await fetchLatestDocumentPodcast(currentReadingDocument.id, signal);
+      if (signal.aborted) return;
 
       if (matched?.status === 'ready' && matched.audio_url) {
-        await openDocumentPodcastPlayer(matched);
+        await openDocumentPodcastPlayer(matched, signal);
         return;
       }
 
@@ -3120,27 +3373,32 @@ export default function Reader({
       setPodcastModalCanGenerate(true);
       setPodcastModalOpen(true);
     } catch (error) {
+      if (signal.aborted) return;
       const message = error instanceof Error ? error.message : '';
-      if (currentReadingDocument?.id && (await isAudioCached('document', currentReadingDocument.id))) {
-        try {
-          await openCachedDocumentPodcastPlayer();
-          return;
-        } catch {
-          // Fall through to normal error handling when local cache index exists but blob is unavailable.
-        }
-      } else if (message.includes('404')) {
+      try {
+        await openCachedDocumentPodcastPlayer(signal);
+        return;
+      } catch {
+        if (signal.aborted) return;
+      }
+      if (message.startsWith('API request failed: 404 ')) {
         setPodcastModalTitle('生成本篇伴读播客');
         setPodcastModalMessage('当前文章还没有可播放播客，是否现在开始异步生成？');
         setPodcastModalCanGenerate(true);
         setPodcastModalOpen(true);
       } else {
         setPodcastModalTitle('播客服务暂不可用');
-        setPodcastModalMessage('暂时无法读取单篇伴读播客状态，请检查网络后重试。');
+        setPodcastModalMessage(message.startsWith('API request failed: 429 ')
+          ? '请求过于频繁，请稍后再试。'
+          : '暂时无法读取单篇伴读播客状态，请检查网络后重试。');
         setPodcastModalCanGenerate(false);
         setPodcastModalOpen(true);
       }
     } finally {
-      setIsPodcastLoading(false);
+      if (podcastLookup.current === controller) {
+        podcastLookup.current = null;
+        setCheckingPodcast(false);
+      }
     }
   };
 
@@ -3180,18 +3438,15 @@ export default function Reader({
     const actionMode = options?.actionMode ?? 'freeform';
     const question = (options?.questionOverride ?? qaQuestion).trim();
     if (!question) {
-      setQaErrorKind('general');
       setQaError('请输入问题后再提问');
       return;
     }
     if (!currentReadingDocument?.id) {
-      setQaErrorKind('general');
       setQaError('当前文档不可用，暂时无法发起问答');
       return;
     }
 
     setQaLoading(true);
-    setQaErrorKind('general');
     setQaError(null);
     setReaderQaOpen(true);
     const streamingId = `${Date.now()}`;
@@ -3292,7 +3547,6 @@ export default function Reader({
       setQaQuestion('');
       setQaStreamingItem(null);
     } catch (error) {
-      setQaErrorKind(error instanceof BlueLmModerationError ? 'moderation' : 'general');
       setQaError(error instanceof Error ? error.message : '问答请求失败，请稍后重试');
       setQaStreamingItem(null);
     } finally {
@@ -3515,7 +3769,7 @@ export default function Reader({
   };
 
   return (
-    <div className={`min-h-screen transition-colors duration-700 ease-in-out font-serif relative ${isDarkMode ? 'bg-[#151518] text-[#E0E0E0]' : 'bg-[#F9F8F6] text-[#2C2C2C]'}`}>
+    <div className={`reader-page min-h-screen transition-colors duration-700 ease-in-out font-serif relative ${isDarkMode ? 'bg-[#151518] text-[#E0E0E0]' : 'bg-[#F9F8F6] text-[#2C2C2C]'}`}>
       <AnimatePresence>
         {feedbackNotice ? (
           <motion.div
@@ -3538,20 +3792,32 @@ export default function Reader({
         initial={{ y: 0 }}
         animate={{ y: 0 }}
         transition={{ duration: 0 }}
-        className={`fixed top-0 left-0 right-0 max-w-[480px] mx-auto h-16 backdrop-blur-lg flex items-center justify-between px-4 z-40 font-sans border-b transition-colors duration-700 ${isDarkMode ? 'bg-[#151518]/80 border-gray-800/50' : 'bg-[#F9F8F6]/80 border-gray-200/30'}`}
+        className={`reader-bar fixed top-0 left-0 right-0 max-w-[480px] mx-auto h-16 backdrop-blur-lg flex items-center justify-between px-4 z-40 font-sans border-b transition-colors duration-700 ${isDarkMode ? 'bg-[#151518]/80 border-gray-800/50' : 'bg-[#F9F8F6]/80 border-gray-200/30'}`}
       >
         <button onClick={onBack} className={`p-2 -ml-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}>
           <ChevronLeft className={`w-6 h-6 ${isDarkMode ? 'text-gray-300' : 'text-gray-800'}`} />
         </button>
         <span className={`text-sm font-medium truncate max-w-[200px] ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>{readingTitle}</span>
         
-        <div className="flex items-center gap-1 relative">
-          {outlineItems.length > 0 && (
+        <div className="relative flex shrink-0 items-center gap-1">
+          {classic && <button type="button" aria-label="AI 问答" aria-expanded={isReaderQaOpen} data-reader-tool
+            className={cn('flex items-center gap-1 rounded-full px-2 py-2.5 text-xs font-semibold', isDarkMode ? 'text-violet-200' : 'text-[#6B46C1]')}
+            onClick={() => {
+              setIsTypographyOpen(false);
+              setIsOutlineOpen(false);
+              setReaderQaOpen(!isReaderQaOpen);
+            }}>
+            <MessageCircle size={17}/>AI<span className="hidden sm:inline">问答</span>
+          </button>}
+          {readingBlocks.length > 0 && (
             <button
               onClick={() => {
-                setIsOutlineOpen(!isOutlineOpen);
+                if (isReaderQaOpen) setReaderQaOpen(false);
+                setIsOutlineOpen(isReaderQaOpen || !isOutlineOpen);
                 setIsTypographyOpen(false);
               }}
+              aria-expanded={isOutlineOpen && !isReaderQaOpen}
+              data-reader-tool
               aria-label="文章目录"
               className={`p-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}
             >
@@ -3559,6 +3825,9 @@ export default function Reader({
             </button>
           )}
           <button
+            aria-label="阅读排版"
+            aria-expanded={isTypographyOpen}
+            data-reader-tool
             onClick={() => {
               setIsTypographyOpen(!isTypographyOpen);
               setIsOutlineOpen(false);
@@ -3567,39 +3836,39 @@ export default function Reader({
           >
             <Type className={`w-5 h-5 ${isDarkMode ? 'text-gray-300' : 'text-gray-800'}`} />
           </button>
-          <button
+          {classic ? <button
             onClick={() => void handleOpenPodcast()}
             className={`p-2 -mr-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}
           >
             <Headphones className={`w-5 h-5 ${isDarkMode ? 'text-gray-300' : 'text-gray-800'}`} />
-          </button>
+          </button> : <>
+            <button aria-label="更多阅读工具" className="p-2" onClick={() => moreTools.current?.showModal()}><ReaderMore size={21}/></button>
+            <dialog ref={moreTools} aria-label="阅读工具" onClick={e=>{if (e.target===e.currentTarget) moreTools.current?.close();}}
+              className={cn('m-auto w-[min(90vw,350px)] rounded-3xl p-0 shadow-xl backdrop:bg-black/30',isDarkMode?'bg-[#24242c] text-white':'bg-white text-slate-800')}>
+              <div className="space-y-2 p-5 text-sm">
+                <div className="flex items-center justify-between"><b>阅读工具</b><button aria-label="关闭阅读工具" onClick={()=>moreTools.current?.close()}><X size={18}/></button></div>
+                <button className="flex w-full items-center gap-3 rounded-xl p-3 hover:bg-violet-400/10" onClick={()=>{
+                  moreTools.current?.close(); setIsOutlineOpen(false); setIsTypographyOpen(false); setReaderQaOpen(true);
+                }}><MessageCircle size={18}/>AI 问答</button>
+                <button className="flex w-full items-center gap-3 rounded-xl p-3 hover:bg-violet-400/10" onClick={()=>{
+                  moreTools.current?.close();void handleOpenPodcast();
+                }}><Headphones size={18}/>听文章</button>
+              </div>
+            </dialog>
+          </>}
 
           {/* Outline Popover */}
           <AnimatePresence>
-            {isOutlineOpen && (
+            {isOutlineOpen && !isReaderQaOpen && readingBlocks.length > 0 && (
               <motion.div
-                initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                className={`absolute top-14 right-0 w-72 max-h-[60vh] overflow-y-auto rounded-2xl shadow-[0_20px_40px_rgba(0,0,0,0.15)] p-3 border backdrop-blur-2xl ${isDarkMode ? 'bg-[#1C1C1E]/90 border-gray-800' : 'bg-white/90 border-gray-100'}`}
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -12 }}
+                transition={{ duration: 0.22, ease: [0.2, 0.75, 0.25, 1] }}
+                className={`reader-outline absolute top-14 right-0 w-72 max-h-[60vh] overflow-y-auto rounded-2xl shadow-[0_20px_40px_rgba(0,0,0,0.15)] p-3 border backdrop-blur-2xl ${isDarkMode ? 'bg-[#1C1C1E]/90 border-gray-800' : 'bg-white/90 border-gray-100'}`}
               >
-                <div className={`px-2 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-[0.24em] ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>
-                  文章目录
-                </div>
-                {outlineItems.map((item) => (
-                  <button
-                    key={item.paragraphId}
-                    onClick={() => jumpToOutlineParagraph(item.paragraphId)}
-                    className={`w-full rounded-xl px-2 py-2 text-left text-[13px] leading-5 transition-colors ${
-                      isDarkMode ? 'text-gray-300 hover:bg-white/5' : 'text-gray-700 hover:bg-black/5'
-                    }`}
-                    style={{ paddingLeft: `${8 + (item.level - 1) * 14}px` }}
-                  >
-                    <span className={item.level === 1 ? 'font-semibold' : item.level === 2 ? 'font-medium' : ''}>
-                      {item.title}
-                    </span>
-                  </button>
-                ))}
+                <ReaderOutlineContents key={renderDocumentKey} items={outlineItems} onJump={jumpToOutlineParagraph}
+                  activeId={readingBlocks[outlineIndex]?.id ?? null} blocks={readingBlocks} currentIndex={outlineIndex} />
               </motion.div>
             )}
           </AnimatePresence>
@@ -3706,6 +3975,7 @@ export default function Reader({
       </motion.header>
 
       {/* Content */}
+      <div ref={readerColumn} className="reader-column" data-panel={columnPanel}>
       <main
         className={`pt-24 pb-32 px-6 ${resolveReadingWidthClass(readingPreferences.readingWidth)} mx-auto`}
         style={{ fontSize: `${fontSize}px` }}
@@ -3715,6 +3985,20 @@ export default function Reader({
           {readingTitle}
         </h1>
 
+        {bookmarkUrl && (
+          <a href={bookmarkUrl} target="_blank" rel="noopener noreferrer"
+            className="inline-block text-sm font-medium underline underline-offset-4">
+            打开文中链接 · {new URL(bookmarkUrl).hostname} ↗
+          </a>
+        )}
+        {currentReadingDocumentId && !degradedNotice && readingSourceContent && readingBlocks.length > 0 && (
+          <ReaderIdeas key={currentReadingDocumentId} id={currentReadingDocumentId}>
+          <Exploration nearby={nearby} onConnect={(question, hit) => saveConnection(readingBlocks[0].id, question, hit)}
+            key={currentReadingDocumentId} docId={currentReadingDocumentId}
+            context={readingSourceContent}
+            onSave={(idea,intent) => saveIdea(readingBlocks[0].id, intent, idea)} />
+          </ReaderIdeas>
+        )}
         {degradedNotice ? (
           <DegradedNoticeCard notice={degradedNotice} sourceUrl={webSourceUrl} isDarkMode={isDarkMode} />
         ) : null}
@@ -3807,8 +4091,8 @@ export default function Reader({
             const isWormholeHit = wormholeParagraphId === block.id;
             const shouldShowRagVisibility = activeParagraphId === block.id;
             return (
+              <Fragment key={block.id}>
               <ReaderBlockView
-                key={block.id}
                 block={block}
                 isDarkMode={isDarkMode}
                 isWormholeHit={isWormholeHit}
@@ -3819,8 +4103,22 @@ export default function Reader({
                 documentImageAssetsVersion={documentImageAssetsVersion}
                 renderBlockBody={renderBlockBody}
                 renderRagVisibilityStatus={renderRagVisibilityStatus}
+                onRecallJump={jumpToRecall}
                 onRemoveAnnotation={handleRemoveAnnotation}
               />
+              {incoming.get(block.id)?.map(item => (
+                <button key={item.id} onClick={() => jumpToRecall(item.docId, item.paragraphPreview)}
+                  className="mt-2 block w-full rounded-xl border border-teal-500/30 bg-teal-500/5 p-3 text-left font-sans text-sm leading-6 tracking-normal">
+                  <span className="block text-xs opacity-75">从这里回到《{findDocumentById(item.docId)?.title}》 ↗</span>
+                  {item.question}
+                </button>
+              ))}
+              {discovery?.id === block.id && !incoming.has(block.id) &&
+                !annotationsByParagraphId[block.id]?.some(a => a.sourceDocId === discovery.hit.docId) && (
+                  <Rediscovery key={currentReadingDocumentId + discovery.hit.docId} hit={discovery.hit}
+                    save={question => saveConnection(block.id, question, discovery.hit)} jump={jumpToRecall} />
+                )}
+              </Fragment>
             );
           })}
           {isProgressiveReaderRenderEnabled && !isProgressiveReaderRenderComplete ? (
@@ -3836,6 +4134,8 @@ export default function Reader({
           ) : null}
         </div> : null}
       </main>
+      </div>
+      <div aria-hidden="true" className="reader-bottom-fade" />
 
       {renderRagDebugPanel()}
 
@@ -3847,8 +4147,8 @@ export default function Reader({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
             className={cn(
-              'fixed bottom-24 left-5 right-5 z-[58] mx-auto max-w-[456px] rounded-[20px] border p-3 font-sans shadow-[0_16px_48px_rgba(0,0,0,0.18)] backdrop-blur-2xl',
-              isDarkMode ? 'bg-[#1B1D22]/92 border-[#5C6683]/28' : 'bg-white/95 border-[#A9B5C8]/40',
+              'fixed bottom-24 left-5 right-5 z-[58] mx-auto max-h-[65dvh] overflow-y-auto max-w-[456px] rounded-[20px] border p-3 font-sans shadow-[0_16px_48px_rgba(0,0,0,0.18)] backdrop-blur-2xl',
+              isDarkMode ? 'bg-[#1B1D22]/92 text-gray-100 border-[#5C6683]/28' : 'bg-white/95 text-gray-800 border-[#A9B5C8]/40',
             )}
           >
             <div className="flex items-start gap-2">
@@ -3864,7 +4164,46 @@ export default function Reader({
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            {isNoteInputOpen ? (
+            {isRecallOpen && currentReadingDocumentId ? (
+              <RecallPicker nearby={nearby} onConnect={(question, hit) => {
+                  const ok = saveConnection(pendingSelection.paragraphId, question, hit, pendingSelection.text);
+                  if (ok) clearPendingSelection();
+                  return ok;
+                }} key={pendingSelection.paragraphId + pendingSelection.text}
+                onQuestion={question => {
+                  const saved = addReaderAnnotation({
+                    kind: 'qa_excerpt', docId: currentReadingDocumentId,
+                    paragraphId: pendingSelection.paragraphId,
+                    paragraphIndex: resolveParagraphIndex(pendingSelection.paragraphId),
+                    paragraphPreview: readingTextByParagraphId.get(pendingSelection.paragraphId),
+                    selectedText: pendingSelection.text, question, note: '待补原文',
+                  });
+                  if (!saved) return showSourceJumpNotice('问题保存失败，请检查批注数量和本机空间');
+                  refreshAnnotations();
+                  clearPendingSelection();
+                  showSourceJumpNotice('已记下问题，可在书架的联想记录中补充原文');
+                }}
+                onIdea={(question, idea) => saveIdea(pendingSelection.paragraphId, question || pendingSelection.text, idea, pendingSelection.text)}
+                documents={documents} docId={currentReadingDocumentId} text={pendingSelection.text}
+                onSave={(question, source) => {
+                  const saved = addReaderAnnotation({
+                    kind: 'recall', docId: currentReadingDocumentId,
+                    paragraphId: pendingSelection.paragraphId,
+                    paragraphIndex: resolveParagraphIndex(pendingSelection.paragraphId),
+                    paragraphPreview: readingTextByParagraphId.get(pendingSelection.paragraphId),
+                    selectedText: pendingSelection.text, question,
+                    sourceDocId: source.docId, sourceTitle: source.title, note: source.excerpt,
+                  });
+                  if (!saved) {
+                    showSourceJumpNotice(isReaderAnnotationLimitReached(currentReadingDocumentId)
+                      ? '本文批注已满' : '联想保存失败，请检查本机存储空间');
+                    return;
+                  }
+                  refreshAnnotations();
+                  clearPendingSelection();
+                  showSourceJumpNotice('联想已保存在原段落下方');
+                }} />
+            ) : isNoteInputOpen ? (
               <div className="mt-2 flex items-center gap-2">
                 <input
                   autoFocus
@@ -3897,6 +4236,10 @@ export default function Reader({
               </div>
             ) : (
               <div className="mt-2 flex items-center gap-2">
+                <button type="button" onClick={() => setRecallOpen(true)}
+                  className="h-9 flex-1 rounded-xl bg-[#6B46C1] text-xs font-medium text-white">
+                  {classic ? '超级联想' : '联想'}
+                </button>
                 <button
                   type="button"
                   onClick={handleSaveHighlight}
@@ -3952,15 +4295,14 @@ export default function Reader({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
               onClick={closeInsight}
-              className="fixed inset-0 bg-black/20 z-[60] backdrop-blur-[2px]"
+              className="fixed inset-0 bg-black/20 z-[60]"
             />
             <motion.div 
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className={`fixed bottom-0 left-0 right-0 max-w-[480px] mx-auto h-[55vh] backdrop-blur-2xl rounded-t-[32px] z-[61] shadow-[0_-10px_40px_rgba(0,0,0,0.08)] flex flex-col font-sans border transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]/90 border-gray-800' : 'bg-white/90 border-white/50'}`}
+              {...sheetMotion(matchMedia('(min-width: 1000px) and (orientation: landscape)').matches)}
+              style={insightAnchor ? { '--insight-left': `${insightAnchor.right + 12}px`, '--insight-top': `${insightAnchor.top}px` } as CSSProperties : undefined}
+              className={`reader-insight fixed bottom-0 left-0 right-0 max-w-[480px] mx-auto h-[55vh] backdrop-blur-2xl rounded-t-[32px] z-[61] shadow-[0_-10px_40px_rgba(0,0,0,0.08)] flex flex-col font-sans border transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]/90 border-gray-800' : 'bg-white/90 border-white/50'}`}
             >
               <div className="flex justify-center pt-4 pb-2">
                 <div className={`w-12 h-1.5 rounded-full ${isDarkMode ? 'bg-gray-600' : 'bg-gray-300/80'}`} />
@@ -4003,17 +4345,17 @@ export default function Reader({
         )}
       </AnimatePresence>
 
-      <AnimatePresence mode="wait">
+      <AnimatePresence initial={false}>
         {isReaderQaOpen ? (
           <motion.div
             key="reader-qa-expanded"
-            initial={{ opacity: 0, x: -10, y: 20, scale: 0.95 }}
+            initial={{ opacity: 0, x: window.innerWidth >= 1000 ? 18 : 0, y: window.innerWidth >= 1000 ? 0 : 16 }}
             animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-            exit={{ opacity: 0, x: -8, y: 14, scale: 0.97 }}
-            transition={{ type: 'spring', stiffness: 250, damping: 27, mass: 0.86 }}
+            exit={{ opacity: 0, x: window.innerWidth >= 1000 ? 18 : 0, y: window.innerWidth >= 1000 ? 0 : 16 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             style={{ transformOrigin: 'left bottom' }}
             className={cn(
-              "fixed left-5 right-5 bottom-5 z-[56] w-auto max-w-[456px] rounded-[24px] border backdrop-blur-2xl shadow-[0_16px_48px_rgba(0,0,0,0.18)]",
+              "reader-qa fixed left-5 right-5 bottom-5 z-[56] w-auto max-w-[456px] rounded-[24px] border backdrop-blur-2xl shadow-[0_16px_48px_rgba(0,0,0,0.18)]",
               isDarkMode ? "bg-[#1B1D22]/88 border-[#5C6683]/28" : "bg-[#F9FAFC]/90 border-[#A9B5C8]/40",
             )}
           >
@@ -4151,52 +4493,15 @@ export default function Reader({
                   </button>
                 </div>
                 {qaError && (
-                  qaErrorKind === 'moderation' ? (
-                    <div
-                      role="alert"
-                      className={cn(
-                        "flex items-start gap-2 rounded-lg border px-3 py-2",
-                        isDarkMode
-                          ? "border-rose-300/25 bg-rose-400/10 text-rose-100"
-                          : "border-rose-200 bg-rose-50 text-rose-800",
-                      )}
-                    >
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <div>
-                        <p className="text-xs font-semibold">端侧文本安全审核已拦截</p>
-                        <p className="mt-0.5 text-[11px] leading-5">{qaError}</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className={cn("text-[11px]", isDarkMode ? "text-[#D8A9AF]" : "text-[#A24F5A]")}>
-                      {qaError}
-                    </p>
-                  )
+                  <p className={cn("text-[11px]", isDarkMode ? "text-[#D8A9AF]" : "text-[#A24F5A]")} role="alert">
+                    {qaError}
+                  </p>
                 )}
                 {renderRagTraceSummary()}
               </div>
             </div>
           </motion.div>
-        ) : (
-          <motion.button
-            key="reader-qa-collapsed"
-            initial={{ opacity: 0, x: -8, y: 16, scale: 0.9 }}
-            animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-            exit={{ opacity: 0, x: -6, y: 10, scale: 0.92 }}
-            transition={{ type: 'spring', stiffness: 300, damping: 25, mass: 0.82 }}
-            style={{ transformOrigin: 'left bottom' }}
-            onClick={() => setReaderQaOpen(true)}
-            className={cn(
-              "fixed left-5 bottom-9 z-[56] inline-flex items-center gap-2 rounded-full border px-3.5 py-2.5 text-sm font-semibold backdrop-blur-2xl shadow-[0_12px_30px_rgba(0,0,0,0.16)]",
-              isDarkMode
-                ? "bg-[#1B1D22]/88 border-[#5C6683]/28 text-[#D9E2F6]"
-                : "bg-[#F9FAFC]/92 border-[#A9B5C8]/40 text-[#2F3B4F]",
-            )}
-          >
-            <MessageCircle className={cn("h-4 w-4", isDarkMode ? "text-[#B8C5E8]" : "text-[#60789A]")} />
-            AI 问答
-          </motion.button>
-        )}
+        ) : null}
       </AnimatePresence>
 
       {/* Mini Player Pill */}
@@ -4251,7 +4556,7 @@ export default function Reader({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setPodcastModalOpen(false)}
+              onClick={dismissPodcastModal}
               className="fixed inset-0 bg-black/35 z-[70] backdrop-blur-[2px]"
             />
             <motion.div
@@ -4260,20 +4565,12 @@ export default function Reader({
               exit={{ opacity: 0, y: 16, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 220, damping: 24 }}
               className={cn(
-                "fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[71] w-[86%] max-w-[420px] rounded-3xl border p-6 shadow-[0_24px_64px_rgba(0,0,0,0.22)] backdrop-blur-2xl",
+                "podcast-confirm fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[71] w-[86%] max-w-[420px] rounded-3xl border p-6 shadow-[0_24px_64px_rgba(0,0,0,0.22)] backdrop-blur-2xl",
                 isDarkMode
-                  ? "bg-[#1C1C1E]/92 border-white/10"
-                  : "bg-white/92 border-[#6B46C1]/18",
+                  ? "bg-[#1C1C1E] border-white/10"
+                  : "bg-white border-[#6B46C1]/18",
               )}
             >
-              <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl">
-                <div
-                  className={cn(
-                    "absolute -top-14 -right-16 h-40 w-40 rounded-full blur-3xl opacity-35",
-                    isDarkMode ? "bg-[#6B46C1]/45" : "bg-[#6B46C1]/25",
-                  )}
-                />
-              </div>
               <div className="relative">
                 <div className="mb-4 flex items-center gap-2 text-[#6B46C1]">
                   <Sparkles className="h-4 w-4" />
@@ -4287,13 +4584,13 @@ export default function Reader({
                 </p>
                 <div className="mt-6 flex items-center justify-end gap-2">
                   <button
-                    onClick={() => setPodcastModalOpen(false)}
+                    onClick={dismissPodcastModal}
                     className={cn(
                       "rounded-full px-4 py-2 text-sm font-medium transition-colors",
                       isDarkMode ? "bg-white/8 text-gray-200 hover:bg-white/14" : "bg-gray-100 text-gray-700 hover:bg-gray-200",
                     )}
                   >
-                    {podcastModalCanGenerate ? '取消' : '我知道了'}
+                    {checkingPodcast || podcastModalCanGenerate ? '取消' : '我知道了'}
                   </button>
                   {podcastModalCanGenerate && (
                     <button
@@ -4316,4 +4613,16 @@ export default function Reader({
       </AnimatePresence>
     </div>
   );
+}
+
+function ReaderIdeas({id,children}:{id:string;children:React.ReactNode}) {
+  const [expanded,setExpanded] = useState(()=>scheduledFor(id));
+  if (classic) return <>{children}</>;
+  return <div className="my-3 font-sans text-sm tracking-normal">
+    <button aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}
+      className="flex w-fit items-center gap-2 rounded-full bg-violet-400/10 px-3 py-2 text-xs font-medium">
+      <Sparkles size={14}/>联想<ExpandIdeas size={13} className={expanded?'rotate-180':''}/>
+    </button>
+    <div hidden={!expanded}>{children}</div>
+  </div>;
 }

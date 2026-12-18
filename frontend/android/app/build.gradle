@@ -51,16 +51,6 @@ repositories {
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
-    def blueLmAar = file('libs/llm-sdk-release.aar')
-    if (!blueLmAar.exists()) {
-        blueLmAar = rootProject.file('../../.codex-build/bluelm-demo/app/libs/llm-sdk-release.aar')
-    }
-    def cmsAar = file('libs/aisdk-cms-local-1.0.0.0.aar')
-    if (!cmsAar.exists()) {
-        cmsAar = rootProject.file('../../.codex-build/bluelm-demo/app/libs/aisdk-cms-local-1.0.0.0.aar')
-    }
-    implementation files(blueLmAar)
-    implementation files(cmsAar)
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"

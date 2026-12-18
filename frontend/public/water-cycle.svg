@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 200">
+<rect width="540" height="200" rx="20" fill="#eef7fb"/>
+<path d="M98 136 Q270 -90 442 136 M405 159 H135" fill="none" stroke="#4a99ac" stroke-width="3" stroke-dasharray="7 5"/>
+<path d="M200 40 l-19 -2 6 16 M392 80 l-17 -5 11 -11 M260 159 l15 -10 v20" fill="#25788c"/>
+<g font-family="sans-serif" fill="#174866" font-size="22" text-anchor="middle">
+<text x="92" y="165">蒸发</text><text x="270" y="66">凝结</text><text x="448" y="165">降水</text></g></svg>

@@ -43,6 +43,9 @@ export const syncAllVectorDeltaPages = async (options?: {
       ? previousMeta.lastCursor || undefined
       : undefined;
   let batch = 0;
+  let versionRestarts = 0;
+  let activePageVersion = cursor ? previousMeta?.version : undefined;
+  let targetedChunks: VectorSyncDeltaResponse['chunks'] = [];
   let synced = cursor ? previousMeta?.syncedChunkCount || 0 : 0;
   let snapshot: LocalVectorStoreSnapshot | null = null;
   let lastResponse: VectorSyncDeltaResponse | null = null;
@@ -60,16 +63,23 @@ export const syncAllVectorDeltaPages = async (options?: {
 
     if (
       cursor &&
-      previousMeta?.version &&
-      response.server_version !== previousMeta.version
+      activePageVersion &&
+      response.server_version !== activePageVersion
     ) {
       // An offset cursor only belongs to the version that produced it. If the
       // server changed while the app was interrupted, restart from page one.
       cursor = undefined;
       synced = 0;
       batch = 0;
+      targetedChunks = [];
+      activePageVersion = undefined;
+      if (previousMeta) previousMeta.isComplete = false;
+      if (++versionRestarts > 3) {
+        throw new Error('向量同步期间服务端版本持续变化，请稍后重试');
+      }
       continue;
     }
+    activePageVersion = response.server_version;
 
     const isUnchangedCompleteSnapshot =
       !targeted &&
@@ -104,10 +114,41 @@ export const syncAllVectorDeltaPages = async (options?: {
       break;
     }
 
+    if (targeted) {
+      targetedChunks.push(...response.chunks);
+      synced += response.returned_count ?? response.chunks.length;
+      cursor = response.next_cursor || undefined;
+      if (response.has_more && cursor) {
+        options?.onProgress?.({ batch, synced, total: synced + 1, retained: localSnapshot?.chunks.length ?? 0 });
+        continue;
+      }
+      const completeResponse = {
+        ...response,
+        chunks: targetedChunks,
+        returned_count: targetedChunks.length,
+        has_more: false,
+        next_cursor: null,
+        is_full_sync: false,
+      };
+      snapshot = applyVectorSyncDelta(completeResponse, {
+        excludedDocIds: options?.excludedDocIds ?? getEvictedVectorDocIds(),
+        replacedDocIds: options?.docIds,
+      }).snapshot;
+      await ensureLocalVectorStorePersisted();
+      lastResponse = completeResponse;
+      saveVectorSyncFromDelta(completeResponse, {
+        syncedChunkCount: 0,
+        retainedChunkCount: snapshot.chunks.length,
+        isComplete: false,
+        lastCursor: null,
+      });
+      options?.onProgress?.({ batch, synced, total: synced, retained: snapshot.chunks.length });
+      break;
+    }
+
     const applied = applyVectorSyncDelta(response, {
       excludedDocIds: options?.excludedDocIds ?? getEvictedVectorDocIds(),
       appendFullSyncPage: Boolean(cursor),
-      replacedDocIds: targeted ? options?.docIds : undefined,
     });
     snapshot = applied.snapshot;
     // Persist the page before advancing the resumable cursor. A force-stop can

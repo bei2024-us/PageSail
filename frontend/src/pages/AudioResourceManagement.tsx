@@ -79,9 +79,9 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0.85 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.12 }}
       className={cn(
         'min-h-screen font-sans transition-colors duration-700',
         isDarkMode ? 'bg-[#151518] text-[#E0E0E0]' : 'bg-[#F9F8F6] text-[#2C2C2C]',
@@ -89,7 +89,7 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
     >
       <header
         className={cn(
-          'sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
+          'section-header section-back sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
           isDarkMode ? 'border-white/5 bg-[#151518]/78' : 'border-black/5 bg-[#F9F8F6]/82',
         )}
       >
@@ -111,7 +111,7 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
       <main className="mx-auto flex max-w-4xl flex-col gap-6 px-5 pb-16 pt-6">
         <section
           className={cn(
-            'rounded-[28px] border p-5 backdrop-blur-xl',
+            'audio-layout rounded-[28px] border p-5 backdrop-blur-xl',
             isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
           )}
         >
@@ -166,7 +166,7 @@ export default function AudioResourceManagement({ onBack }: { onBack: () => void
             </div>
           )}
 
-          <div className="mt-4 space-y-3">
+          <div className="audio-records mt-4 space-y-3">
             {audioRecords.length === 0 ? (
               <div className={cn('rounded-2xl border px-4 py-4 text-sm leading-6', isDarkMode ? 'border-white/8 bg-white/[0.03] text-gray-400' : 'border-black/5 bg-[#FAFAFC] text-gray-500')}>
                 当前还没有本地音频缓存。你可以先在播客播放器右上角 `...` 菜单中下载到本地。

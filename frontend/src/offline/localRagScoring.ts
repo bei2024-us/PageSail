@@ -129,7 +129,7 @@ export const scoreLocalRagChunks = (
   options?: LocalRagScoringOptions,
 ): LocalRagScoredChunk[] => {
   const queryTerms = extractLocalRagTerms(query);
-  if (queryTerms.length === 0 || chunks.length === 0) {
+  if (chunks.length === 0 || !query.trim() || (queryTerms.length === 0 && !options?.vectorRanks?.length)) {
     return [];
   }
   const vectorRankByChunkId = new Map<string, LocalRagVectorRank>();

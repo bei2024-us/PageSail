@@ -2,14 +2,14 @@
 
 页航是基于知境 ReadVerse 继承开发的移动端阅读项目。初始版本将导入、阅读、历史资料联想和问答放在同一个阅读流程中。导入、问答、音频和检索的可用性取决于部署配置、网络、端侧模型及目标设备。
 
-2026 年 12 月的云端小样本验收覆盖了健康检查、文本和 PDF、向量检索和重排、当前文档流式问答及部分设备隔离。新 APK、完整端云同步、离线模型和音频等能力仍有待验项。参见[实施验收](docs/deployment/05_后端部署实施与验收报告.md)及[客户端联调](docs/deployment/06_客户端联调与团队交付说明.md)。
+2026 年 12 月的云端小样本验收覆盖了健康检查、文本和 PDF、向量检索和重排、当前文档流式问答及部分设备隔离。后续可靠性修复已完成本地自动测试和 Android 手机模拟器基础流程测试；共享后端尚未部署该修复，完整端云同步、音频及真实并发仍待验收。参见[实施验收](docs/deployment/05_后端部署实施与验收报告.md)及[客户端联调](docs/deployment/06_客户端联调与团队交付说明.md)。
 
 ## 架构和目录
 
 | 路径 | 内容 |
 | --- | --- |
 | [frontend](frontend/) | React、TypeScript、Vite，包含阅读器、IndexedDB 本地数据、关键词检索及 Transformers.js MiniLM 端侧运行时 |
-| [frontend/android](frontend/android/) | Capacitor Android 工程和 BlueLM 原生接入，应用 ID 沿用 `com.readverse.app` |
+| [frontend/android](frontend/android/) | Capacitor Android 工程；已移除 vivo BlueLM 原生接入，应用 ID 沿用 `com.readverse.app` |
 | [backend](backend/) | Python、FastAPI、Uvicorn，使用 Supabase/PostgreSQL 保存业务数据、ChromaDB 保存云端向量，按功能接入百炼与 MinerU |
 | [backend/migrations](backend/migrations/) | Supabase 数据库 SQL 迁移 |
 | [deploy](deploy/) | 容器配套说明、Nginx、ACME、Certbot 续期钩子和 Supabase 授权 |
@@ -39,25 +39,25 @@ Copy-Item .env.example .env
 .\.venv\Scripts\python.exe -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-独立数据库按 001–013 应用迁移，实际授权要求见[部署说明](deploy/README.md)。后端密钥只放在服务端环境。付费或会写入的调用由团队按授权、预算及测试数据范围安排。
+独立数据库按编号顺序应用 001–015 迁移；已有环境先备份并核对 010、014、015，历史重复数据会使 014/015 主动停止，不能自动删除。实际授权要求见[部署说明](deploy/README.md)。后端密钥只放在服务端环境。付费或会写入的调用由团队按授权、预算及测试数据范围安排。
 
 ## Android 构建及云端接入
 
-安装 Android Studio、Android SDK Platform 36 和 JDK 21，使用工程自带的 Gradle Wrapper。构建前检查 `CAPACITOR_DEV_SERVER_URL` 未指向开发服务器。在 `frontend` 中完成 `npm ci` 后，以下命令使用带证书的团队 HTTPS 入口构建调试包：
+安装 Android Studio、Android SDK Platform 36 和 JDK 21，使用工程自带的 Gradle Wrapper。在 `frontend` 中完成 `npm ci` 后，以下命令使用团队 HTTPS 入口构建可安装的调试包：
 
 ```powershell
 Set-Location frontend
-$env:VITE_API_BASE_URL = 'https://<团队提供的后端主机>'
-Remove-Item Env:CAPACITOR_DEV_SERVER_URL -ErrorAction SilentlyContinue
-npm run build
-npm run cap:sync
-Set-Location android
-.\gradlew.bat :app:assembleDebug
+$env:READVERSE_RELEASE_API_URL = 'https://<团队提供的后端主机>'
+npm run build:android:apk
 ```
 
-按实际入口替换主机，路径中省略 `/api`。调试 APK 输出在 `frontend/android/app/build/outputs/apk/debug/`。本地调试预设 `build:android:offline*` 会覆盖远程地址。真机 HTTPS、请求头、CORS、流式与上传检查见[联调清单](docs/deployment/06_客户端联调与团队交付说明.md)。
+按实际入口替换主机，路径中省略 `/api`。脚本会检查 HTTPS 地址、清除固定设备 UUID 与开发服务器地址，依次执行类型检查、Web 构建、Capacitor 同步和 Gradle 打包。调试 APK 输出在 `frontend/android/app/build/outputs/apk/debug/`，不会提交到仓库。本地调试预设 `build:android:offline*` 会覆盖远程地址。真机 HTTPS、请求头、CORS、流式与上传检查见[联调清单](docs/deployment/06_客户端联调与团队交付说明.md)。
 
-现有 Gradle 配置引用 `llm-sdk-release.aar` 和 `aisdk-cms-local-1.0.0.0.aar`，通常从 `frontend/android/app/libs/` 加载。依赖没有随 Git 分发，干净克隆需要由有授权的维护者提供兼容 SDK。SDK、包含该 SDK 的 APK 的分发许可及目标机支持范围仍需确认。BlueLM 与 MiniLM 是两套依赖，后者的端侧向量模型通过应用资源管理下载。
+vivo BlueLM 原生生成和文本审核桥接已移除，Android 构建不再需要对应 AAR。MiniLM 端侧向量模型仍可通过应用资源管理下载；AI 生成问答需要联网。正式发布包还需要团队保管的 Android 签名密钥。
+
+## 可靠性修复验收范围
+
+本地前端 254 项、后端 237 项自动测试通过；Android 手机模拟器已验证创建、阅读、Markdown 导入与搜索、问答、录音、删除、断网阅读和恢复联网后的队列同步。文件解析、播客、长文索引及跨设备并发尚未在运行本分支代码的后端上完成验收。部署前需先核对数据库迁移和旧数据，并由后端负责人确认服务端密钥、对象存储与预算配置。此分支供团队审查和联调，不能把本地测试记为线上验收。
 
 ## 部署和协作
 

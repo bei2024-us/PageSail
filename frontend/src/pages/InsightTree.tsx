@@ -103,21 +103,9 @@ const buildGraphLayout = (data: InsightTreeGenerateResponse): { nodes: Node[]; e
         isRoot: node.id === rootId,
         hasChildren: childrenCount > 0,
         isExpanded: true,
-        parentId: null,
       },
     };
   });
-
-  const nodeById = new Map(nodes.map((n) => [n.id, n]));
-  for (const edge of data.edges) {
-    const target = nodeById.get(edge.target);
-    if (target && target.data) {
-      target.data = {
-        ...target.data,
-        parentId: edge.source,
-      };
-    }
-  }
 
   const edges: Edge[] = data.edges.map((edge, index) => ({
     id: `e-${edge.source}-${edge.target}-${index}`,
@@ -322,9 +310,11 @@ const TechZenNode = ({ id, data }: NodeProps) => {
       </span>
       
       {hasChildren && (
-        <div className={`flex items-center justify-center w-4 h-4 rounded-full transition-colors ${isDarkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>
+        <button type="button" aria-expanded={isExpanded} aria-label={`${isExpanded ? '收起' : '展开'}${data.label}`}
+          onClick={event => { event.stopPropagation(); (data.onToggle as (id: string) => void)(id); }}
+          className={`nodrag nopan flex items-center justify-center w-8 h-8 rounded-full transition-colors ${isDarkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>
           {isExpanded ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-        </div>
+        </button>
       )}
 
       <Handle type="source" position={Position.Bottom} className="opacity-0" />
@@ -374,7 +364,7 @@ const InsightTreeFlow = ({
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = React.useState<Date | null>(null);
   const [isUsingSnapshot, setIsUsingSnapshot] = React.useState(false);
-  const [documentsById, setDocumentsById] = React.useState<Record<string, DocumentItem>>({});
+  const [documentsById, setDocumentsById] = React.useState<Record<string, DocumentItem>>(() => mapDocumentsById(readCachedDocuments()));
   const [selectedNodeLabel, setSelectedNodeLabel] = React.useState<string>('');
   const [selectedNodeDocs, setSelectedNodeDocs] = React.useState<DocumentItem[]>([]);
   const [selectedNodeInsight, setSelectedNodeInsight] = React.useState<string>('');
@@ -482,33 +472,6 @@ const InsightTreeFlow = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (Object.keys(documentsById).length === 0) {
-      return;
-    }
-    setNodes((prev) =>
-      prev.map((node) => {
-        const docIds: string[] = Array.isArray(node.data?.docIds) ? node.data.docIds : [];
-        const hasChildren = Boolean(node.data?.hasChildren);
-        const isLeafDocNode = docIds.length === 1 && !hasChildren;
-        if (!isLeafDocNode) {
-          return node;
-        }
-        const mappedDoc = documentsById[docIds[0]];
-        if (!mappedDoc?.title) {
-          return node;
-        }
-        return {
-          ...node,
-          data: {
-            ...node.data,
-            label: normalizeNodeLabel(mappedDoc.title),
-          },
-        };
-      }),
-    );
-  }, [documentsById, setNodes]);
-
   // Update edge colors dynamically on theme change
   useEffect(() => {
     setEdges((eds) => eds.map(e => ({
@@ -522,42 +485,51 @@ const InsightTreeFlow = ({
     })));
   }, [isDarkMode, setEdges]);
 
-  // Handle Collapse / Expand Logic
-  const toggleNode = useCallback((nodeId: string, isCurrentlyExpanded: boolean) => {
-    setNodes((nds) => {
-      const updatedNodes = nds.map(n => {
-        if (n.id === nodeId) {
-          return { ...n, data: { ...n.data, isExpanded: !isCurrentlyExpanded } };
-        }
-        return n;
-      });
-      const nodeById = new Map(updatedNodes.map((nodeItem) => [nodeItem.id, nodeItem]));
-      const visibilityCache = new Map<string, boolean>();
-      const isVisible = (nodeItem: Node): boolean => {
-        if (nodeItem.id === 'root') {
-          return true;
-        }
-        const cached = visibilityCache.get(nodeItem.id);
-        if (cached !== undefined) {
-          return cached;
-        }
-        const parentId = nodeItem.data.parentId as string | undefined;
-        if (!parentId) {
-          visibilityCache.set(nodeItem.id, true);
-          return true;
-        }
-        const parentNode = nodeById.get(parentId);
-        const visible = Boolean(parentNode?.data.isExpanded) && Boolean(parentNode && isVisible(parentNode));
-        visibilityCache.set(nodeItem.id, visible);
-        return visible;
-      };
-
-      return updatedNodes.map(n => {
-        const visible = isVisible(n);
-        return n.hidden === !visible ? n : { ...n, hidden: !visible };
-      });
-    });
+  const toggleNode = useCallback((id: string) => {
+    setNodes(previous => previous.map(node => node.id === id
+      ? { ...node, data: { ...node.data, isExpanded: !node.data.isExpanded } }
+      : node));
   }, [setNodes]);
+
+  // A shared document remains reachable through any other expanded topic.
+  const graph = React.useMemo(() => {
+    const children = new Map<string, string[]>();
+    const targets = new Set<string>();
+    for (const edge of edges) {
+      const list = children.get(edge.source) ?? [];
+      list.push(edge.target);
+      children.set(edge.source, list);
+      targets.add(edge.target);
+    }
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const pending = nodes.filter(node => node.data.isRoot || !targets.has(node.id)).map(node => node.id);
+    const visible = new Set<string>();
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (visible.has(id)) continue;
+      visible.add(id);
+      if (byId.get(id)?.data.isExpanded) pending.push(...(children.get(id) ?? []));
+    }
+    return {
+      nodes: nodes.map(node => {
+        const ids = node.data.docIds as string[];
+        const doc = !node.data.hasChildren && ids.length === 1 ? documentsById[ids[0]] : undefined;
+        const rawLabel = String(node.data.label);
+        const label = doc?.title?.trim() || doc?.source_file_name?.trim()
+          || (/^文档\s+[0-9a-f-]{6,}$/i.test(rawLabel) ? '未命名文档' : rawLabel);
+        return { ...node, hidden: !visible.has(node.id), data: { ...node.data, label, onToggle: toggleNode } };
+      }),
+      edges: edges.filter(edge => visible.has(edge.source) && visible.has(edge.target) && byId.get(edge.source)?.data.isExpanded),
+    };
+  }, [nodes, edges, documentsById, toggleNode]);
+
+  const closeInspector = () => {
+    nodeClickRequestSeqRef.current += 1;
+    setSelectedNodeDocs([]);
+    setSelectedNodeInsight('');
+    setSelectedNodeEvidence([]);
+    setSelectedNodeEvidenceLoading(false);
+  };
 
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
     const requestSeq = nodeClickRequestSeqRef.current + 1;
@@ -582,9 +554,6 @@ const InsightTreeFlow = ({
       }
     }
 
-    if (node.data.hasChildren) {
-      toggleNode(node.id, node.data.isExpanded as boolean);
-    }
 
     if (!isRoot && !isLeafDocNode && docIds.length > 0) {
       const label = String(node.data.label || '关联文档');
@@ -636,7 +605,7 @@ const InsightTreeFlow = ({
         applyEvidence(evidence);
       });
     }
-  }, [toggleNode, documentsById, ensureDocumentDetail, onOpenDocument]);
+  }, [documentsById, ensureDocumentDetail, onOpenDocument]);
 
   const openEvidenceDocument = useCallback((item: NodeEvidenceItem) => {
     const target =
@@ -717,8 +686,8 @@ const InsightTreeFlow = ({
       </div>
 
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={graph.nodes}
+        edges={graph.edges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick}
@@ -780,20 +749,16 @@ const InsightTreeFlow = ({
         </div>
       )}
       {selectedNodeDocs.length > 0 && (
-        <div className="absolute inset-0 z-30">
+        <div className="graph-overlay absolute inset-0 z-30">
           <div
-            onClick={() => {
-              setSelectedNodeDocs([]);
-              setSelectedNodeInsight('');
-              setSelectedNodeEvidence([]);
-              setSelectedNodeEvidenceLoading(false);
-            }}
+            onClick={closeInspector}
             className="absolute inset-0 bg-black/25"
           />
           <div className={cn(
-            "absolute left-0 right-0 bottom-0 mx-auto max-w-[480px] rounded-t-[28px] border p-5 shadow-[0_-12px_36px_rgba(0,0,0,0.16)]",
+            "graph-inspector absolute left-0 right-0 bottom-0 mx-auto max-w-[480px] rounded-t-[28px] border p-5 shadow-[0_-12px_36px_rgba(0,0,0,0.16)]",
             isDarkMode ? "bg-[#1C1C1E] border-gray-700" : "bg-white border-gray-200",
           )}>
+            <button className="graph-close" onClick={closeInspector} aria-label="关闭关联文档">×</button>
             <div className={cn("text-xs tracking-[0.2em] uppercase mb-2", isDarkMode ? "text-gray-400" : "text-gray-500")}>
               关联文档
             </div>

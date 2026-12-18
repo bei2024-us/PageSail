@@ -160,6 +160,23 @@ const deleteAudioBlobRecord = async (blobKey: string): Promise<void> => {
   db.close();
 };
 
+const listAudioBlobKeys = async (): Promise<string[]> => {
+  if (!canUseIndexedDb()) return [...memoryBlobStore.keys()];
+  const db = await openAudioCacheDb();
+  try {
+    return await new Promise<string[]>((resolve, reject) => {
+      const request = db.transaction(AUDIO_CACHE_STORE_NAME, 'readonly')
+        .objectStore(AUDIO_CACHE_STORE_NAME).getAllKeys();
+      request.onsuccess = () => resolve(request.result.map(String));
+      request.onerror = () => reject(request.error ?? new Error('list audio cache blobs failed'));
+    });
+  } finally {
+    db.close();
+  }
+};
+
+export const __listAudioBlobKeysForTests = listAudioBlobKeys;
+
 const getAudioBlobRecord = async (blobKey: string): Promise<CachedBlobRecord | null> => {
   if (!canUseIndexedDb()) {
     return memoryBlobStore.get(blobKey) ?? null;
@@ -253,9 +270,15 @@ export const cacheAudioFile = async (params: {
   };
 
   const index = readAudioCacheIndex();
-  const nextIndex = [record, ...index.filter((item) => !(item.kind === record.kind && item.ownerId === record.ownerId))]
-    .slice(0, 100);
+  const candidates = [record, ...index.filter((item) => !(item.kind === record.kind && item.ownerId === record.ownerId))];
+  const nextIndex = candidates.slice(0, 100);
   writeAudioCacheIndex(nextIndex);
+  for (const evicted of candidates.slice(100)) {
+    await deleteAudioBlobRecord(evicted.blobKey);
+    const objectUrl = objectUrlStore.get(evicted.blobKey);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrlStore.delete(evicted.blobKey);
+  }
   return record;
 };
 
@@ -313,8 +336,7 @@ export const removeCachedAudio = async (
 };
 
 export const clearAllCachedAudio = async (): Promise<void> => {
-  const index = readAudioCacheIndex();
-  await Promise.all(index.map((item) => deleteAudioBlobRecord(item.blobKey)));
+  await Promise.all((await listAudioBlobKeys()).map(deleteAudioBlobRecord));
 
   objectUrlStore.forEach((objectUrl) => {
     URL.revokeObjectURL(objectUrl);

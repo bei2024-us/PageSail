@@ -230,7 +230,7 @@ class DocumentPodcastStaleRecoveryTest(unittest.TestCase):
         self.assertEqual(fake_client.tables["background_jobs"][0]["metadata"]["replay_count"], 1)
         mock_generate.assert_called_once()
 
-    def test_fresh_pending_podcast_still_blocks_duplicate_generation(self):
+    def test_fresh_pending_podcast_retry_returns_same_task_without_duplicate_generation(self):
         fresh = _podcast_row(status="pending", created_at=datetime.now(timezone.utc).isoformat())
         fake_client = _FakeSupabaseClient([fresh])
         with (
@@ -239,8 +239,29 @@ class DocumentPodcastStaleRecoveryTest(unittest.TestCase):
         ):
             response = self.client.post(f"/api/v1/documents/{_DOC_ID}/podcast/generate", json={})
 
-        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["podcast_id"], fresh["id"])
         self.assertEqual(fake_client.tables["document_podcasts"][0]["status"], "pending")
+        self.assertEqual(len(fake_client.tables["document_podcasts"]), 1)
+        mock_generate.assert_not_called()
+
+    def test_force_regenerate_lost_response_returns_same_ready_podcast(self):
+        key = "55555555-5555-5555-5555-555555555555"
+        ready = _podcast_row(status="ready", created_at=datetime.now(timezone.utc).isoformat())
+        ready["idempotency_key"] = key
+        ready["audio_url"] = "https://example.test/podcast.mp3"
+        fake_client = _FakeSupabaseClient([ready])
+        with (
+            patch.object(documents_api, "get_supabase_client", return_value=fake_client),
+            patch.object(documents_api, "_generate_audio_and_update_document_podcast") as mock_generate,
+        ):
+            response = self.client.post(
+                f"/api/v1/documents/{_DOC_ID}/podcast/generate",
+                json={"force_regenerate": True},
+                headers={"X-Idempotency-Key": key},
+            )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["podcast_id"], ready["id"])
         self.assertEqual(len(fake_client.tables["document_podcasts"]), 1)
         mock_generate.assert_not_called()
 

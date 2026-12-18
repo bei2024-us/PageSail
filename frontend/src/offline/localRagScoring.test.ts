@@ -109,3 +109,13 @@ test('scoreLocalRagChunks includes vector-only chunks as the third RRF path', ()
 test('scoreLocalRagChunks returns empty results for empty query', () => {
   assert.deepEqual(scoreLocalRagChunks(' ，！？ ', createLocalRagEvalChunks()), []);
 });
+
+test('a single Chinese character can use a strong vector candidate without lexical terms', () => {
+  const chunk = createLocalRagEvalChunks()[0];
+  assert.deepEqual(extractLocalRagTerms('词'), []);
+  const ranked = scoreLocalRagChunks('词', [chunk], {
+    vectorRanks: [{ chunkId: chunk.chunkId, vectorScore: 0.95, vectorRank: 1 }],
+  });
+  assert.equal(ranked[0]?.chunk.chunkId, chunk.chunkId);
+  assert.equal(ranked[0]?.vectorScore, 0.95);
+});

@@ -3,7 +3,7 @@ import { getOrCreateDeviceUUID } from '../utils/device';
 const READER_ANNOTATIONS_KEY = 'readverse.offline.reader-annotations.v1';
 export const MAX_ANNOTATIONS_PER_DOC = 200;
 
-export type ReaderAnnotationKind = 'highlight' | 'note' | 'qa_excerpt';
+export type ReaderAnnotationKind = 'highlight' | 'note' | 'qa_excerpt' | 'recall';
 
 export type ReaderAnnotation = {
   id: string;
@@ -12,6 +12,10 @@ export type ReaderAnnotation = {
   paragraphIndex: number;
   paragraphPreview: string;
   kind: ReaderAnnotationKind;
+  sourceDocId?: string;
+  sourceTitle?: string;
+  via?: string;
+  originalIdea?: string;
   selectedText: string;
   note: string;
   question: string;
@@ -23,7 +27,7 @@ type ReaderAnnotationState = {
   annotations: ReaderAnnotation[];
 };
 
-const ANNOTATION_KINDS: ReaderAnnotationKind[] = ['highlight', 'note', 'qa_excerpt'];
+const ANNOTATION_KINDS: ReaderAnnotationKind[] = ['highlight', 'note', 'qa_excerpt', 'recall'];
 const MAX_TEXT_CHARS = 600;
 
 const buildScopedKey = (): string => `${READER_ANNOTATIONS_KEY}:${getOrCreateDeviceUUID()}`;
@@ -58,6 +62,12 @@ const normalizeAnnotation = (value: unknown): ReaderAnnotation | null => {
     kind: candidate.kind as ReaderAnnotationKind,
     selectedText: clampText(candidate.selectedText),
     note: clampText(candidate.note),
+    ...(candidate.kind === 'recall' && typeof candidate.sourceDocId === 'string' ? {
+      sourceDocId: candidate.sourceDocId,
+      sourceTitle: clampText(candidate.sourceTitle),
+      via: clampText(candidate.via),
+      originalIdea: clampText(candidate.originalIdea),
+    } : {}),
     question: clampText(candidate.question),
     createdAt:
       typeof candidate.createdAt === 'string' ? candidate.createdAt : new Date(0).toISOString(),
@@ -131,6 +141,9 @@ export const addReaderAnnotation = (input: {
   paragraphIndex: number;
   paragraphPreview?: string;
   kind: ReaderAnnotationKind;
+  sourceDocId?: string;
+  sourceTitle?: string;
+  via?: string;
   selectedText?: string;
   note?: string;
   question?: string;
@@ -147,9 +160,16 @@ export const addReaderAnnotation = (input: {
     kind: input.kind,
     selectedText: clampText(input.selectedText),
     note: clampText(input.note),
+    ...(input.kind === 'recall' && typeof input.sourceDocId === 'string' ? {
+      sourceDocId: input.sourceDocId,
+      sourceTitle: clampText(input.sourceTitle),
+      via: clampText(input.via),
+    } : {}),
     question: clampText(input.question),
     createdAt: new Date().toISOString(),
   };
+  if (annotation.kind === 'recall' &&
+      (!annotation.sourceDocId || !annotation.selectedText || !annotation.note || !annotation.question)) return null;
   if (annotation.kind === 'highlight' && !annotation.selectedText) {
     return null;
   }
@@ -171,6 +191,9 @@ export const addReaderAnnotation = (input: {
   return persisted ? annotation : null;
 };
 
+export const incomingRecalls = (docId: string) =>
+  readState().annotations.filter(item => item.kind === 'recall' && item.sourceDocId === docId);
+
 export const listReaderAnnotationsByDoc = (docId: string): ReaderAnnotation[] =>
   readState()
     .annotations.filter((item) => item.docId === docId)
@@ -181,6 +204,14 @@ export const removeReaderAnnotation = (annotationId: string): void => {
   writeState({
     deviceUuid: state.deviceUuid,
     annotations: state.annotations.filter((item) => item.id !== annotationId),
+  });
+};
+
+export const removeReaderAnnotationsByDoc = (docId: string): void => {
+  const state = readState();
+  writeState({
+    deviceUuid: state.deviceUuid,
+    annotations: state.annotations.filter((item) => item.docId !== docId),
   });
 };
 
@@ -202,3 +233,22 @@ export const __resetReaderAnnotationsForTests = (): void => {
   }
   window.localStorage.removeItem(buildScopedKey());
 };
+
+/** Return only records whose originating document is visible on this device. */
+export const listReadingMemories = (visible: Set<string>) =>
+  readState().annotations.filter(item => visible.has(item.docId) &&
+    (item.kind === 'recall' || item.kind === 'qa_excerpt'))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+export function attachMemorySource(id: string, source: {docId:string; title:string; excerpt:string}) {
+  const state = readState();
+  const item = state.annotations.find(entry => entry.id === id);
+  if (!item || item.kind !== 'qa_excerpt' || item.docId === source.docId || !source.excerpt.trim()) return false;
+  const updated: ReaderAnnotation = {
+    ...item, kind:'recall', originalIdea:item.note === '待补原文' ? undefined : item.note,
+    selectedText:item.selectedText || item.paragraphPreview,
+    sourceDocId:source.docId, sourceTitle:clampText(source.title), note:clampText(source.excerpt),
+    via:'手动关联 · 原记录 ' + item.createdAt.slice(0,10),
+  };
+  return writeState({...state, annotations:state.annotations.map(entry => entry.id === id ? updated : entry)});
+}

@@ -20,6 +20,9 @@ from __future__ import annotations
 
 import threading
 import time
+import sqlite3
+from pathlib import Path
+from contextlib import closing
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request
@@ -139,13 +142,77 @@ class RateLimiter:
                 self._commit(rule.key, rule.window_sec, now)
 
 
+class SqliteRateLimiter(RateLimiter):
+    """Durable counters shared by workers on one host via SQLite write locks."""
+
+    def __init__(self, *, db_path: str, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._db_path = Path(db_path).resolve()
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS rate_limit_counters ("
+                "key TEXT NOT NULL, window_start INTEGER NOT NULL, "
+                "window_sec INTEGER NOT NULL, count INTEGER NOT NULL, "
+                "PRIMARY KEY (key, window_start))"
+            )
+
+    def _connect(self):
+        db = sqlite3.connect(self._db_path, timeout=10, isolation_level=None)
+        db.execute("PRAGMA busy_timeout=10000")
+        return db
+
+    def reset(self) -> None:
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM rate_limit_counters")
+            db.commit()
+
+    def check(self, *, device_uuid: str, ip: str) -> None:
+        now = self._clock()
+        rules = self._rules(device_uuid, ip)
+        with closing(self._connect()) as db:
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                for rule in rules:
+                    if rule.limit <= 0:
+                        continue
+                    start = self._bucket_start(now, rule.window_sec)
+                    row = db.execute(
+                        "SELECT count FROM rate_limit_counters WHERE key=? AND window_start=?",
+                        (rule.key, start),
+                    ).fetchone()
+                    if (row[0] if row else 0) + 1 > rule.limit:
+                        retry_after = start + rule.window_sec - int(now)
+                        raise _rate_limited(rule.code, rule.message, retry_after)
+                for rule in rules:
+                    if rule.limit <= 0:
+                        continue
+                    start = self._bucket_start(now, rule.window_sec)
+                    db.execute(
+                        "INSERT INTO rate_limit_counters(key, window_start, window_sec, count) "
+                        "VALUES (?, ?, ?, 1) ON CONFLICT(key, window_start) "
+                        "DO UPDATE SET count=count+1",
+                        (rule.key, start, rule.window_sec),
+                    )
+                db.execute("DELETE FROM rate_limit_counters WHERE window_start + window_sec < ?", (int(now) - 60,))
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+
 def build_rate_limiter_from_settings() -> RateLimiter | None:
     """按配置构建生产限流器；`rate_limit_enabled=False` 时返回 None（不挂载即不限流）。"""
-    from app.core.config import settings
+    from app.core.config import BASE_DIR, settings
 
     if not settings.rate_limit_enabled:
         return None
-    return RateLimiter(
+    db_path = Path(settings.rate_limit_db_path)
+    if not db_path.is_absolute():
+        db_path = BASE_DIR / db_path
+    return SqliteRateLimiter(
+        db_path=str(db_path),
         per_device_per_min=settings.rate_limit_per_device_per_min,
         per_device_per_day=settings.rate_limit_per_device_per_day,
         per_ip_per_min=settings.rate_limit_per_ip_per_min,

@@ -79,7 +79,10 @@ def _build_vector_sync_version(
 
 
 def _fetch_device_vector_snapshot(collection, device_uuid: str) -> tuple[list, list, list]:
-    result = collection.get(where={"device_uuid": device_uuid}, include=["documents", "metadatas"])
+    result = collection.get(
+        where={"$and": [{"device_uuid": device_uuid}, {"rag_status": "ready"}]},
+        include=["documents", "metadatas"],
+    )
     ids = list(result.get("ids") or [])
     documents = list(result.get("documents") or [])
     metadatas = list(result.get("metadatas") or [])
@@ -196,10 +199,15 @@ async def inline_rag_retrieve(
         # Pull extra candidates so we can safely filter out current reading doc.
         query_top_k = min(max(requested_top_k * 6, requested_top_k + 8), 30)
         collection = get_or_create_collection()
+        exclude_doc_id = (payload.exclude_doc_id or "").strip()
+        query_conditions = [{"device_uuid": device_uuid}, {"rag_status": "ready"}]
+        if exclude_doc_id:
+            query_conditions.append({"doc_id": {"$ne": exclude_doc_id}})
+        query_filter = {"$and": query_conditions}
         result = collection.query(
             query_embeddings=[query_embedding],
             n_results=query_top_k,
-            where={"device_uuid": device_uuid},
+            where=query_filter,
             include=["documents", "metadatas", "distances"],
         )
 
@@ -214,7 +222,6 @@ async def inline_rag_retrieve(
         distances = distances_nested[0] if distances_nested else []
 
         candidates: list[RagCandidate] = []
-        exclude_doc_id = (payload.exclude_doc_id or "").strip()
         seen_chunk_ids: set[str] = set()
         for idx, chunk_id in enumerate(ids):
             metadata = metas[idx] if idx < len(metas) and isinstance(metas[idx], dict) else {}

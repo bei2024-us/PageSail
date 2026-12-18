@@ -19,7 +19,7 @@ interface ArticleCardProps {
   article: Article;
   isDarkMode: boolean;
   onClick: () => void;
-  onManage?: () => void;
+  onManage?: (anchor: DOMRect) => void;
 }
 
 const getCategoryMeta = (category: string) => {
@@ -88,7 +88,7 @@ export default function ArticleCard({ article, isDarkMode, onClick, onManage }: 
             aria-label="管理文章"
             onClick={(event) => {
               event.stopPropagation();
-              onManage();
+              onManage(event.currentTarget.getBoundingClientRect());
             }}
             className={cn(
               "flex h-7 w-7 items-center justify-center rounded-full transition-colors",

@@ -40,7 +40,7 @@ class SeedRagEvalDocsScriptTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate seed doc_id"):
             seed_rag_eval_docs.load_seed_docs(path)
 
-    @patch("app.services.vectorizer_service.embed_texts")
+    @patch("app.services.vectorizer_service.embed_text_batches")
     @patch("app.services.vectorizer_service.get_or_create_collection")
     @patch("app.utils.chroma_client.get_or_create_collection")
     def test_seed_docs_resets_and_upserts_seed_vectors(
@@ -60,7 +60,7 @@ class SeedRagEvalDocsScriptTest(unittest.TestCase):
         collection.count.return_value = 1
         mock_chroma_get_collection.return_value = collection
         mock_vectorizer_get_collection.return_value = collection
-        mock_embed_texts.return_value = [[0.1, 0.2, 0.3]]
+        mock_embed_texts.return_value = [(0, [[0.1, 0.2, 0.3]])]
 
         result = seed_rag_eval_docs.seed_docs(
             docs=(
@@ -78,7 +78,7 @@ class SeedRagEvalDocsScriptTest(unittest.TestCase):
         self.assertEqual(result["docs"], 1)
         self.assertEqual(result["chunks"], 1)
         self.assertEqual(result["deleted_chunks"], 1)
-        collection.delete.assert_called_once_with(ids=["rag-eval-test_chunk_0"])
+        collection.delete.assert_any_call(ids=["rag-eval-test_chunk_0"])
         collection.upsert.assert_called_once()
 
 

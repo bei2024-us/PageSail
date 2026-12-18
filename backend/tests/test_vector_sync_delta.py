@@ -81,7 +81,7 @@ class VectorSyncDeltaTest(unittest.TestCase):
         self.assertEqual(payload["chunks"][0]["quality_status"], "ready")
         self.assertEqual(payload["chunks"][0]["rag_status"], "ready")
         self.assertIsNone(payload["chunks"][1]["parse_status"])
-        self.assertEqual(collection.get_calls[-1]["where"], {"device_uuid": "device-delta-1"})
+        self.assertEqual(collection.get_calls[-1]["where"], {"$and": [{"device_uuid": "device-delta-1"}, {"rag_status": "ready"}]})
 
     @patch.object(rag_api, "get_or_create_collection")
     def test_empty_delta_when_version_matches_without_targets(
@@ -103,7 +103,7 @@ class VectorSyncDeltaTest(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["is_full_sync"], False)
         self.assertEqual(payload["chunks"], [])
-        self.assertEqual(collection.get_calls[-1]["where"], {"device_uuid": "device-delta-1"})
+        self.assertEqual(collection.get_calls[-1]["where"], {"$and": [{"device_uuid": "device-delta-1"}, {"rag_status": "ready"}]})
 
     @patch.object(rag_api, "get_or_create_collection")
     def test_full_delta_supports_cursor_pagination(self, mock_get_or_create_collection):

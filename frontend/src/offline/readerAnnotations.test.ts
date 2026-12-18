@@ -3,11 +3,12 @@ import test from 'node:test';
 
 import {
   __resetReaderAnnotationsForTests,
-  addReaderAnnotation,
+  addReaderAnnotation, attachMemorySource, listReadingMemories,
   countReaderAnnotations,
   isReaderAnnotationLimitReached,
   listReaderAnnotationsByDoc,
   removeReaderAnnotation,
+  removeReaderAnnotationsByDoc,
 } from './readerAnnotations';
 
 const createLocalStorageMock = () => {
@@ -108,6 +109,14 @@ test('删除批注后刷新读取不再存在', () => {
   assert.ok(created);
   removeReaderAnnotation(created.id);
   assert.deepEqual(listReaderAnnotationsByDoc('doc-1'), []);
+});
+
+test('permanent document deletion removes only that document annotations', () => {
+  addReaderAnnotation({ docId: 'doc-1', paragraphIndex: 0, kind: 'note', note: 'delete me' });
+  addReaderAnnotation({ docId: 'doc-2', paragraphIndex: 0, kind: 'note', note: 'keep me' });
+  removeReaderAnnotationsByDoc('doc-1');
+  assert.equal(countReaderAnnotations('doc-1'), 0);
+  assert.equal(countReaderAnnotations('doc-2'), 1);
 });
 
 test('列表按段落序排序且损坏数据被过滤', () => {
@@ -265,4 +274,34 @@ test('旧批注记录缺少稳定段落字段时仍兼容读取', () => {
   assert.equal(list[0].paragraphId, null);
   assert.equal(list[0].paragraphPreview, '');
   assert.equal(list[0].paragraphIndex, 2);
+});
+
+test('联想保留问题、选区、来源和原句，删除当前文档后清除', () => {
+  const input = {
+    docId: 'exercise', paragraphIndex: 1, paragraphId: 'p2', kind: 'recall' as const,
+    selectedText: '传统文化', question: '以前的英文例句？', note: 'Traditional culture matters.',
+    sourceDocId: 'notes', sourceTitle: '英语写作',
+  };
+  assert.equal(addReaderAnnotation({ ...input, sourceDocId: '' }), null);
+  const saved = addReaderAnnotation(input);
+  assert.ok(saved);
+  assert.deepEqual(listReaderAnnotationsByDoc('exercise'), [saved]);
+  removeReaderAnnotationsByDoc('exercise');
+  assert.equal(countReaderAnnotations(), 0);
+});
+
+test('从待查问题补连原文，保留问题和最初的想法，隐藏的起点不出现', () => {
+  const item = addReaderAnnotation({kind:'qa_excerpt',docId:'one',paragraphId:'para',paragraphIndex:0,
+    paragraphPreview:'具体的事',question:'怎么写？',note:'记录细节'});
+  assert.ok(item);
+  const source = {docId:'two',title:'课堂',excerpt:'第一只粽子留给谁'};
+  assert.equal(attachMemorySource(item.id,{...source,docId:'one'}),false);
+  assert.ok(attachMemorySource(item.id,source));
+  assert.equal(attachMemorySource(item.id,source),false);
+  assert.deepEqual(listReadingMemories(new Set(['two'])),[]);
+  const [linked] = listReadingMemories(new Set(['one']));
+  assert.equal(linked.originalIdea,'记录细节');
+  assert.equal(linked.note,source.excerpt);
+  assert.equal(linked.question,'怎么写？');
+  assert.equal(linked.sourceDocId,'two');
 });

@@ -32,6 +32,7 @@ export default function Player({
     documents,
     currentReadingDocument,
     audioUrl,
+    audioError,
     transcript, 
     activeTranscriptId,
     togglePlay,
@@ -491,7 +492,7 @@ export default function Player({
 
   return (
     <div ref={playerRootRef} className={cn(
-      "relative h-screen flex flex-col font-sans transition-colors duration-700 overflow-hidden",
+      "player-layout relative h-screen flex flex-col font-sans transition-colors duration-700 overflow-hidden",
       isDarkMode ? "bg-[#151518] text-[#E0E0E0]" : "bg-[#F9F8F6] text-[#2C2C2C]"
     )}>
       <AnimatePresence>
@@ -559,7 +560,7 @@ export default function Player({
       </header>
 
       {/* Center Carousel (Sliding Area) */}
-      <main className="flex-1 overflow-x-auto overflow-y-hidden snap-x snap-mandatory hide-scrollbar flex">
+      <main className="player-panes flex-1 overflow-x-auto overflow-y-hidden snap-x snap-mandatory hide-scrollbar flex">
         
         {/* Pane 1: Waveform View */}
         <section className="min-w-full h-full snap-center flex flex-col items-center justify-center px-8 relative">
@@ -757,6 +758,11 @@ export default function Player({
           </div>
 
           {/* Buttons */}
+          {audioError && (
+            <p role="alert" className="mb-3 text-center text-xs text-rose-500">
+              {audioError}
+            </p>
+          )}
           <div className="flex items-center justify-center gap-12">
             <button 
               onClick={() => {

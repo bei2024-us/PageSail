@@ -12,6 +12,9 @@
 """
 
 import unittest
+import tempfile
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -22,7 +25,7 @@ from app.api.v1 import documents as documents_api
 from app.api.v1 import rag as rag_api
 from app.core.config import settings
 from app.core.deps import get_device_uuid
-from app.core.rate_limit import RateLimiter, enforce_paid_rate_limit
+from app.core.rate_limit import RateLimiter, SqliteRateLimiter, enforce_paid_rate_limit
 
 
 _UUID_A = "11111111-1111-1111-1111-111111111111"
@@ -40,6 +43,32 @@ def _prod_like() -> RateLimiter:
         per_ip_per_min=60,
         global_per_day=5000,
     )
+
+
+class DurableRateLimiterTest(unittest.TestCase):
+    def test_global_quota_survives_recreation_and_concurrent_workers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "quota.sqlite3")
+            kwargs = dict(
+                db_path=db_path, per_device_per_min=100, per_device_per_day=100,
+                per_ip_per_min=100, global_per_day=5, clock=lambda: 1000.0,
+            )
+            workers = [SqliteRateLimiter(**kwargs) for _ in range(3)]
+
+            def call(index):
+                try:
+                    workers[index % 3].check(device_uuid=f"device-{index}", ip=f"ip-{index}")
+                    return True
+                except HTTPException as exc:
+                    self.assertEqual(exc.status_code, 429)
+                    return False
+
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                results = list(pool.map(call, range(30)))
+            self.assertEqual(sum(results), 5)
+            restarted = SqliteRateLimiter(**kwargs)
+            with self.assertRaises(HTTPException):
+                restarted.check(device_uuid="new-device", ip="new-ip")
 
 
 class RateLimiterUnitTest(unittest.TestCase):
@@ -140,6 +169,13 @@ class RateLimiterUnitTest(unittest.TestCase):
 class RateLimitDependencyTest(unittest.TestCase):
     """通过 HTTP 验证依赖项行为，并证明未挂限流器时完全 no-op。"""
 
+    def setUp(self):
+        self.auth_patch = patch.object(settings, "device_secret_auth_required", False)
+        self.auth_patch.start()
+
+    def tearDown(self):
+        self.auth_patch.stop()
+
     def _client(self, limiter):
         app = FastAPI()
 
@@ -220,6 +256,10 @@ class PaidEndpointShortCircuitTest(unittest.TestCase):
     """真实付费端点：超限请求必须在触达付费下游（Supabase/LLM）之前就被 429 短路。"""
 
     def setUp(self):
+        self.auth_patch = patch.object(settings, "device_secret_auth_required", False)
+        self.auth_patch.start()
+        self.ai_key_patch = patch.object(settings, "qwen_api_key", "test-only")
+        self.ai_key_patch.start()
         app = FastAPI()
         app.include_router(reader_qa_api.router)
         app.dependency_overrides[get_device_uuid] = lambda: _UUID_A
@@ -228,6 +268,10 @@ class PaidEndpointShortCircuitTest(unittest.TestCase):
             per_ip_per_min=1000, global_per_day=1000,
         )
         self.client = TestClient(app, raise_server_exceptions=False)
+
+    def tearDown(self):
+        self.ai_key_patch.stop()
+        self.auth_patch.stop()
 
     def _payload(self):
         return {

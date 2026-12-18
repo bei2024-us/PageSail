@@ -65,7 +65,7 @@ uvicorn main:app --reload --port 8000
 X-Device-UUID: test-device-uuid
 ```
 
-如果开启 `DEVICE_SECRET_AUTH_REQUIRED=true`，还需要同时传入设备密钥请求头，后端会将设备密钥与设备 UUID 绑定。
+`DEVICE_SECRET_AUTH_REQUIRED` 默认开启，因此还需要同时传入 `X-Device-Secret` 请求头；后端会将密钥与设备 UUID 绑定。已有数据库须先执行迁移 010 并完成设备身份联调。
 
 ## 环境变量
 
@@ -79,7 +79,7 @@ X-Device-UUID: test-device-uuid
 | 大模型 | `AI_PROVIDER`、`LLM_PROVIDER`、`EMBEDDING_PROVIDER`、`TTS_PROVIDER`、`QWEN_API_KEY` | 文本生成、向量化、重排序、ASR、TTS 的主链路配置 |
 | RAG | `RAG_RERANK_ENABLED`、`RAG_RERANK_TOP_N`、`RAG_MIN_EMBEDDING_SCORE` | 控制 Inline RAG 的重排序和最低相关度过滤 |
 | 文档解析 | `JINA_API_KEY`、`MINERU_API_KEY`、`MINERU_BASE_URL` | 网页清洗与文件解析增强配置 |
-| 限流 | `RATE_LIMIT_ENABLED`、`RATE_LIMIT_PER_DEVICE_PER_MIN`、`RATE_LIMIT_GLOBAL_PER_DAY` | 保护付费模型接口和答辩账单 |
+| 限流 | `RATE_LIMIT_ENABLED`、`RATE_LIMIT_PER_DEVICE_PER_MIN`、`RATE_LIMIT_GLOBAL_PER_DAY`、`RATE_LIMIT_DB_PATH` | 同机多进程共享 SQLite 计数；多台服务器仍需共享存储与供应商预算保护 |
 | 安全边界 | `OUTBOUND_HTTP_ALLOWED_HOSTS`、`DOCUMENT_UPLOAD_MAX_BYTES`、`VOICE_NOTE_UPLOAD_MAX_BYTES` | 外链导入与上传资源限制 |
 
 本地开发时，至少需要配置 Supabase；如需完整体验向量化、问答、TTS/ASR 和文件解析，需要补齐对应大模型、OSS 和 MinerU 配置。
@@ -102,9 +102,11 @@ X-Device-UUID: test-device-uuid
 011_create_pending_object_deletions.sql
 012_create_background_jobs.sql
 013_add_documents_preview_columns.sql
+014_one_active_document_podcast.sql
+015_document_import_idempotency.sql
 ```
 
-首次部署时建议按编号顺序在 Supabase SQL Editor 中执行。开启设备密钥校验或 RLS 前，请先确认 `010_device_auth_and_rls.sql` 已执行并完成联调。
+首次部署时按编号顺序执行。已有环境先备份相关表并核对 010、014、015；014/015 检测到历史重复记录会主动停止，需由维护者核实后处理，不能自动删除资料。新客户端的创建请求会发送持久幂等键，必须在服务端应用 015 后再认定“响应丢失重试不重复创建”已完成真实验收。014 限制同一文档的并行播客任务；真正的多进程、长文索引、删除竞争和对象存储清理仍需在隔离环境联调。推送源码不会自动执行数据库迁移。
 
 ## 主要接口
 

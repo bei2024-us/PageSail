@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { askReaderQaStream } from './readerQa';
+import { askReaderQaLocalFirst, askReaderQaStream } from './readerQa';
 import type { ReaderQaRequest } from '../types/readerQa';
 
 class MemoryStorage {
@@ -72,4 +72,64 @@ test('askReaderQaStream sends device UUID and device secret headers', async () =
 
   assert.equal(observedHeaders?.get('X-Device-UUID'), 'c3652aba-708e-5c0d-842e-4fa3f81aaea8');
   assert.equal(observedHeaders?.get('X-Device-Secret'), 'b'.repeat(32));
+});
+
+test('a stream ending before done is rejected instead of saving a partial answer', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(
+    'event: meta\ndata: {"sources":[],"used_rag":false}\n\nevent: delta\ndata: {"content":"半截答案"}\n\n',
+    { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+  )) as typeof fetch;
+  try {
+    await assert.rejects(askReaderQaStream(createPayload()), /回答未完成/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('offline question answering reports the online requirement without calling a native model', async () => {
+  installWindowShim();
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+  try {
+    await assert.rejects(askReaderQaLocalFirst(createPayload()), /需要联网/);
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
+
+test('Android WebView fetch failure explains the online requirement even when navigator reports online', async () => {
+  installWindowShim();
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const originalFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  globalThis.fetch = (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch;
+  try {
+    await assert.rejects(askReaderQaLocalFirst(createPayload()), /AI 问答需要联网；当前无法连接服务/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
+
+test('CRLF done event completes the answer before the HTTP connection closes', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  let cancelled = false;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: delta\r\ndata: {"content":"ok"}\r\n\r\nevent: done\r\ndata: {}\r\n\r\n'));
+    },
+    cancel() { cancelled = true; },
+  }));
+  try {
+    const result = await askReaderQaStream(createPayload());
+    assert.equal(result.answer, 'ok');
+    assert.equal(cancelled, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

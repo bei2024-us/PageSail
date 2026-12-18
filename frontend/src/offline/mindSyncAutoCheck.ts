@@ -1,6 +1,7 @@
 import { getOrCreateDeviceUUID } from '../utils/device';
 
 const MIND_SYNC_AUTO_CHECK_KEY = 'readverse.mind-sync.auto-check.v1';
+const activeChecks = new Set<string>();
 
 export const MIND_SYNC_AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -69,9 +70,17 @@ export const reserveMindSyncAutoCheck = (
   nowMs = Date.now(),
   intervalMs = MIND_SYNC_AUTO_CHECK_INTERVAL_MS,
 ): boolean => {
-  if (!shouldRunMindSyncAutoCheck(nowMs, intervalMs)) {
+  const key = buildStorageKey();
+  if (!key || activeChecks.has(key) || !shouldRunMindSyncAutoCheck(nowMs, intervalMs)) {
     return false;
   }
-  markMindSyncAutoCheck(nowMs);
+  activeChecks.add(key);
   return true;
+};
+
+export const finishMindSyncAutoCheck = (succeeded: boolean, nowMs = Date.now()): void => {
+  const key = buildStorageKey();
+  if (!key) return;
+  activeChecks.delete(key);
+  if (succeeded) markMindSyncAutoCheck(nowMs);
 };

@@ -26,7 +26,7 @@ ReadVerse 前端是面向移动端的智能阅读应用，使用 React + Vite �
 - 周期复盘：思想织锦归档展示阶段性复盘音频，支持播放、重试和删除。
 - Insight Tree：从全局视角展示阅读内容中的主题关系，并可回查证据文档。
 - 本地缓存：文章、音频、阅读进度、问答历史和本地向量均有离线缓存策略。
-- 端侧增强：支持浏览器/WebView 内本地 embedding 模型，用于 `on_device_vector` 语义检索；Android 真机可接入 BlueLM 端侧问答插件。
+- 端侧增强：支持浏览器/WebView 内本地 embedding 模型，用于 `on_device_vector` 语义检索。AI 生成问答需要联网。
 - 资源治理：支持本地资源清理、已移除文章恢复、向量缓存恢复和端侧向量回填。
 
 ## 技术栈
@@ -38,7 +38,6 @@ ReadVerse 前端是面向移动端的智能阅读应用，使用 React + Vite �
 - Motion 动效
 - Capacitor Android
 - Transformers.js / onnxruntime-web 端侧 embedding
-- 原生 Android BlueLM 插件与文本审核桥接
 
 ## 目录结构
 
@@ -48,13 +47,12 @@ frontend/
 │   ├── api/            # 后端 API 封装
 │   ├── components/     # 通用 UI 组件
 │   ├── lib/            # Reader/RAG/导航/偏好/安全 URL 等逻辑
-│   ├── native/         # Capacitor 原生插件封装
 │   ├── offline/        # IndexedDB/localStorage 缓存、本地 RAG、向量同步
 │   ├── pages/          # 首页、Reader、Player、归档、资源管理等页面
 │   ├── store/          # 全局状态与音频播放状态
 │   ├── types/          # 前端类型定义
 │   └── utils/          # 设备 UUID 等工具
-├── android/            # Capacitor Android 工程与 BlueLM 插件
+├── android/            # Capacitor Android 工程
 ├── scripts/            # RAG 评测、性能测量和数据集构建脚本
 ├── vite.config.ts      # Vite 代理、构建分包配置
 └── capacitor.config.ts # Capacitor 应用配置
@@ -128,7 +126,7 @@ npm run android:usb
 
 该命令会执行 `adb reverse tcp:5173 tcp:5173` 和 `adb reverse tcp:8000 tcp:8000`，适合真机连接本机开发服务。
 
-### Android 离线包运行
+### 连接本地后端的 Android 调试包
 
 ```bash
 cd frontend
@@ -141,7 +139,21 @@ USB 真机可使用：
 npm run android:offline:usb
 ```
 
-离线包会先执行 Vite build，再同步 Capacitor 并运行 Android 工程。
+这些脚本会把 API 地址设为模拟器或 USB 本地后端，适合开发调试，不适合分发给其他设备。
+
+### 构建可安装的 Android APK
+
+将 `READVERSE_RELEASE_API_URL` 设为设备可访问的 HTTPS 后端主机，不含 `/api`，然后执行：
+
+```powershell
+cd frontend
+$env:READVERSE_RELEASE_API_URL = 'https://<团队提供的后端主机>'
+npm run build:android:apk
+```
+
+脚本会检查 TypeScript、构建 Web 资源、同步 Capacitor 并运行 Gradle，输出 `android/app/build/outputs/apk/debug/app-debug.apk`。它会清除开发服务器 URL 和构建时固定设备 UUID。Windows 上可以用 `READVERSE_GRADLE_EXECUTABLE` 指定其他 Gradle 可执行文件，用 `READVERSE_JAVA_HOME` 指定 JDK。
+
+正式发布需由团队提供 `android/keystore.properties` 及其引用的签名密钥，再执行 `npm run build:android:release`。签名文件和 APK 均不提交到仓库。
 
 ## 本地 RAG 与端侧模型
 
@@ -158,13 +170,7 @@ npm run android:offline:usb
 - `hybrid_available`：端侧语义检索可用。
 - `bm25_only`：仅使用本地关键词检索。
 
-Android 真机侧的 BlueLM 插件位于：
-
-```text
-frontend/android/app/src/main/java/com/readverse/app/bluelm/
-```
-
-它用于端侧生成问答和文本审核联动；浏览器和普通桌面环境会自动回退到云端或非 BlueLM 路径。
+vivo BlueLM 原生插件和对应 AAR 已从应用构建中移除。MiniLM 仍用于本地语义检索；断网时已缓存文章可继续阅读和本地检索，AI 生成问答会提示连接网络。
 
 ## 音频与播放状态
 

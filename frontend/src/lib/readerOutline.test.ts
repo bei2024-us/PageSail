@@ -37,7 +37,7 @@ test('buildReaderOutline 截断超长标题并钳制层级', () => {
   ]);
   assert.equal(outline[0].title.length, 49);
   assert.ok(outline[0].title.endsWith('…'));
-  assert.equal(outline[0].level, 3);
+  assert.equal(outline[0].level, 6);
   assert.equal(outline[1].level, 1);
 });
 

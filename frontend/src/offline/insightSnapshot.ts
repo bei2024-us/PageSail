@@ -44,7 +44,11 @@ export const writeInsightSnapshot = (data: InsightTreeGenerateResponse): Insight
     data,
   };
   if (typeof window !== 'undefined') {
-    window.localStorage.setItem(buildScopedKey(), JSON.stringify(snapshot));
+    try {
+      window.localStorage.setItem(buildScopedKey(), JSON.stringify(snapshot));
+    } catch {
+      // A failed offline backup must not discard a successful server response.
+    }
   }
   return snapshot;
 };

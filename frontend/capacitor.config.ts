@@ -4,7 +4,7 @@ const devServerUrl = process.env.CAPACITOR_DEV_SERVER_URL?.trim();
 
 const config: CapacitorConfig = {
   appId: 'com.readverse.app',
-  appName: 'ReadVerse',
+  appName: 'PageSail',
   webDir: 'dist',
   server: {
     androidScheme: 'http',

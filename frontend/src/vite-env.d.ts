@@ -7,7 +7,6 @@ interface ImportMetaEnv {
   readonly VITE_SHOW_RAG_TRACE?: string;
   readonly VITE_LOCAL_EMBEDDING_REMOTE_HOST?: string;
   readonly VITE_LOCAL_EMBEDDING_REMOTE_PATH_TEMPLATE?: string;
-  readonly VITE_BLUELM_MODEL_PATH?: string;
 }
 
 interface ImportMeta {

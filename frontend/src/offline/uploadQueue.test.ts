@@ -5,6 +5,7 @@ import {
   __resetUploadQueueForTests,
   enqueuePendingFileUpload,
   enqueuePendingLinkImport,
+  enqueuePendingTextDraft,
   markPendingFileUploadAsProcessing,
   readLatestReplaySummary,
   readPendingFileBlob,
@@ -33,6 +34,14 @@ test.beforeEach(() => {
   const localStorage = createLocalStorageMock();
   (globalThis as { window?: unknown }).window = { localStorage };
   __resetUploadQueueForTests();
+});
+
+test('a corrupt persisted queue is preserved instead of overwritten by a new draft', () => {
+  const storage = (globalThis as { window: { localStorage: Storage } }).window.localStorage;
+  storage.setItem('readverse.offline.upload-queue.v1', '{broken-json');
+  assert.throws(() => enqueuePendingTextDraft({ title: 'new', raw_content: 'draft' }), /数据异常/);
+  assert.equal(storage.getItem('readverse.offline.upload-queue.v1'), '{broken-json');
+  storage.removeItem('readverse.offline.upload-queue.v1');
 });
 
 test.afterEach(async () => {
@@ -97,6 +106,35 @@ test('enqueuePendingLinkImport reuses existing task for the same url', () => {
   if (queued[0]?.kind === 'link') {
     assert.equal(queued[0].payload.url, 'https://www.baidu.com/');
   }
+});
+
+test('offline text is not reported queued when local storage rejects the write', () => {
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: () => null,
+      setItem: () => { throw new Error('quota exceeded'); },
+      removeItem: () => undefined,
+    },
+  };
+  assert.throws(
+    () => enqueuePendingTextDraft({ title: '草稿', raw_content: '不能丢失的内容' }),
+    /未加入待同步队列/,
+  );
+  assert.equal(readPendingUploads().length, 0);
+});
+
+test('full queue rejects a new task without silently dropping the oldest', () => {
+  const first = enqueuePendingTextDraft({ title: 'first', raw_content: 'first' });
+  for (let index = 1; index < 100; index += 1) {
+    enqueuePendingTextDraft({ title: `item-${index}`, raw_content: 'content' });
+  }
+  assert.throws(
+    () => enqueuePendingTextDraft({ title: 'overflow', raw_content: 'overflow' }),
+    /队列已满/,
+  );
+  const tasks = readPendingUploads();
+  assert.equal(tasks.length, 100);
+  assert.ok(tasks.some((task) => task.id === first.id));
 });
 
 test('writeLatestReplaySummary persists per-item replay results', () => {

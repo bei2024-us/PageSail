@@ -34,6 +34,11 @@ class _TableQuery:
         self._op = "delete"
         return self
 
+    def update(self, payload):
+        self._op = "update"
+        self._payload = payload
+        return self
+
     def eq(self, key, value):
         self._filters[key] = str(value)
         return self
@@ -59,6 +64,9 @@ class _TableQuery:
             for row in matches:
                 if row in self._rows:
                     self._rows.remove(row)
+        if self._op == "update":
+            for row in matches:
+                row.update(self._payload)
         return _Result([dict(row) for row in matches])
 
 
@@ -128,6 +136,23 @@ class _FakeCollection:
 
 
 class DocumentDeleteTest(unittest.TestCase):
+    @patch.object(documents_api, "delete_file_by_public_url", return_value=True)
+    def test_source_cleanup_uses_owned_prefixes_for_images_and_voice(self, mock_delete):
+        document = {
+            "id": _DOC_ID,
+            "document_type": "voice_note",
+            "raw_content": f"【语音速记】\n原始语音：https://bucket.test/voice-notes/{_DEVICE}/clip.webm",
+            "image_assets": [{"image_url": "https://bucket.test/mineru-images/page.png"}],
+        }
+        count = documents_api._delete_document_source_objects(
+            client=_FakeSupabaseClient(), device_uuid=_DEVICE, document=document,
+        )
+        self.assertEqual(count, 2)
+        self.assertEqual(
+            [call.kwargs["allowed_prefix"] for call in mock_delete.call_args_list],
+            ["mineru-images/", f"voice-notes/{_DEVICE}/"],
+        )
+
     def setUp(self) -> None:
         app = FastAPI()
         app.include_router(documents_api.router)

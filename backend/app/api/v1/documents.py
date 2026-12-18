@@ -11,7 +11,7 @@ from uuid import UUID
 import uuid as uuid_lib
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.core.db import get_supabase_client
@@ -606,6 +606,34 @@ def _delete_document_vectors(*, device_uuid: str, doc_id: str) -> int:
     return len(ids)
 
 
+def _document_accepts_vectors(*, device_uuid: str, doc_id: str) -> bool:
+    client = scoped_client(get_supabase_client(), device_uuid)
+    result = (
+        client.table("documents")
+        .select("id, parse_status")
+        .eq("id", doc_id)
+        .eq("device_uuid", device_uuid)
+        .limit(1)
+        .execute()
+    )
+    rows = result.data or []
+    return bool(rows) and str(rows[0].get("parse_status") or "") != "deleting"
+
+
+def _current_document_title(*, device_uuid: str, doc_id: str) -> str:
+    client = scoped_client(get_supabase_client(), device_uuid)
+    result = (
+        client.table("documents")
+        .select("title")
+        .eq("id", doc_id)
+        .eq("device_uuid", device_uuid)
+        .limit(1)
+        .execute()
+    )
+    rows = result.data or []
+    return str(rows[0].get("title") or "").strip() if rows else ""
+
+
 def _delete_document_podcast_audio_objects(
     *,
     client,
@@ -653,6 +681,41 @@ def _delete_document_podcast_audio_objects(
                     exc_info=True,
                 )
     return deleted_count
+
+
+def _delete_document_source_objects(*, client, device_uuid: str, document: dict) -> int:
+    """Delete owned MinerU images and voice originals, queuing failed OSS deletes."""
+    doc_id = str(document.get("id") or "")
+    owned: list[tuple[str, str, str]] = []
+    for asset in document.get("image_assets") or []:
+        if isinstance(asset, dict) and asset.get("image_url"):
+            owned.append((str(asset["image_url"]), "mineru-images/", "document_image"))
+    if str(document.get("document_type") or "") == "voice_note":
+        content = str(document.get("raw_content") or "")
+        match = re.search(r"^原始语音：([^\s]+)", content, flags=re.MULTILINE)
+        if match:
+            owned.append((match.group(1), f"voice-notes/{device_uuid}/", "voice_note"))
+
+    deleted = 0
+    for object_url, allowed_prefix, source_type in owned:
+        try:
+            if delete_file_by_public_url(object_url, allowed_prefix=allowed_prefix):
+                deleted += 1
+        except Exception as exc:
+            logger.warning("Document source OSS deletion failed: doc_id=%s type=%s", doc_id, source_type, exc_info=True)
+            try:
+                enqueue_pending_object_deletion_from_public_url(
+                    client=client,
+                    device_uuid=device_uuid,
+                    object_url=object_url,
+                    allowed_prefix=allowed_prefix,
+                    source_type=source_type,
+                    source_id=doc_id,
+                    last_error=exc,
+                )
+            except Exception:
+                logger.exception("Failed to queue document source OSS deletion: doc_id=%s", doc_id)
+    return deleted
 
 
 def _delete_background_jobs_for_document(*, client, device_uuid: str, doc_id: str, podcast_rows: list[dict]) -> None:
@@ -706,13 +769,30 @@ def _chunk_and_store_with_retry(
     last_error: Exception | None = None
     for attempt in range(1, _DOCUMENT_VECTORIZE_MAX_ATTEMPTS + 1):
         try:
-            return chunk_and_store(
+            if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
+                raise RuntimeError("Document was deleted before vectorization")
+            try:
+                title_before = _current_document_title(device_uuid=device_uuid, doc_id=doc_id)
+            except Exception:
+                title_before = ""
+            result = chunk_and_store(
                 markdown_text=markdown_text,
                 device_uuid=device_uuid,
                 doc_id=doc_id,
                 source_url=source_url,
                 image_assets=image_assets,
             )
+            if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
+                _delete_document_vectors(device_uuid=device_uuid, doc_id=doc_id)
+                raise RuntimeError("Document was deleted during vectorization")
+            if title_before:
+                title_after = _current_document_title(device_uuid=device_uuid, doc_id=doc_id)
+                if title_after and title_after != title_before:
+                    _refresh_vector_title_context(
+                        device_uuid=device_uuid, doc_id=doc_id,
+                        old_title=title_before, new_title=title_after,
+                    )
+            return result
         except Exception as exc:
             last_error = exc
             if attempt >= _DOCUMENT_VECTORIZE_MAX_ATTEMPTS:
@@ -857,12 +937,20 @@ def _run_voice_note_task(
             parse_status="ready",
             source_file_name=original_name,
         )
-        _vectorize_document_content(
+        if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
+            _delete_document_source_objects(
+                client=client,
+                device_uuid=device_uuid,
+                document={"id": doc_id, "document_type": "voice_note", "raw_content": raw_content},
+            )
+            raise RuntimeError("Voice note was deleted during processing")
+        vector_result = _vectorize_document_content(
             markdown_text=raw_content,
             device_uuid=device_uuid,
             doc_id=doc_id,
             source_url=f"local://voice-notes/{original_name}",
         )
+        rag_status = "ready" if vector_result else "failed"
         mark_background_job_ready(
             client=client,
             device_uuid=device_uuid,
@@ -872,7 +960,8 @@ def _run_voice_note_task(
             metadata={
                 "source_file_name": original_name,
                 "provider": "voice_note",
-                "rag_status": "ready",
+                "rag_status": rag_status,
+                "vector_chunk_count": int(vector_result["chunk_count"]) if vector_result else None,
                 "audio_url": audio_url,
             },
         )
@@ -943,7 +1032,10 @@ def _recover_upload_task_from_document(*, task_id: str, device_uuid: str) -> dic
     parse_status = str(row.get("parse_status") or "pending").strip().lower()
     if parse_status == "ready":
         status = "ready"
-        rag_status = "ready"
+        # Parsed content is readable even when embedding failed or is pending.
+        rag_status = str(job_metadata.get("rag_status") or "failed").strip().lower()
+        if rag_status not in {"ready", "failed", "processing", "skipped"}:
+            rag_status = "failed"
     elif parse_status == "error":
         status = "failed"
         rag_status = "failed"
@@ -960,6 +1052,7 @@ def _recover_upload_task_from_document(*, task_id: str, device_uuid: str) -> dic
 
     document_type = str(row.get("document_type") or "").strip().lower()
     recovered = {
+        "recovered_from_document": True,
         "task_id": task_id,
         "doc_id": str(row.get("id") or task_id),
         "device_uuid": device_uuid,
@@ -1061,6 +1154,7 @@ def _insert_document_row(
     quality_status: str | None = None,
     quality_reason: str | None = None,
     quality_reason_code: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict:
     payload = {
         "device_uuid": device_uuid,
@@ -1076,9 +1170,17 @@ def _insert_document_row(
         "quality_reason_code": quality_reason_code,
         "updated_at": _utc_now_iso(),
     }
+    if idempotency_key:
+        payload["idempotency_key"] = idempotency_key
     try:
         result = client.table("documents").insert(payload).execute()
     except Exception as exc:
+        if "23505" in str(exc) or "documents_device_idempotency_key" in str(exc) or "documents_device_link_source_url" in str(exc):
+            replay = _find_idempotent_document(client=client, device_uuid=device_uuid, key=idempotency_key)
+            if not replay and document_type == "link" and source_url:
+                replay = _find_existing_link_document(client=client, device_uuid=device_uuid, source_url=source_url)
+            if replay:
+                return {**replay, "_idempotent_replay": True}
         if not _has_missing_document_parse_columns(exc):
             raise
         logger.warning(
@@ -1112,6 +1214,29 @@ def _insert_document_row(
     return created
 
 
+def _normalize_idempotency_key(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        return str(uuid_lib.UUID(value.strip()))
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail="Invalid X-Idempotency-Key")
+
+
+def _find_idempotent_document(*, client, device_uuid: str, key: str | None) -> dict | None:
+    if not key:
+        return None
+    result = (
+        client.table("documents")
+        .select("id, device_uuid, title, source_url, document_type, parse_status, source_file_name, created_at")
+        .eq("device_uuid", device_uuid)
+        .eq("idempotency_key", key)
+        .limit(1)
+        .execute()
+    )
+    return (result.data or [None])[0]
+
+
 def _update_document_after_parse(
     *,
     client,
@@ -1141,6 +1266,7 @@ def _update_document_after_parse(
             .update(payload)
             .eq("id", doc_id)
             .eq("device_uuid", device_uuid)
+            .neq("parse_status", "deleting")
             .execute()
         )
     except Exception as exc:
@@ -1181,6 +1307,7 @@ def _mark_document_parse_error(
             )
             .eq("id", doc_id)
             .eq("device_uuid", device_uuid)
+            .neq("parse_status", "deleting")
             .execute()
         )
     except Exception as exc:
@@ -1211,6 +1338,7 @@ def _set_document_parse_status(
             )
             .eq("id", doc_id)
             .eq("device_uuid", device_uuid)
+            .neq("parse_status", "deleting")
             .execute()
         )
     except Exception as exc:
@@ -1297,6 +1425,13 @@ def _run_document_parse_task(
             source_file_name=str(source_file_name),
             image_assets=image_assets_metadata,
         )
+        if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
+            _delete_document_source_objects(
+                client=scoped_client(get_supabase_client(), device_uuid),
+                device_uuid=device_uuid,
+                document={"id": doc_id, "image_assets": image_assets_metadata},
+            )
+            raise RuntimeError("Document was deleted during parsing")
         _update_upload_task(task_id, rag_status="processing")
         try:
             vector_result = _chunk_and_store_with_retry(
@@ -2023,10 +2158,15 @@ async def create_document(
     payload: DocumentCreate,
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
+    idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentCreateResponse:
     """Create a document for current anonymous device."""
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
+        key = _normalize_idempotency_key(idempotency_key)
+        previous = _find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
+        if previous:
+            return DocumentCreateResponse(doc_id=previous["id"])
         created = _insert_document_row(
             client=client,
             device_uuid=device_uuid,
@@ -2035,15 +2175,17 @@ async def create_document(
             source_url=None,
             document_type="text",
             parse_status="ready",
+            idempotency_key=key,
         )
         doc_id = str(created["id"])
-        background_tasks.add_task(
-            _vectorize_document_content,
-            markdown_text=_build_vector_markdown(payload.title, payload.raw_content),
-            device_uuid=device_uuid,
-            doc_id=doc_id,
-            source_url="",
-        )
+        if not created.get("_idempotent_replay"):
+            background_tasks.add_task(
+                _vectorize_document_content,
+                markdown_text=_build_vector_markdown(payload.title, payload.raw_content),
+                device_uuid=device_uuid,
+                doc_id=doc_id,
+                source_url="",
+            )
         return DocumentCreateResponse(doc_id=created["id"])
     except HTTPException:
         raise
@@ -2058,6 +2200,7 @@ async def upload_voice_note(
     duration_sec: int = Form(...),
     note: str = Form(""),
     device_uuid: str = Depends(get_device_uuid),
+    idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentCreateResponse:
     """Upload a recorded voice note and persist a placeholder document row."""
     original_name = (file.filename or "").strip()
@@ -2074,8 +2217,15 @@ async def upload_voice_note(
     tmp_path: Path | None = None
 
     try:
+        key = _normalize_idempotency_key(idempotency_key)
+        client = scoped_client(get_supabase_client(), device_uuid) if key else None
+        previous = _find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
+        if previous:
+            return DocumentCreateResponse(doc_id=previous["id"])
         upload = await _store_validated_voice_upload(file, suffix=suffix)
         tmp_path = upload.path
+        if client is None:
+            client = scoped_client(get_supabase_client(), device_uuid)
 
         title = datetime.now().strftime("闪录灵感｜%m月%d日 %H:%M")
         raw_content = _build_voice_note_raw_content(
@@ -2086,7 +2236,6 @@ async def upload_voice_note(
             note=trimmed_note or None,
         )
 
-        client = scoped_client(get_supabase_client(), device_uuid)
         created = _insert_document_row(
             client=client,
             device_uuid=device_uuid,
@@ -2096,8 +2245,11 @@ async def upload_voice_note(
             document_type="voice_note",
             parse_status="processing",
             source_file_name=original_name,
+            idempotency_key=key,
         )
         doc_id = str(created["id"])
+        if created.get("_idempotent_replay"):
+            return DocumentCreateResponse(doc_id=doc_id)
         background_job_id = create_background_job(
             client=client,
             device_uuid=device_uuid,
@@ -2204,7 +2356,7 @@ async def delete_document(
         client = scoped_client(get_supabase_client(), device_uuid)
         existing = (
             client.table("documents")
-            .select("id")
+            .select("id, document_type, raw_content, image_assets")
             .eq("id", str(doc_id))
             .eq("device_uuid", device_uuid)
             .limit(1)
@@ -2213,7 +2365,17 @@ async def delete_document(
         if not (existing.data or []):
             raise HTTPException(status_code=404, detail="Document not found")
 
+        # Persist the tombstone before touching Chroma. A worker that finishes
+        # after this point sees it and removes any vectors it just wrote.
+        (
+            client.table("documents")
+            .update({"parse_status": "deleting", "updated_at": _utc_now_iso()})
+            .eq("id", str(doc_id))
+            .eq("device_uuid", device_uuid)
+            .execute()
+        )
         deleted_vector_count = _delete_document_vectors(device_uuid=device_uuid, doc_id=str(doc_id))
+        _delete_document_source_objects(client=client, device_uuid=device_uuid, document=existing.data[0])
         podcast_rows_result = (
             client.table("document_podcasts")
             .select("id, audio_url")
@@ -2335,12 +2497,14 @@ async def proxy_audio_download(
 async def import_link_document(
     payload: DocumentLinkImportRequest,
     device_uuid: str = Depends(get_device_uuid),
+    idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentLinkImportResponse:
     """Import a web link through Jina Reader and persist it as a link document."""
     try:
         url = _normalize_link_url_for_storage(str(payload.url))
         client = scoped_client(get_supabase_client(), device_uuid)
-        existing = _find_existing_link_document(
+        key = _normalize_idempotency_key(idempotency_key)
+        existing = _find_idempotent_document(client=client, device_uuid=device_uuid, key=key) or _find_existing_link_document(
             client=client,
             device_uuid=device_uuid,
             source_url=url,
@@ -2390,7 +2554,15 @@ async def import_link_document(
             quality_status=quality.status,
             quality_reason=quality.reason,
             quality_reason_code=quality.reason_code,
+            idempotency_key=key,
         )
+        if created.get("_idempotent_replay"):
+            return DocumentLinkImportResponse(
+                doc_id=created["id"],
+                status=created.get("parse_status") or "ready",
+                document_type=created.get("document_type") or "link",
+                source_url=created.get("source_url") or url,
+            )
         vector_result = None
         rag_status = "skipped"
         rag_error_code = "quality_degraded_skipped"
@@ -2437,6 +2609,7 @@ async def upload_document_for_parse(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     device_uuid: str = Depends(get_device_uuid),
+    idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentUploadResponse:
     """Create a parse task for a local PDF / DOC / DOCX style document."""
     original_name = (file.filename or "").strip()
@@ -2453,10 +2626,21 @@ async def upload_document_for_parse(
 
     tmp_path: Path | None = None
     try:
+        key = _normalize_idempotency_key(idempotency_key)
+        client = scoped_client(get_supabase_client(), device_uuid) if key else None
+        previous = _find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
+        if previous:
+            return DocumentUploadResponse(
+                task_id=previous["id"], doc_id=previous["id"], device_uuid=device_uuid,
+                source_file_name=previous.get("source_file_name") or original_name,
+                status=previous.get("parse_status") or "pending",
+                created_at=previous.get("created_at") or _utc_now(),
+            )
         upload = await _store_validated_document_upload(file, suffix=suffix)
         tmp_path = upload.path
+        if client is None:
+            client = scoped_client(get_supabase_client(), device_uuid)
 
-        client = scoped_client(get_supabase_client(), device_uuid)
         created_doc = _insert_document_row(
             client=client,
             device_uuid=device_uuid,
@@ -2467,9 +2651,17 @@ async def upload_document_for_parse(
             parse_status="pending",
             source_file_name=original_name,
             image_assets=[],
+            idempotency_key=key,
         )
         doc_id = str(created_doc["id"])
         task_id = doc_id
+        if created_doc.get("_idempotent_replay"):
+            return DocumentUploadResponse(
+                task_id=task_id, doc_id=doc_id, device_uuid=device_uuid,
+                source_file_name=created_doc.get("source_file_name") or original_name,
+                status=created_doc.get("parse_status") or "pending",
+                created_at=created_doc.get("created_at") or _utc_now(),
+            )
 
         created_at = _utc_now_iso()
         is_markdown_upload = suffix in _MARKDOWN_UPLOAD_SUFFIXES
@@ -2538,7 +2730,7 @@ async def get_document_parse_task(
 ) -> DocumentParseTaskItem:
     """Get current parse task status for this device."""
     task = _get_upload_task(str(task_id))
-    if not task:
+    if not task or (task.get("recovered_from_document") and task.get("status") in {"pending", "processing"}):
         client = scoped_client(get_supabase_client(), device_uuid)
         _fail_stale_document_parse_jobs(client, device_uuid)
         task = _recover_upload_task_from_document(task_id=str(task_id), device_uuid=device_uuid)
@@ -2781,9 +2973,11 @@ async def generate_document_podcast(
     payload: DocumentPodcastGenerateRequest,
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
+    idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentPodcastItem:
     """Generate a single-document podcast in isolated table (not mind sync archive)."""
     try:
+        key = _normalize_idempotency_key(idempotency_key)
         client = scoped_client(get_supabase_client(), device_uuid)
         doc_result = (
             client.table("documents")
@@ -2798,7 +2992,25 @@ async def generate_document_podcast(
             raise HTTPException(status_code=404, detail="Document not found")
         doc = docs[0]
 
-        recovered_podcast_ids = _reap_stale_document_podcasts(
+        if key:
+            replay = (
+                client.table("document_podcasts")
+                .select("id")
+                .eq("device_uuid", device_uuid)
+                .eq("idempotency_key", key)
+                .limit(1)
+                .execute()
+            )
+            if replay.data:
+                details = _fetch_document_podcast_details(
+                    client=client,
+                    filters=[("id", replay.data[0]["id"]), ("device_uuid", device_uuid)],
+                    limit=1,
+                )
+                if details:
+                    return _to_document_podcast_item(details[0])
+
+        _reap_stale_document_podcasts(
             client,
             device_uuid,
             str(doc_id),
@@ -2814,20 +3026,17 @@ async def generate_document_podcast(
             .execute()
         )
         latest = (latest_result.data or [])
-        if latest and not payload.force_regenerate:
+        if latest:
             latest_item = latest[0]
             if latest_item.get("status") in {"pending", "processing"}:
-                if str(latest_item.get("id")) in recovered_podcast_ids:
-                    recovered_data = _fetch_document_podcast_details(
-                        client=client,
-                        filters=[("id", latest_item["id"]), ("device_uuid", device_uuid)],
-                        limit=1,
-                    )
-                    if recovered_data:
-                        return _to_document_podcast_item(recovered_data[0])
-                detail = "A podcast generation task is already in progress for this document"
-                raise HTTPException(status_code=409, detail=detail)
-            if latest_item.get("status") == "ready" and latest_item.get("audio_url"):
+                in_progress = _fetch_document_podcast_details(
+                    client=client,
+                    filters=[("id", latest_item["id"]), ("device_uuid", device_uuid)],
+                    limit=1,
+                )
+                if in_progress:
+                    return _to_document_podcast_item(in_progress[0])
+            if not payload.force_regenerate and latest_item.get("status") == "ready" and latest_item.get("audio_url"):
                 ready_data = _fetch_document_podcast_details(
                     client=client,
                     filters=[("id", latest_item["id"]), ("device_uuid", device_uuid)],
@@ -2858,6 +3067,7 @@ async def generate_document_podcast(
                         "progress_sec": 0,
                         "duration_sec": 0,
                         "transcript": transcript,
+                        **({"idempotency_key": key} if key else {}),
                     }
                 )
                 .execute()
@@ -2883,6 +3093,7 @@ async def generate_document_podcast(
                         "error_message": None,
                         "progress_sec": 0,
                         "duration_sec": 0,
+                        **({"idempotency_key": key} if key else {}),
                     }
                 )
                 .execute()
@@ -2918,6 +3129,53 @@ async def generate_document_podcast(
     except HTTPException:
         raise
     except Exception as exc:
+        if "document_podcasts_device_idempotency_key" in str(exc) or (
+            "23505" in str(exc) and "document_podcasts" in str(exc)
+        ):
+            try:
+                if key:
+                    replay = (
+                        client.table("document_podcasts")
+                        .select("id")
+                        .eq("device_uuid", device_uuid)
+                        .eq("idempotency_key", key)
+                        .limit(1)
+                        .execute()
+                    )
+                    if replay.data:
+                        details = _fetch_document_podcast_details(
+                            client=client,
+                            filters=[("id", replay.data[0]["id"]), ("device_uuid", device_uuid)],
+                            limit=1,
+                        )
+                        if details:
+                            return _to_document_podcast_item(details[0])
+            except Exception:
+                logger.exception("Failed to recover idempotent podcast: doc_id=%s", doc_id)
+        if "document_podcasts_one_active_per_document" in str(exc) or (
+            "23505" in str(exc) and "document_podcasts" in str(exc)
+        ):
+            try:
+                existing = (
+                    client.table("document_podcasts")
+                    .select("id")
+                    .eq("doc_id", str(doc_id))
+                    .eq("device_uuid", device_uuid)
+                    .in_("status", ["pending", "processing"])
+                    .order("created_at", desc=True)
+                    .limit(1)
+                    .execute()
+                )
+                if existing.data:
+                    details = _fetch_document_podcast_details(
+                        client=client,
+                        filters=[("id", existing.data[0]["id"]), ("device_uuid", device_uuid)],
+                        limit=1,
+                    )
+                    if details:
+                        return _to_document_podcast_item(details[0])
+            except Exception:
+                logger.exception("Failed to recover concurrently created podcast: doc_id=%s", doc_id)
         raise internal_error(exc, label="Generate document podcast failed") from exc
 
 

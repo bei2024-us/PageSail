@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   MIND_SYNC_AUTO_CHECK_INTERVAL_MS,
+  finishMindSyncAutoCheck,
   reserveMindSyncAutoCheck,
   shouldRunMindSyncAutoCheck,
 } from './mindSyncAutoCheck';
@@ -30,6 +31,7 @@ test.beforeEach(() => {
 });
 
 test.afterEach(() => {
+  finishMindSyncAutoCheck(false);
   delete (globalThis as { window?: unknown }).window;
 });
 
@@ -40,14 +42,22 @@ test('first entry allows mind sync auto check', () => {
 
 test('repeat entry within six hours is throttled', () => {
   assert.equal(reserveMindSyncAutoCheck(1_000), true);
+  finishMindSyncAutoCheck(true, 1_000);
 
   assert.equal(reserveMindSyncAutoCheck(1_000 + MIND_SYNC_AUTO_CHECK_INTERVAL_MS - 1), false);
 });
 
 test('entry after six hours allows another check', () => {
   assert.equal(reserveMindSyncAutoCheck(1_000), true);
+  finishMindSyncAutoCheck(true, 1_000);
 
   assert.equal(reserveMindSyncAutoCheck(1_000 + MIND_SYNC_AUTO_CHECK_INTERVAL_MS), true);
+});
+
+test('failed auto check releases the lease and permits an immediate retry', () => {
+  assert.equal(reserveMindSyncAutoCheck(1_000), true);
+  finishMindSyncAutoCheck(false, 1_000);
+  assert.equal(reserveMindSyncAutoCheck(1_001), true);
 });
 
 test('localStorage errors do not block the page', () => {

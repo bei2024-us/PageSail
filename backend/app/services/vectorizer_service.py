@@ -324,36 +324,40 @@ def _normalize_collection_get_list(result: dict, key: str) -> list:
     return list(value)
 
 
-def _find_reusable_chunk_indices(
+def _find_reusable_chunk_ids(
     existing_result: dict | None,
     *,
     expected_ids: list[str],
     expected_chunks: list[str],
     device_uuid: str,
     doc_id: str,
-) -> set[int]:
+) -> dict[int, str]:
     if not isinstance(existing_result, dict):
-        return set()
+        return {}
 
     ids = _normalize_collection_get_list(existing_result, "ids")
     documents = _normalize_collection_get_list(existing_result, "documents")
     metadatas = _normalize_collection_get_list(existing_result, "metadatas")
     expected_index_by_id = {chunk_id: index for index, chunk_id in enumerate(expected_ids)}
-    reusable: set[int] = set()
+    reusable: dict[int, str] = {}
 
     for row_index, raw_id in enumerate(ids):
         chunk_id = str(raw_id)
-        expected_index = expected_index_by_id.get(chunk_id)
+        metadata = metadatas[row_index] if row_index < len(metadatas) and isinstance(metadatas[row_index], dict) else {}
+        expected_index = metadata.get("chunk_index")
+        if not isinstance(expected_index, int):
+            expected_index = expected_index_by_id.get(chunk_id)
         if expected_index is None:
             continue
-        metadata = metadatas[row_index] if row_index < len(metadatas) and isinstance(metadatas[row_index], dict) else {}
+        if expected_index < 0 or expected_index >= len(expected_chunks):
+            continue
         if str(metadata.get("device_uuid") or "") != device_uuid:
             continue
         if str(metadata.get("doc_id") or "") != doc_id:
             continue
         document = str(documents[row_index] if row_index < len(documents) else "")
-        if document == expected_chunks[expected_index]:
-            reusable.add(expected_index)
+        if document == expected_chunks[expected_index] and metadata.get("rag_status", "ready") == "ready":
+            reusable[expected_index] = chunk_id
 
     return reusable
 
@@ -374,8 +378,7 @@ def chunk_and_store(
     if not chunks:
         raise ValueError("No valid chunks generated from input text")
 
-    ids = [f"{normalized_doc_id}_chunk_{idx}" for idx in range(len(chunks))]
-    id_set = set(ids)
+    legacy_ids = [f"{normalized_doc_id}_chunk_{idx}" for idx in range(len(chunks))]
     image_metadata = build_image_reference_metadata(image_assets)
     ready_metadatas = [
         {
@@ -403,20 +406,26 @@ def chunk_and_store(
     ]
 
     collection = get_or_create_collection()
+    staged_ids: list[str] = []
     try:
         existing_result = collection.get(
             where={"$and": [{"device_uuid": device_uuid}, {"doc_id": normalized_doc_id}]},
             include=["documents", "metadatas"],
         )
-        reusable_indices = _find_reusable_chunk_indices(
+        reusable_ids = _find_reusable_chunk_ids(
             existing_result,
-            expected_ids=ids,
+            expected_ids=legacy_ids,
             expected_chunks=chunks,
             device_uuid=device_uuid,
             doc_id=normalized_doc_id,
         )
-        missing_indices = [idx for idx in range(len(chunks)) if idx not in reusable_indices]
+        missing_indices = [idx for idx in range(len(chunks)) if idx not in reusable_ids]
         missing_chunks = [chunks[idx] for idx in missing_indices]
+        generation = uuid.uuid4().hex
+        stage_by_index = {idx: f"{normalized_doc_id}_v_{generation}_chunk_{idx}" for idx in missing_indices}
+        staged_ids = list(stage_by_index.values())
+        ids = [reusable_ids.get(idx) or stage_by_index[idx] for idx in range(len(chunks))]
+        id_set = set(ids)
 
         if missing_chunks:
             for missing_start, batch_embeddings in embed_text_batches(missing_chunks):
@@ -426,18 +435,23 @@ def chunk_and_store(
                         f"Embedding count mismatch: expected {len(batch_indices)}, got {len(batch_embeddings)}"
                     )
                 collection.upsert(
-                    ids=[ids[idx] for idx in batch_indices],
+                    ids=[stage_by_index[idx] for idx in batch_indices],
                     embeddings=batch_embeddings,
                     documents=[chunks[idx] for idx in batch_indices],
                     metadatas=[processing_metadatas[idx] for idx in batch_indices],
                 )
 
-        if hasattr(collection, "update"):
-            collection.update(ids=ids, metadatas=ready_metadatas)
-        else:
-            logger.warning(
-                "Chroma collection does not expose update(); vector chunks remain processing until next full upsert: doc_id=%s",
-                normalized_doc_id,
+        if not hasattr(collection, "update"):
+            raise RuntimeError("Chroma collection does not support publishing staged vector chunks")
+        if staged_ids:
+            collection.update(
+                ids=staged_ids,
+                metadatas=[ready_metadatas[idx] for idx in missing_indices],
+            )
+        if reusable_ids:
+            collection.update(
+                ids=[reusable_ids[idx] for idx in sorted(reusable_ids)],
+                metadatas=[ready_metadatas[idx] for idx in sorted(reusable_ids)],
             )
 
         stale_result = collection.get(
@@ -463,7 +477,14 @@ def chunk_and_store(
                     stale_ids.append(existing_id)
         if stale_ids:
             collection.delete(ids=stale_ids)
-    except InvalidArgumentError as exc:
+    except Exception as exc:
+        if staged_ids:
+            try:
+                collection.delete(ids=staged_ids)
+            except Exception:
+                logger.exception("Failed to clean staged vector chunks: doc_id=%s", normalized_doc_id)
+        if not isinstance(exc, InvalidArgumentError):
+            raise
         raise RuntimeError(
             "Chroma collection 向量维度不匹配。请使用新集合名（例如 "
             "`CHROMA_COLLECTION_NAME=readverse_chunks_qwen_v4_2048`），或清空旧测试集合后重试。"

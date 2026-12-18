@@ -35,7 +35,9 @@ class EnsureUuidTest(unittest.TestCase):
 
 class GetDeviceUuidTest(unittest.TestCase):
     def test_accepts_valid_uuid(self):
-        self.assertEqual(get_device_uuid(_VALID_UUID), _VALID_UUID)
+        from app.core.config import settings
+        with patch.object(settings, "device_secret_auth_required", False):
+            self.assertEqual(get_device_uuid(_VALID_UUID), _VALID_UUID)
 
     def test_missing_header_returns_400(self):
         with self.assertRaises(HTTPException) as ctx:

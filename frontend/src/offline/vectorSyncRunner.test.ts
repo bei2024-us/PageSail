@@ -114,6 +114,34 @@ test('an empty targeted delta removes stale chunks for the replaced document', a
   assert.equal(result.snapshot.chunks.some((chunk) => chunk.docId === 'doc-stale'), false);
 });
 
+test('targeted multi-page sync keeps chunks from every page of the document', async () => {
+  const initial = response('v1', [{ chunk_id: 'old', doc_id: 'doc-a', content: 'old', chunk_index: 0 }]);
+  applyVectorSyncDelta(initial);
+  await ensureLocalVectorStorePersisted();
+  const result = await syncAllVectorDeltaPages({
+    docIds: ['doc-a'],
+    excludedDocIds: [],
+    pullPage: async ({ cursor }) => cursor
+      ? response('v2', [{ chunk_id: 'b', doc_id: 'doc-a', content: 'second', chunk_index: 1 }], { is_full_sync: false })
+      : response('v2', [{ chunk_id: 'a', doc_id: 'doc-a', content: 'first', chunk_index: 0 }], { is_full_sync: false, has_more: true, next_cursor: '1' }),
+  });
+  assert.deepEqual(result.snapshot.chunks.map((chunk) => chunk.chunkId), ['a', 'b']);
+});
+
+test('a changed version during pagination restarts against the new version', async () => {
+  let calls = 0;
+  const result = await syncAllVectorDeltaPages({
+    pullPage: async ({ cursor }) => {
+      calls += 1;
+      if (calls === 1) return response('v1', [{ chunk_id: 'old', doc_id: 'doc-a', content: 'old', chunk_index: 0 }], { has_more: true, next_cursor: '1' });
+      if (cursor) return response('v2', [{ chunk_id: 'new-2', doc_id: 'doc-a', content: 'new two', chunk_index: 1 }]);
+      return response('v2', [{ chunk_id: 'new-1', doc_id: 'doc-a', content: 'new one', chunk_index: 0 }], { has_more: true, next_cursor: '1' });
+    },
+  });
+  assert.ok(calls >= 4);
+  assert.deepEqual(result.snapshot.chunks.map((chunk) => chunk.chunkId), ['new-1', 'new-2']);
+});
+
 test('does not resume from a cursor when the persisted snapshot is missing', async () => {
   const incomplete = response('version-missing', [], { total_vectors: 2 });
   saveVectorSyncFromDelta(incomplete, {

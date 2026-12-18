@@ -55,6 +55,7 @@ export type TranscriptItem = {
 
 export type AudioKind = 'mind_sync' | 'document' | null;
 export type WormholeTarget = {
+  resumeReading?: boolean;
   docId: string;
   paragraphId?: string | null;
   paragraphIndex: number;
@@ -113,6 +114,7 @@ interface AppState {
   currentTime: number;
   duration: number;
   audioUrl: string | null;
+  audioError: string | null;
   currentAudioKind: AudioKind;
   currentAudioDocumentId: string | null;
   currentMindSyncArchiveId: string | null;
@@ -141,6 +143,7 @@ interface AppState {
   ) => void;
   handleAudioEnded: () => void;
   pausePlayback: () => void;
+  setAudioError: (message: string | null) => void;
   clearAudio: () => void;
 }
 
@@ -297,6 +300,8 @@ const alignTranscriptToDuration = (transcript: TranscriptItem[], duration: numbe
   });
 };
 
+let latestDocumentFetchId = 0;
+
 export const useAppStore = create<AppState>((set, get) => ({
   theme: 'light',
   toggleTheme: () => set((state) => {
@@ -338,10 +343,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
   fetchDocuments: async (options) => {
+    const fetchId = ++latestDocumentFetchId;
     const shouldShowLoading = !options?.silent;
     set({ isDocumentsLoading: shouldShowLoading, documentsError: null });
     try {
       const documents = await fetchDocumentsAPI();
+      if (fetchId !== latestDocumentFetchId) {
+        return;
+      }
       const cachedDocuments = readCachedDocuments();
       const documentsWithKnownContent = mergeDocumentListWithKnownFullContent(documents, [
         ...get().documents,
@@ -350,6 +359,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       writeCachedDocuments(documentsWithKnownContent);
       set({ documents: documentsWithKnownContent, isDocumentsLoading: false, isUsingOfflineDocuments: false });
     } catch (error) {
+      if (fetchId !== latestDocumentFetchId) {
+        return;
+      }
       const message = error instanceof Error ? error.message : 'Failed to fetch documents';
       const cachedDocuments = readCachedDocuments();
       if (cachedDocuments.length > 0) {
@@ -476,6 +488,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   currentTime: 0,
   duration: 0,
   audioUrl: null,
+  audioError: null,
   currentAudioKind: null,
   currentAudioDocumentId: null,
   currentMindSyncArchiveId: null,
@@ -494,11 +507,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       // 如果当前时间已经到达（或极其接近）终点，说明是播完后的重新播放
       if (duration > 0 && currentTime >= duration - 0.5) {
         seekTo(0); // 强制归零
-        set({ isPlaying: true });
+        set({ isPlaying: true, audioError: null });
       } else {
         // 如果没有到终点（说明是中途暂停，或者是播完后用户【手动拖拽】了进度条）
         // 则直接从当前位置开始播放，绝不归零！
-        set({ isPlaying: true });
+        set({ isPlaying: true, audioError: null });
       }
     } else {
       // 准备【暂停】的逻辑分支
@@ -529,6 +542,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAudioData: (url, transcript, options) =>
     set({
       audioUrl: url,
+      audioError: null,
       currentAudioKind: options?.audioKind || null,
       currentAudioDocumentId: options?.documentId || null,
       currentMindSyncArchiveId: options?.archiveId || null,
@@ -543,12 +557,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
   handleAudioEnded: () => set({ isPlaying: false }),
   pausePlayback: () => set({ isPlaying: false }),
+  setAudioError: (message) => set({ audioError: message, isPlaying: message ? false : get().isPlaying }),
   clearAudio: () =>
     set({
       isPlaying: false,
       currentTime: 0,
       duration: 0,
       audioUrl: null,
+      audioError: null,
       currentAudioKind: null,
       currentAudioDocumentId: null,
       currentMindSyncArchiveId: null,

@@ -63,9 +63,9 @@ export default function Settings({ onBack }: { onBack: () => void }) {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0.85 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.12 }}
       className={cn(
         'min-h-screen font-sans transition-colors duration-700',
         isDarkMode ? 'bg-[#151518] text-[#E0E0E0]' : 'bg-[#F9F8F6] text-[#2C2C2C]',
@@ -73,7 +73,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     >
       <header
         className={cn(
-          'sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
+          'section-header sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
           isDarkMode ? 'border-white/5 bg-[#151518]/78' : 'border-black/5 bg-[#F9F8F6]/82',
         )}
       >
@@ -92,7 +92,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
         <div className="w-10" />
       </header>
 
-      <main className="mx-auto flex max-w-4xl flex-col gap-6 px-5 pb-16 pt-6">
+      <main className="settings-grid mx-auto flex max-w-4xl flex-col gap-6 px-5 pb-16 pt-6">
         <section
           className={cn(
             'rounded-[28px] border p-5 backdrop-blur-xl',
@@ -120,7 +120,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
               <BookOpen className="h-5 w-5" />
             </div>
           </div>
-          <div className="mt-4 space-y-5">
+          <div className="reading-controls mt-4 space-y-5">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>字号</span>

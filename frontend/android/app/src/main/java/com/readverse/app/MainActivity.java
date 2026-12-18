@@ -1,37 +1,32 @@
 package com.readverse.app;
 
-import android.content.Intent;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.Settings;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
-import com.readverse.app.bluelm.BlueLmPlugin;
-
-import java.io.File;
 
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        registerPlugin(BlueLmPlugin.class);
+        registerPlugin(PageSailSharePlugin.class);
         super.onCreate(savedInstanceState);
-        File modelConfig = new File(
-            BlueLmPlugin.DEFAULT_MODEL_PATH,
-            "bluelm_mtk_llm_config.json"
-        );
-        boolean isVivoDevice = Build.MANUFACTURER != null
-            && Build.MANUFACTURER.equalsIgnoreCase("vivo");
-        if ((isVivoDevice || modelConfig.isFile())
-            && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-            && !Environment.isExternalStorageManager()) {
-            Intent intent = new Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:" + getPackageName())
-            );
-            startActivity(intent);
-        }
+        applyTabletFullscreen();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyTabletFullscreen();
+    }
+
+    private void applyTabletFullscreen() {
+        if (getResources().getConfiguration().smallestScreenWidthDp < 600) return;
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controller.hide(WindowInsetsCompat.Type.systemBars());
     }
 
     @Override

@@ -94,6 +94,8 @@ def _resolve_verified_rag_hits(
             continue
         if str(metadata.get("device_uuid") or "").strip() != device_uuid:
             continue
+        if metadata.get("rag_status") != "ready":
+            continue
         by_chunk_id[chunk_id] = (content, metadata)
 
     verified: list[VerifiedReaderQaRagHit] = []

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  __listAudioBlobKeysForTests,
   cacheAudioFile,
+  clearAllCachedAudio,
   getCachedAudioRecord,
   removeCachedAudio,
   resolvePreferredAudioSource,
@@ -83,6 +85,30 @@ test('cacheAudioFile sends device UUID and secret to audio proxy', async () => {
   } finally {
     globalThis.fetch = originalFetch;
     await removeCachedAudio('document', 'doc-1');
+  }
+});
+
+test('evicting the oldest of 101 audio files removes its blob and clear removes all blobs', async () => {
+  installStorage();
+  await clearAllCachedAudio();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(new Blob(['audio'], { type: 'audio/wav' }), { status: 200 });
+  try {
+    for (let index = 0; index < 101; index += 1) {
+      await cacheAudioFile({
+        kind: 'document',
+        ownerId: `doc-${index}`,
+        remoteUrl: `https://example.com/${index}.wav`,
+        title: `audio-${index}`,
+      });
+    }
+    assert.equal(await getCachedAudioRecord('document', 'doc-0'), null);
+    assert.equal((await __listAudioBlobKeysForTests()).length, 100);
+    await clearAllCachedAudio();
+    assert.equal((await __listAudioBlobKeysForTests()).length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await clearAllCachedAudio();
   }
 });
 

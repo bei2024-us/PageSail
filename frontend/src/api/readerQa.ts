@@ -1,7 +1,6 @@
 import { buildApiUrl } from './client';
 import type { ReaderQaRequest, ReaderQaResponse, ReaderQaSource } from '../types/readerQa';
 import { getOrCreateDeviceSecret, getOrCreateDeviceUUID } from '../utils/device';
-import { askLocalReaderQaStream, canUseLocalReaderQa } from '../offline/localReaderQa';
 
 type ReaderQaStreamHandlers = {
   onMeta?: (meta: {
@@ -50,6 +49,11 @@ export const askReaderQaStream = async (
     window.clearTimeout(connectTimeoutId);
   }
 
+  if (response.status === 429) {
+    const payload = await response.json().catch(() => null);
+    const detail = payload?.detail;
+    throw new Error(typeof detail?.message === 'string' ? detail.message : '请求过于频繁，请稍后再试');
+  }
   if (!response.ok || !response.body) {
     throw new Error(`API request failed: ${response.status} ${response.statusText}`);
   }
@@ -61,6 +65,7 @@ export const askReaderQaStream = async (
   let sources: ReaderQaSource[] = [];
   let usedRag = false;
   let degradedNote: string | null = null;
+  let receivedDone = false;
 
   const handleEvent = (block: string) => {
     const parsed = parseSseBlock(block.trim());
@@ -86,6 +91,7 @@ export const askReaderQaStream = async (
     }
 
     if (parsed.event === 'done') {
+      receivedDone = true;
       const done = parsed.data as { answer?: string };
       if (done.answer != null) {
         answer = done.answer;
@@ -99,19 +105,30 @@ export const askReaderQaStream = async (
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-    const blocks = buffer.split('\n\n');
-    buffer = blocks.pop() ?? '';
-    blocks.forEach(handleEvent);
-    if (done) {
-      break;
+  try {
+    while (!receivedDone) {
+      const idleTimer = window.setTimeout(() => connectController.abort(), 45_000);
+      try {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() ?? '';
+        blocks.forEach(handleEvent);
+        if (done) break;
+      } finally {
+        window.clearTimeout(idleTimer);
+      }
     }
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 
   if (buffer.trim()) {
     handleEvent(buffer);
+  }
+  if (!receivedDone) {
+    throw new Error('问答连接提前中断，回答未完成，请重试');
   }
 
   return {
@@ -128,25 +145,16 @@ export const askReaderQaLocalFirst = async (
 ): Promise<ReaderQaResponse> => {
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (isOffline) {
-    if (!(await canUseLocalReaderQa())) {
-      throw new Error('当前已离线，但此设备未检测到可用的端侧 BlueLM 模型');
-    }
-    return askLocalReaderQaStream(payload, handlers);
+    throw new Error('当前已离线，AI 问答需要联网；已缓存的资料仍可阅读和本地检索');
   }
-
-  let cloudDeltaReceived = false;
   try {
-    return await askReaderQaStream(payload, {
-      onMeta: handlers.onMeta,
-      onDelta: (content) => {
-        cloudDeltaReceived = true;
-        handlers.onDelta?.(content);
-      },
-    });
-  } catch (cloudError) {
-    if (cloudDeltaReceived || !(await canUseLocalReaderQa())) {
-      throw cloudError;
+    return await askReaderQaStream(payload, handlers);
+  } catch (error) {
+    // Android WebView may report navigator.onLine=true even after its radios
+    // are disabled. Fetch failures still need an actionable offline message.
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === 'AbortError')) {
+      throw new Error('AI 问答需要联网；当前无法连接服务，请检查网络或后端。已缓存资料仍可阅读和本地检索');
     }
-    return askLocalReaderQaStream(payload, handlers);
+    throw error;
   }
 };

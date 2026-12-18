@@ -1,4 +1,5 @@
 import { apiFetch } from './client';
+import { idempotencyKeyForTask, withPersistentIdempotency } from './idempotency';
 import type {
   DocumentItem,
   DocumentParseTaskItem,
@@ -29,11 +30,15 @@ export type FetchDocumentsOptions = {
 
 const DOCUMENTS_PAGE_SIZE = 100;
 
-export const createDocument = (payload: CreateDocumentPayload) =>
-  apiFetch<CreateDocumentResponse>('/api/v1/documents/', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export const createDocument = (payload: CreateDocumentPayload, queueTaskId?: string) => {
+  const fingerprint = `${payload.title}\u0000${payload.raw_content}`;
+  return withPersistentIdempotency('text', fingerprint, (key) =>
+    apiFetch<CreateDocumentResponse>('/api/v1/documents/', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': key },
+      body: JSON.stringify(payload),
+    }), queueTaskId ? idempotencyKeyForTask(queueTaskId, 'text', fingerprint) : undefined);
+};
 
 const fetchDocumentPage = (options?: FetchDocumentsOptions) => {
   const params = new URLSearchParams();
@@ -52,7 +57,8 @@ export const fetchDocuments = async (options?: FetchDocumentsOptions) => {
     return fetchDocumentPage(options);
   }
 
-  const documents: DocumentItem[] = [];
+  const documents: DocumentItem[] = import.meta.env?.VITE_READER_LAB === 'true'
+    ? (await import('../lib/labShares')).readLabShares() : [];
   let offset = 0;
   while (true) {
     const page = await fetchDocumentPage({ limit: DOCUMENTS_PAGE_SIZE, offset });
@@ -61,6 +67,9 @@ export const fetchDocuments = async (options?: FetchDocumentsOptions) => {
       break;
     }
     offset += page.length;
+  }
+  if (import.meta.env?.VITE_READER_LAB === 'true') {
+    documents.push(...(await import('../lib/labShares')).mediaExamples());
   }
   return documents;
 };
@@ -87,35 +96,43 @@ export const updateDocumentTitle = (docId: string, title: string) =>
     body: JSON.stringify({ title }),
   });
 
-export const uploadDocument = async (file: File): Promise<UploadDocumentResponse> => {
+export const uploadDocument = async (file: File, queueTaskId?: string): Promise<UploadDocumentResponse> => {
   const formData = new FormData();
   formData.append('file', file);
-  return apiFetch<UploadDocumentResponse>('/api/v1/documents/upload', {
-    method: 'POST',
-    body: formData,
-  });
+  const fingerprint = `${file.name}:${file.size}:${file.lastModified}`;
+  return withPersistentIdempotency('file', fingerprint, (key) =>
+    apiFetch<UploadDocumentResponse>('/api/v1/documents/upload', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': key },
+      body: formData,
+    }), queueTaskId ? idempotencyKeyForTask(queueTaskId, 'file', fingerprint) : undefined);
 };
 
 export const fetchDocumentParseTask = (taskId: string) =>
   apiFetch<DocumentParseTaskItem>(`/api/v1/documents/tasks/${taskId}`);
 
-export const importLinkDocument = (payload: ImportLinkDocumentPayload) =>
-  apiFetch<ImportLinkDocumentResponse>('/api/v1/documents/import-link', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export const importLinkDocument = (payload: ImportLinkDocumentPayload, queueTaskId?: string) =>
+  withPersistentIdempotency('link', payload.url, (key) =>
+    apiFetch<ImportLinkDocumentResponse>('/api/v1/documents/import-link', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': key },
+      body: JSON.stringify(payload),
+    }), queueTaskId ? idempotencyKeyForTask(queueTaskId, 'link', payload.url) : undefined);
 
 export const uploadVoiceNote = async (payload: {
   file: File;
   durationSec: number;
   note?: string;
-}): Promise<CreateDocumentResponse> => {
+}, queueTaskId?: string): Promise<CreateDocumentResponse> => {
   const formData = new FormData();
   formData.append('file', payload.file);
   formData.append('duration_sec', String(payload.durationSec));
   formData.append('note', payload.note?.trim() ?? '');
-  return apiFetch<CreateDocumentResponse>('/api/v1/documents/voice-notes/upload', {
-    method: 'POST',
-    body: formData,
-  });
+  const fingerprint = `${payload.file.name}:${payload.file.size}:${payload.durationSec}:${payload.note || ''}`;
+  return withPersistentIdempotency('voice', fingerprint, (key) =>
+    apiFetch<CreateDocumentResponse>('/api/v1/documents/voice-notes/upload', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': key },
+      body: formData,
+    }), queueTaskId ? idempotencyKeyForTask(queueTaskId, 'voice', fingerprint) : undefined);
 };

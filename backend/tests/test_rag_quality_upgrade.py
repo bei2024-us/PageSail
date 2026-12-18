@@ -161,7 +161,7 @@ class RagQualityUpgradeTest(unittest.TestCase):
             where={"$and": [{"device_uuid": "device-stale"}, {"doc_id": "doc-stale"}]},
             include=["metadatas"],
         )
-        collection.delete.assert_called_once_with(ids=["doc-stale_chunk_1"])
+        collection.delete.assert_called_once_with(ids=["doc-stale_chunk_0", "doc-stale_chunk_1"])
 
     @patch.object(vectorizer_service, "get_or_create_collection")
     @patch.object(vectorizer_service, "embed_text_batches")
@@ -202,9 +202,67 @@ class RagQualityUpgradeTest(unittest.TestCase):
         self.assertEqual(result["chunk_count"], 3)
         mock_embed_text_batches.assert_called_once_with([chunks[1].text, chunks[2].text])
         collection.upsert.assert_called_once()
-        self.assertEqual(collection.upsert.call_args.kwargs["ids"], expected_ids[1:])
-        collection.update.assert_called_once()
-        self.assertEqual(collection.update.call_args.kwargs["ids"], expected_ids)
+        staged_ids = collection.upsert.call_args.kwargs["ids"]
+        self.assertEqual(len(staged_ids), 2)
+        self.assertTrue(all(chunk_id.startswith("doc-resume_v_") for chunk_id in staged_ids))
+        self.assertEqual(collection.update.call_count, 2)
+        self.assertEqual(collection.update.call_args.kwargs["ids"], [expected_ids[0]])
+
+    @patch.object(vectorizer_service, "get_or_create_collection")
+    @patch.object(vectorizer_service, "embed_text_batches")
+    def test_failed_second_embedding_batch_removes_staged_chunks_but_keeps_published_chunks(
+        self, mock_embed_text_batches, mock_get_collection
+    ):
+        markdown = "# Renewal\n\nnew first paragraph.\n\nnew second paragraph."
+        old_id = "doc-rollback_chunk_0"
+        collection = MagicMock()
+        collection.get.return_value = {
+            "ids": [old_id],
+            "documents": ["previous published content"],
+            "metadatas": [{"device_uuid": "device-rollback", "doc_id": "doc-rollback", "rag_status": "ready"}],
+        }
+        mock_get_collection.return_value = collection
+
+        def fail_after_first_batch(_chunks):
+            yield 0, [[0.1, 0.2, 0.3]]
+            raise RuntimeError("second embedding batch failed")
+
+        mock_embed_text_batches.side_effect = fail_after_first_batch
+        with self.assertRaisesRegex(RuntimeError, "second embedding batch failed"):
+            chunk_and_store(markdown, "device-rollback", "doc-rollback")
+
+        collection.update.assert_not_called()
+        staged_ids = collection.delete.call_args.kwargs["ids"]
+        self.assertTrue(staged_ids)
+        self.assertNotIn(old_id, staged_ids)
+
+    def test_real_chroma_hides_and_cleans_incomplete_generation(self):
+        import uuid
+        import chromadb
+
+        collection = chromadb.EphemeralClient().create_collection(name=f"rvtest_{uuid.uuid4().hex[:12]}")
+        collection.add(
+            ids=["doc-real_chunk_0"], embeddings=[[0.1, 0.2, 0.3]], documents=["previous version"],
+            metadatas=[{"device_uuid": "device-real", "doc_id": "doc-real", "chunk_index": 0, "rag_status": "ready"}],
+        )
+
+        def interrupted_embeddings(_chunks):
+            yield 0, [[0.1, 0.2, 0.3]]
+            raise RuntimeError("embedding interrupted")
+
+        with (
+            patch.object(vectorizer_service, "get_or_create_collection", return_value=collection),
+            patch.object(vectorizer_service, "embed_text_batches", side_effect=interrupted_embeddings),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "embedding interrupted"):
+                chunk_and_store("# Updated\n\nnew content", "device-real", "doc-real")
+
+        remaining = collection.get(
+            where={"$and": [{"device_uuid": "device-real"}, {"rag_status": "ready"}]},
+            include=["documents"],
+        )
+        self.assertEqual(remaining["ids"], ["doc-real_chunk_0"])
+        self.assertEqual(remaining["documents"], ["previous version"])
 
     def test_rerank_texts_calls_qwen_rerank_endpoint(self):
         mock_response = MagicMock()

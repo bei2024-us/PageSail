@@ -15,7 +15,7 @@ export type ReaderOutlineItem = {
 const MAX_OUTLINE_TITLE_CHARS = 48;
 
 // 轻量目录：只取 Markdown 标题块（不做电子书 TOC / CFI），
-// level 已在 buildReaderBlocks 中钳制为 1-3。
+// level 已在 buildReaderBlocks 中钳制为 1-6。
 export const buildReaderOutline = (
   blocks: ReaderOutlineSourceBlock[],
 ): ReaderOutlineItem[] => {
@@ -36,7 +36,7 @@ export const buildReaderOutline = (
         titleChars.length > MAX_OUTLINE_TITLE_CHARS
           ? `${titleChars.slice(0, MAX_OUTLINE_TITLE_CHARS).join('')}…`
           : title,
-      level: Math.min(3, Math.max(1, block.level ?? 1)),
+      level: Math.min(6, Math.max(1, block.level ?? 1)),
     });
   }
   return items;

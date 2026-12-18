@@ -100,6 +100,7 @@ class ReaderQaServiceTest(unittest.TestCase):
                 {
                     "device_uuid": "device-1",
                     "doc_id": "doc-related",
+                    "rag_status": "ready",
                     "section_title": "服务端标题",
                     "content_type": "paragraph",
                 }

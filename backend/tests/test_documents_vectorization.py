@@ -39,6 +39,9 @@ class _FakeDocumentTable:
         self.filters[key] = value
         return self
 
+    def neq(self, _key, _value):
+        return self
+
     def limit(self, count):
         self.limit_count = count
         return self
@@ -89,7 +92,25 @@ class _FakeSupabaseClient:
 
 
 class DocumentVectorizationTest(unittest.TestCase):
+    def test_rename_during_embedding_refreshes_newly_published_title(self):
+        with (
+            patch.object(documents_api, "_document_accepts_vectors", return_value=True),
+            patch.object(documents_api, "_current_document_title", side_effect=["旧标题", "新标题"]),
+            patch.object(documents_api, "chunk_and_store", return_value={"chunk_count": 1, "collection_count": 1}) as store,
+            patch.object(documents_api, "_refresh_vector_title_context") as refresh,
+        ):
+            documents_api._chunk_and_store_with_retry(
+                markdown_text="# 旧标题\n\n正文", device_uuid="device-vector-1", doc_id="doc-rename",
+            )
+        store.assert_called_once()
+        refresh.assert_called_once_with(
+            device_uuid="device-vector-1", doc_id="doc-rename",
+            old_title="旧标题", new_title="新标题",
+        )
+
     def setUp(self) -> None:
+        self.active_document_patch = patch.object(documents_api, "_document_accepts_vectors", return_value=True)
+        self.active_document_patch.start()
         app = FastAPI()
         app.include_router(documents_api.router)
         app.dependency_overrides[get_device_uuid] = lambda: "device-vector-1"
@@ -98,6 +119,7 @@ class DocumentVectorizationTest(unittest.TestCase):
             documents_api._UPLOAD_TASKS.clear()
 
     def tearDown(self) -> None:
+        self.active_document_patch.stop()
         with documents_api._UPLOAD_TASKS_LOCK:
             documents_api._UPLOAD_TASKS.clear()
 
@@ -275,7 +297,7 @@ class DocumentVectorizationTest(unittest.TestCase):
         self.assertEqual(payload["task_id"], doc_id)
         self.assertEqual(payload["doc_id"], doc_id)
         self.assertEqual(payload["status"], "ready")
-        self.assertEqual(payload["rag_status"], "ready")
+        self.assertEqual(payload["rag_status"], "failed")
         self.assertEqual(payload["provider"], "markdown")
 
     @patch.object(documents_api, "claim_stale_background_jobs_for_replay")

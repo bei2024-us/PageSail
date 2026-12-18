@@ -1,0 +1,141 @@
+#root:has(.ps-practice) {max-width:none}
+#root:has(.ps-practice) :is(.tablet-sidebar,.sidebar-reopen,.tablet-drawer-shade) {display:none}
+#root:has(.ps-practice) .page-content {margin-left:0}
+.ps-practice.tablet-home {background:#f4f5f1;color:#192d30;min-height:100dvh;padding:0 0 48px;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;letter-spacing:0}
+.ps-practice :is(button,summary) {cursor:pointer;transition:background .15s,opacity .15s}
+.ps-practice button:hover {filter:brightness(.92)}
+.ps-practice button:disabled {opacity:.38;cursor:default}
+.ps-practice :is(button:focus-visible,input:focus,select:focus,textarea:focus) {outline:2px solid #17a38d;outline-offset:2px}
+.ps-practice :is(h1,h2,p,small) {margin:0}
+.ps-practice small {display:block;font-size:12px;color:#677878}
+.ps-practice p {font-size:14px;line-height:1.8;color:#536365}
+.ps-nav {border-bottom:1px solid #dce3db;background:#fff}
+.ps-wrap,.ps-nav>div {width:min(1136px,93%);margin:auto}
+.ps-nav>div,.ps-nav b,.ps-nav nav,.ps-head,.ps-line,.ps-controls,.ps-codehead,.ps-practice h2,.ps-options,.ps-guess,.ps-variants,.ps-actors>div,.ps-practice .ps-text,.ps-ghost,.ps-primary,.ps-quiz summary {display:flex;align-items:center;gap:9px}
+.ps-nav>div,.ps-head,.ps-line {justify-content:space-between}
+.ps-nav>div {height:65px}
+.ps-nav b {font-size:18px;font-weight:800;letter-spacing:.03em}
+.ps-nav b svg {color:#137361}
+.ps-nav b span {color:#72807e;font-weight:500;font-size:14px}
+.ps-nav nav {background:#eef2ef;padding:4px;gap:2px;border-radius:12px}
+.ps-nav nav button {padding:6px 20px;border-radius:9px;font-weight:600;color:#627371}
+.ps-nav nav button[aria-pressed=true] {background:#fff;color:#07584d;box-shadow:0 1px 4px #11352a19}
+.ps-head {margin:26px 0 20px;gap:16px}
+.ps-head small {font-weight:700;letter-spacing:.13em;color:#23705f}
+.ps-head h1 {font-size:clamp(22px,2.2vw,32px);font-weight:750;line-height:1.35;margin:6px 0}
+.ps-head p {max-width:760px}
+.ps-grid {display:grid;grid-template-columns:minmax(0,1.85fr) minmax(315px,1fr);gap:20px;align-items:start}
+.ps-left,.ps-grid aside {display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ps-panel,.ps-review {border-radius:18px;background:white;border:1px solid #dfe5df;padding:19px 22px;box-shadow:0 3px 10px #213a2604}
+.ps-practice h2,.ps-quiz summary {font-size:16px;font-weight:700}
+.ps-practice h2 svg,.ps-quiz svg {color:#268270}
+.ps-text,.ps-ghost,.ps-primary {font-weight:600;white-space:nowrap;justify-content:center;font-size:13px}
+.ps-text,.ps-review button,.ps-outcome button {color:#116455}
+.ps-ghost,.ps-primary {padding:8px 14px;border-radius:10px}
+.ps-ghost {background:white;border:1px solid #d6e0db}
+.ps-primary {background:#126653;color:white;border:1px solid transparent}
+.ps-console {border-radius:18px;background:#152e33;color:#e4f2ee;overflow:hidden}
+.ps-codehead {padding:13px 21px;border-bottom:1px solid #ffffff1f;font:600 13px/1.4 Consolas,monospace;letter-spacing:.02em}
+.ps-codehead svg,.ps-console b {color:#8ae2c5}
+.ps-codehead small {margin-left:auto;color:#a5bcb9;font:12px system-ui}
+.ps-code {overflow:auto;display:grid;grid-template-columns:minmax(max-content,1fr);padding:13px 0}
+.ps-code div {font:15px/1.75 Consolas,monospace;white-space:pre;border-left:3px solid transparent;padding-right:18px}
+.ps-code code {font:inherit}
+.ps-code i {display:inline-block;text-align:right;width:32px;margin-right:21px;font:13px Consolas,monospace;color:#85a4a4}
+.ps-code .now {background:#f8d6861a;border-color:#ffcd73;color:#ffdf9e}
+.ps-variants {border-top:1px solid #ffffff1a;padding:12px 16px;flex-wrap:wrap;gap:6px}
+.ps-variants button {padding:7px 12px;color:#d1dfde;border-radius:9px;font-size:13px}
+.ps-variants button[aria-pressed=true] {background:#c2ead8;color:#133e34;font-weight:650}
+.ps-variants button:hover {background:#ffffff18}
+.ps-options {margin:15px 0;flex-wrap:wrap;gap:16px}
+.ps-options label {color:#60716d;font-size:13px;display:flex;align-items:center;gap:8px}
+.ps-options :is(input,select),.ps-excerpt textarea {border:1px solid #ccd9d4;padding:6px 9px;border-radius:8px;color:#162f2b;background:#fff;min-width:0}
+.ps-options input {width:min(245px,62vw);font-family:monospace}
+.ps-actors,.ps-order {display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.ps-actors>div {background:#f4f6f4;border:1px solid transparent;border-radius:12px;justify-content:center;padding:10px 0;font-size:13px}
+.ps-actors b {background:#d9ece5;color:#145145;border-radius:50%;height:30px;width:30px;text-align:center;line-height:30px}
+.ps-actors>div:nth-child(2) b {background:#e7e1f8;color:#594188}
+.ps-actors .hot {border-color:#448670;background:#edf8f2}
+.ps-actors svg {width:19px;color:#52736c}
+.ps-actors strong {display:block;font:700 19px/1.3 Consolas,monospace}
+.ps-order {margin:12px 0 16px;gap:4px}
+.ps-order span {background:#e4f2eb;color:#1c675a;text-align:center;padding:4px;font-size:12px;font-weight:600;border-radius:6px}
+.ps-order .b {background:#efecfa;color:#64568c}
+.ps-array {overflow-x:auto;font:13px/1.5 Consolas,monospace;padding-bottom:8px}
+.ps-array span {color:#58746b;margin-left:10px}
+.ps-array>div+div {margin-top:10px;display:flex;gap:4px;min-width:max-content}
+.ps-array>div>div {text-align:center;min-width:42px;flex:1}
+.ps-array>div>div b {display:block;border-radius:7px;background:#f1f2ef;color:#87928e;font-size:18px;padding:5px}
+.ps-array .in b {color:#09584a;background:#d8f0e6}
+.ps-array .mid b {color:#382b10;background:#ffcf79}
+.ps-array em {font:12px monospace;color:#276555}
+.ps-guess,.ps-event {font-size:13px;min-height:38px;flex-wrap:wrap;gap:6px}
+.ps-guess b {margin-right:5px}
+.ps-guess button,.ps-quiz button {border:1px solid #d8dfdc;border-radius:8px;padding:6px 12px}
+.ps-guess button[aria-pressed=true],.ps-quiz button[aria-pressed=true] {background:#e2f4ed;border-color:#338a71;color:#154738}
+.ps-event b {color:#126653;margin-right:8px}
+.ps-controls {margin-top:14px;border-top:1px solid #e6ebe9;padding-top:14px}
+.ps-controls span {font:13px monospace;color:#617875}
+.ps-controls button:last-child {margin-left:auto}
+.ps-model {font-size:12px;color:#687a75;margin-top:12px}
+.ps-model p {font-size:12px}
+.ps-outcome {padding:13px 16px;margin-top:12px;border-radius:10px;background:#fff3df;color:#975011}
+.ps-outcome.ok {background:#e5f5ed;color:#175e4b}
+.ps-outcome p,.ps-excerpt p,.ps-quiz p,.ps-review p {font-size:13px;margin:6px 0}
+.ps-test {background:#e3efe8;border-color:#d4e3da}
+.ps-test>p,.ps-notes>p {margin:8px 0 14px;font-size:13px}
+.ps-test .ps-primary {background:#204941}
+.ps-meter {height:6px;border-radius:5px;background:#db8558;overflow:hidden;margin:8px 0}
+.ps-meter i {display:block;height:100%;background:#207259}
+.ps-report p {font-size:13px;margin-bottom:10px}
+.ps-source {display:flex;align-items:center;gap:10px;width:100%;padding:14px 0;text-align:left;border-top:1px solid #e2e7e2;font-weight:600}
+.ps-source span {display:block;white-space:nowrap;color:#166452;background:#e4f1ea;font-size:12px;border-radius:6px;padding:5px 8px}
+.ps-notes>div:nth-of-type(2) span {background:#fcebdd;color:#a05825}
+.ps-notes>div:nth-of-type(3) span {background:#eee9fa;color:#654e97}
+.ps-source small {font-weight:400;margin-top:3px}
+.ps-source svg {margin-left:auto;flex-shrink:0}
+.ps-source[aria-expanded=true] svg {transform:rotate(90deg)}
+.ps-excerpt {padding:10px 14px 14px;background:#f6f7f3;border-radius:12px;margin-bottom:12px}
+.ps-excerpt textarea {display:block;width:100%;font-size:13px;margin:12px 0}
+.ps-excerpt small {margin-top:10px}
+.ps-quiz button {display:block;width:100%;text-align:left;font-size:13px;margin:6px 0}
+.ps-review {margin-bottom:18px}
+.ps-review summary {margin-top:8px}
+.ps-close {float:right}
+@media(max-width:900px){
+ .ps-grid {grid-template-columns:minmax(0,1fr)}
+ .ps-head {align-items:start;flex-direction:column}
+ .ps-head .ps-ghost {padding:4px 10px}
+ .ps-nav b span {display:none}
+}
+@media(max-width:560px){
+ .ps-nav nav button {padding:6px 9px;font-size:12px}
+ .ps-nav>div {gap:5px;height:56px}
+ .ps-nav b {font-size:15px}
+ .ps-nav .ps-text {font-size:12px}
+ .ps-panel {padding:14px}
+ .ps-code div {font-size:12px}
+ .ps-code i {width:20px;margin-right:10px}
+ .ps-variants button {font-size:12px;padding:6px}
+ .ps-actors>div {display:block;text-align:center;font-size:12px}
+ .ps-actors b,.ps-actors svg {display:none}
+ .ps-actors small {font-size:10px}
+ .ps-options {gap:8px}
+ .ps-controls button {padding:7px 9px}
+ .ps-controls {gap:5px}
+ .ps-controls span {font-size:11px}
+ .ps-guess button {padding:5px 8px}
+}
+
+.ps-misses {padding:11px 18px;background:#fff7e8;color:#89511d}
+.ps-misses summary {font-weight:600;margin:0}
+.ps-misses button {display:block;text-align:left;padding:8px 0}
+.ps-contrast {margin-top:14px}
+.ps-contrast b {display:block;margin-top:12px}
+.ps-contrast p {font-size:13px;margin:5px 0}
+.ps-array>div:first-child {margin-top:7px}
+.ps-nav {position:sticky;top:0;z-index:3}
+
+.ps-search {width:100%;border:1px solid #dde5df;background:#f7f9f7;border-radius:9px;font-size:13px;padding:8px 11px;margin-bottom:10px}
+.ps-source div,.ps-excerpt,.ps-review {overflow-wrap:anywhere}
+.ps-excerpt {scroll-margin-top:82px}

@@ -1,12 +1,21 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction, type TouchEvent } from 'react';
+import { QuietLibrary } from '../components/QuietLibrary';
+import { classic } from '../lib/quietMode';
+import { ExperienceShelf } from '../components/ExperienceShelf';
+import { sheetMotion } from '../lib/sheetMotion';
+import { HomeCreateMenu } from '../components/HomeCreateMenu';
+import { startVoiceRippleMeter } from '../lib/voiceRippleMeter';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction, type TouchEvent } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, Plus, Sparkles, X, Edit3, Link as LinkIcon, FileText, Mic, Aperture, Sun, Moon, HardDrive, Info, Clipboard, UploadCloud, RotateCcw, Keyboard, File as FileIcon, Check, Play, Headphones, Layers, AlertCircle, Inbox, EyeOff, SlidersHorizontal, ArrowUp } from 'lucide-react';
+import { History, BookmarkPlus, Search, Sparkles, X, Mic, Aperture, Sun, Moon, HardDrive, Info, Clipboard, UploadCloud, RotateCcw, Keyboard, File as FileIcon, Check, Play, Headphones, Layers, AlertCircle, Inbox, EyeOff, SlidersHorizontal, ArrowUp } from 'lucide-react';
 import { Skeleton, Spin } from 'antd';
 import { LoadingOutlined } from '@ant-design/icons';
 import { useAppStore } from '../store/useAppStore';
 import { cn } from '../lib/utils';
 import type { AppView } from '../lib/navigation';
+import { scheduleExploration } from '../lib/exploration';
+import { sharedUrl } from '../lib/sharedUrl';
 import { createDocument, deleteDocument, fetchDocumentParseTask, importLinkDocument, updateDocumentTitle, uploadDocument, uploadVoiceNote } from '../api/documents';
+import { clearPendingVectorSyncForDocs, pendingVectorSyncDocIds, queuePendingVectorSync, recordVectorSyncAttempt } from '../offline/pendingVectorSync';
 import { fetchVectorSyncStatus } from '../api/rag';
 import type { VectorSyncStatusResponse } from '../types/rag';
 import {
@@ -19,6 +28,7 @@ import { getDocumentReadBlockReason } from '../lib/documentReadiness';
 import { formatReadableDocumentTitle } from '../lib/documentTitle';
 import { nextHomeArticleLimit, shouldOpenHomeDrawerFromSwipe, shouldShowHomeScrollTop } from '../lib/homeInteraction';
 import { getHomeGreeting, pickHomeGreetingQuote } from '../lib/homeGreeting';
+import { LibraryLookup } from '../components/LibraryLookup';
 import {
   getUserWebUrlIdentity,
   normalizeUserWebUrlInput,
@@ -27,8 +37,11 @@ import {
 import {
   formatReadSeconds,
   getMostRecentReadingProgress,
+  getReadingProgressByDocId,
+  removeReadingProgress,
   type ReadingProgressEntry,
 } from '../offline/readingProgress';
+import { removeReaderAnnotationsByDoc } from '../offline/readerAnnotations';
 import {
   clearLatestReplaySummary,
   enqueuePendingLinkImport,
@@ -80,10 +93,10 @@ import StatusCard from '../components/StatusCard';
 import type { DocumentItem, DocumentParseTaskItem } from '../types/document';
 import { autoTriggerMindSyncIfNeeded, fetchLatestMindSync } from '../api/mindSync';
 import type { MindSyncArchiveItem } from '../types/mindSync';
-import { reserveMindSyncAutoCheck } from '../offline/mindSyncAutoCheck';
+import { finishMindSyncAutoCheck, reserveMindSyncAutoCheck } from '../offline/mindSyncAutoCheck';
 import { isMindSyncArchiveRead } from '../offline/mindSyncReadState';
 
-type UploadStage = 'idle' | 'uploading' | 'queued' | 'processing' | 'ready' | 'failed';
+type UploadStage = 'idle' | 'uploading' | 'queued' | 'processing' | 'ready' | 'failed' | 'status_unavailable';
 
 type SelectedFileState = {
   file: File;
@@ -229,16 +242,24 @@ const formatRelativeDateTime = (value: string | null | undefined): string => {
   return `${Math.max(1, Math.floor(delta / 86_400_000))} 天前`;
 };
 
-export default function Home({ onNavigate }: { onNavigate: (view: AppView) => void }) {
+const Practice = lazy(() => import('../practice/Practice'));
+
+export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }: { active?: boolean; onNavigate: (view: AppView) => void; isAboutOpen: boolean; setIsAboutOpen: (open: boolean) => void }) {
+  const [historyFirst, setHistoryFirst] = useState(false);
+  const [readyImport, setReadyImport] = useState('');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [homeGreeting] = useState(() => ({
     title: getHomeGreeting(),
     quote: pickHomeGreetingQuote(),
   }));
-  const [isAboutOpen, setIsAboutOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isFabExpanded, setIsFabExpanded] = useState(false);
   const [isExtractingLink, setIsExtractingLink] = useState(false);
+  const [autoExplore, setAutoExplore] = useState(false);
+  const explorationOption = (
+    <label className="mx-5 my-2 flex items-center gap-2 text-xs">
+      <input type="checkbox" checked={autoExplore} onChange={e => setAutoExplore(e.target.checked)} />
+      保存后让 AI 提供探索方向（摘录发至云端）
+    </label>
+  );
   const [linkUrl, setLinkUrl] = useState('');
   const [linkErrorMessage, setLinkErrorMessage] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState('');
@@ -262,11 +283,13 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
   const [evictedVectorDocs, setEvictedVectorDocs] = useState<EvictedVectorDoc[]>([]);
   const [isVectorSyncLoading, setIsVectorSyncLoading] = useState(false);
   const [vectorSyncError, setVectorSyncError] = useState<string | null>(null);
+  const vectorSyncInFlightRef = useRef<Set<string>>(new Set());
   const [vectorActionMessage, setVectorActionMessage] = useState<string | null>(null);
   const [isVectorCenterOpen, setIsVectorCenterOpen] = useState(false);
   const [selectedEvictDocIds, setSelectedEvictDocIds] = useState<string[]>([]);
   const [selectedRestoreDocIds, setSelectedRestoreDocIds] = useState<string[]>([]);
   const [hiddenDocumentIds, setHiddenDocumentIds] = useState<string[]>(() => readHiddenDocumentIds());
+  const [manageAnchor, setManageAnchor] = useState<DOMRect | null>(null);
   const [managedDocument, setManagedDocument] = useState<DocumentItem | null>(null);
   const [renameDraftTitle, setRenameDraftTitle] = useState('');
   const [isRenamingTitle, setIsRenamingTitle] = useState(false);
@@ -279,6 +302,8 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
   const [showScrollTop, setShowScrollTop] = useState(false);
   const replayingQueueRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceOrbRef = useRef<HTMLDivElement>(null);
+  const stopRippleMeterRef = useRef<(() => void) | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
   const voiceMimeTypeRef = useRef('audio/webm');
@@ -311,6 +336,10 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     clearAudio,
     setPendingWormholeTarget,
   } = useAppStore();
+  useEffect(() => {
+    if (!activeFabPanel) setAutoExplore(false);
+  }, [activeFabPanel]);
+
   const isDarkMode = theme === 'dark';
   const [continueReadingEntry] = useState<ReadingProgressEntry | null>(() =>
     getMostRecentReadingProgress(),
@@ -324,10 +353,12 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       }
       try {
         const result = await autoTriggerMindSyncIfNeeded();
+        finishMindSyncAutoCheck(true);
         if (result.status === 'triggered') {
           console.debug('[MindSync] Auto-triggered periodic archive', result.archive?.archive_id);
         }
       } catch (error) {
+        finishMindSyncAutoCheck(false);
         console.debug('[MindSync] Auto-trigger check skipped', error);
       }
     };
@@ -460,6 +491,8 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
   };
 
   const stopVoiceStreamTracks = () => {
+    stopRippleMeterRef.current?.();
+    stopRippleMeterRef.current = null;
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
     mediaStreamRef.current = null;
   };
@@ -527,22 +560,44 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
 
   const syncDocumentVectorsThenBackfill = useCallback(
     async (docIds: string[]) => {
-      if (docIds.length === 0 || !canAttemptAutoNetwork()) {
+      if (docIds.length === 0) {
         return;
       }
+      queuePendingVectorSync(docIds);
+      if (!canAttemptAutoNetwork()) return;
+      const eligible = docIds.filter((id) => !vectorSyncInFlightRef.current.has(id));
+      if (eligible.length === 0) return;
+      eligible.forEach((id) => vectorSyncInFlightRef.current.add(id));
       try {
-        await syncAllVectorDeltaPages({
-          docIds,
+        const result = await syncAllVectorDeltaPages({
+          docIds: eligible,
           excludedDocIds: getEvictedVectorDocIds(),
         });
+        const completed = result.lastResponse.chunks.map((chunk) => chunk.doc_id);
+        const exhausted = recordVectorSyncAttempt(eligible, completed);
+        if (exhausted.length) {
+          setVectorSyncError(`${exhausted.length} 篇文档的索引尚未就绪，请在资源管理中手动同步或重建索引。`);
+        }
         refreshVectorOverview();
         startBackgroundEmbeddingBackfillIfReady();
       } catch {
         // 文档已可读时，向量增量同步失败不阻断主流程；用户仍可在资源管理里重试。
+      } finally {
+        eligible.forEach((id) => vectorSyncInFlightRef.current.delete(id));
       }
     },
     [refreshVectorOverview, startBackgroundEmbeddingBackfillIfReady],
   );
+
+  useEffect(() => {
+    const retryPending = () => {
+      const ids = pendingVectorSyncDocIds();
+      if (ids.length) void syncDocumentVectorsThenBackfill(ids);
+    };
+    retryPending();
+    const timer = window.setInterval(retryPending, 15000);
+    return () => window.clearInterval(timer);
+  }, [syncDocumentVectorsThenBackfill]);
 
   const toggleDocSelection = (
     docId: string,
@@ -563,7 +618,6 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
   };
 
   const openVoicePanel = () => {
-    setIsFabExpanded(false);
     setFabPanel('voice');
     setRecordingTime(0);
     resetRecordedVoice();
@@ -722,6 +776,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
           setVectorActionMessage(`正在同步第 ${batch} 批：已同步 ${synced} / ${total}。`),
       });
       const { snapshot, syncedCount, retainedCount, lastResponse: result } = syncResult;
+      clearPendingVectorSyncForDocs(snapshot.chunks.map((chunk) => chunk.docId));
       const nextMeta = readLocalVectorSyncMeta();
       setVectorSyncMeta(nextMeta);
       setRemoteVectorStatus({
@@ -968,7 +1023,12 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
         restoreDocumentLocally,
         readHiddenDocumentIds,
         setHiddenDocumentIds,
-        clearLocalDocumentResources,
+        clearLocalDocumentResources: async (deletedDocument) => {
+          await clearLocalDocumentResources(deletedDocument);
+          removeReadingProgress(deletedDocument.id);
+          removeReaderAnnotationsByDoc(deletedDocument.id);
+          clearPendingVectorSyncForDocs([deletedDocument.id]);
+        },
         fetchDocumentsSilently: () => fetchDocuments({ silent: true }),
         enterAutoNetworkBackoff,
       });
@@ -1017,6 +1077,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     let failedCount = 0;
     let processingCount = 0;
     let shouldRefreshDocuments = false;
+    const completedImports = new Map<string, string>();
     const syncedDocIds = new Set<string>();
     const summaryItems: ReplaySummary['items'] = [];
 
@@ -1049,8 +1110,9 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
             const response = await createDocument({
               title,
               raw_content: rawContent,
-            });
+            }, task.id);
             syncedDocIds.add(response.doc_id);
+            completedImports.set(task.id, response.doc_id);
             await removePendingUploadById(task.id);
             successCount += 1;
             shouldRefreshDocuments = true;
@@ -1080,6 +1142,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
             }
             const existingLinkDocument = findExistingLinkDocument(url);
             if (existingLinkDocument) {
+              completedImports.set(task.id, existingLinkDocument.id);
               await removePendingUploadById(task.id);
               successCount += 1;
               summaryItems.push({
@@ -1091,8 +1154,9 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
               });
               continue;
             }
-            const response = await importLinkDocument({ url });
+            const response = await importLinkDocument({ url }, task.id);
             syncedDocIds.add(response.doc_id);
+            completedImports.set(task.id, response.doc_id);
             await removePendingUploadById(task.id);
             successCount += 1;
             shouldRefreshDocuments = true;
@@ -1126,7 +1190,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
                 file: voiceFile,
                 durationSec: task.payload.durationSec,
                 note: task.payload.note,
-              });
+              }, task.id);
               await markPendingVoiceUploadAsProcessing(task.id, {
                 remoteDocId: response.doc_id,
               });
@@ -1224,7 +1288,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
               continue;
             }
 
-            const response = await uploadDocument(file);
+            const response = await uploadDocument(file, task.id);
             await markPendingFileUploadAsProcessing(task.id, {
               remoteTaskId: response.task_id,
               remoteDocId: response.doc_id,
@@ -1261,6 +1325,8 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
             successCount += 1;
             shouldRefreshDocuments = true;
             syncedDocIds.add(parseTask.doc_id);
+            completedImports.set(task.id, parseTask.doc_id);
+            setReadyImport(parseTask.doc_id);
             summaryItems.push({
               taskId: task.id,
               kind: task.kind,
@@ -1341,6 +1407,9 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     if (syncedDocIds.size > 0) {
       void syncDocumentVectorsThenBackfill(Array.from(syncedDocIds));
     }
+    for (const [taskId, docId] of completedImports) {
+      window.dispatchEvent(new CustomEvent('pagesail:import-ready', {detail:{taskId,docId}}));
+    }
     if (summaryItems.length > 0) {
       const summary: ReplaySummary = {
         updatedAt: new Date().toISOString(),
@@ -1418,12 +1487,15 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     }
 
     let stopped = false;
+    let retryCount = 0;
+    let retryTimer: number | null = null;
     const poll = async () => {
       try {
         const task = await fetchDocumentParseTask(selectedFile.taskId!);
         if (stopped) {
           return;
         }
+        retryCount = 0;
         if (task.status === 'ready') {
           await fetchDocuments();
           void syncDocumentVectorsThenBackfill([task.doc_id]);
@@ -1441,19 +1513,18 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
                 }
               : current,
           );
-          const docs = useAppStore.getState().documents;
-          const matched = docs.find((item) => item.id === task.doc_id) || null;
           if (ragWarningMessage) {
             return;
           }
-          if (matched) {
-            const detailedDocument = await ensureDocumentDetail(matched);
-            if (detailedDocument) {
-              setCurrentReadingDocument(detailedDocument);
-              setFabPanel(null);
-              setSelectedFile(null);
-              onNavigate('reader');
-            }
+          const detailedDocument = await ensureDocumentDetail(task.doc_id);
+          if (stopped) {
+            return;
+          }
+          if (detailedDocument) {
+            setCurrentReadingDocument(detailedDocument);
+            setFabPanel(null);
+            setSelectedFile(null);
+            onNavigate('reader');
           }
           return;
         }
@@ -1469,21 +1540,20 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
           );
           return;
         }
-        window.setTimeout(poll, 1800);
+        retryTimer = window.setTimeout(poll, 1800);
       } catch (error) {
         if (stopped) {
           return;
         }
-        const message = error instanceof Error ? error.message : '解析状态查询失败';
-        setSelectedFile((current) =>
-          current && current.taskId === selectedFile.taskId
-            ? {
-                ...current,
-                status: 'failed',
-                errorMessage: explainUploadError(message),
-              }
-            : current,
-        );
+        retryCount += 1;
+        if (retryCount >= 5) {
+          setSelectedFile(current => current?.taskId === selectedFile.taskId
+            ? { ...current, status: 'status_unavailable', errorMessage: '暂时无法读取任务状态。请检查网络后重试。' }
+            : current);
+          return;
+        }
+        setQueueNoticeMessage('暂时无法查询解析状态，网络恢复后会继续检查。');
+        retryTimer = window.setTimeout(poll, Math.min(30_000, 1800 * 2 ** Math.min(retryCount, 4)));
       }
     };
 
@@ -1491,6 +1561,9 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
     };
   }, [
     selectedFile?.taskId,
@@ -1627,12 +1700,14 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
           setIsVoiceRecording(false);
         };
         recorder.onstop = () => {
+          if (mediaRecorderRef.current !== recorder) return;
           stopVoiceStreamTracks();
           mediaRecorderRef.current = null;
         };
 
         mediaRecorderRef.current = recorder;
         recorder.start(800);
+        if (voiceOrbRef.current) stopRippleMeterRef.current = startVoiceRippleMeter(stream, voiceOrbRef.current);
         setVoiceErrorMessage(null);
       } catch (error) {
         if (cancelled) {
@@ -1689,26 +1764,25 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
         const response = await uploadDocument(file);
         setSelectedFile({
           file,
-          name: response.source_file_name,
+          name: response.source_file_name || file.name,
           sizeLabel: formatFileSize(file.size),
           taskId: response.task_id,
           docId: response.doc_id,
-          status: response.status === 'pending' ? 'processing' : 'uploading',
+          // A successful upload has a task ID. Poll it even when parsing already started.
+          status: 'processing',
           errorMessage: null,
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : '上传失败';
         if (shouldQueueAsOfflineTask(message)) {
-          await enqueuePendingFileUpload(file);
-          refreshPendingUploadCount();
-          setQueueNoticeMessage('当前离线，文件已加入待同步队列。');
-          setSelectedFile({
-            file,
-            name: file.name,
-            sizeLabel: formatFileSize(file.size),
-            status: 'queued',
-            errorMessage: null,
-          });
+          try {
+            await enqueuePendingFileUpload(file);
+            refreshPendingUploadCount();
+            setQueueNoticeMessage('当前离线，文件已加入待同步队列。');
+            setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'queued', errorMessage: null });
+          } catch (queueError) {
+            setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'failed', errorMessage: queueError instanceof Error ? queueError.message : '本机保存失败，请重新选择文件' });
+          }
         } else {
           setSelectedFile({
             file,
@@ -1723,7 +1797,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     input.click();
   };
 
-  const openDocumentById = async (docId: string) => {
+  const openDocumentById = async (docId: string, excerpt = '', paragraphId?: string | null, paragraphIndex = 0) => {
     let matched = findDocumentById(docId);
     if (!matched) {
       try {
@@ -1748,6 +1822,19 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
         return;
       }
       setCurrentReadingDocument(detailedDocument);
+      const saved = getReadingProgressByDocId(docId);
+      if (excerpt || paragraphId) {
+        setPendingWormholeTarget({ docId, paragraphId, paragraphIndex, paragraphPreview: excerpt, triggeredAt: Date.now() });
+      } else if (saved && saved.paragraphIndex > 0) {
+        setPendingWormholeTarget({
+          docId,
+          resumeReading: true,
+          paragraphId: saved.paragraphId,
+          paragraphIndex: saved.paragraphIndex,
+          paragraphPreview: saved.paragraphPreview,
+          triggeredAt: Date.now(),
+        });
+      }
       onNavigate('reader');
     }
   };
@@ -1769,18 +1856,20 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       void syncDocumentVectorsThenBackfill([response.doc_id]);
       setFabPanel(null);
       setTextDraft('');
+      if (autoExplore) scheduleExploration(response.doc_id);
       await openDocumentById(response.doc_id);
     } catch (error) {
       const message = error instanceof Error ? error.message : '文本保存失败';
       if (shouldQueueAsOfflineTask(message)) {
-        enqueuePendingTextDraft({
-          title: deriveTextDocumentTitle(normalized),
-          raw_content: normalized,
-        });
-        refreshPendingUploadCount();
-        setQueueNoticeMessage('当前离线，文本速记已加入待同步队列。');
-        setFabPanel(null);
-        setTextDraft('');
+        try {
+          enqueuePendingTextDraft({ title: deriveTextDocumentTitle(normalized), raw_content: normalized });
+          refreshPendingUploadCount();
+          setQueueNoticeMessage('当前离线，文本速记已加入待同步队列。');
+          setFabPanel(null);
+          setTextDraft('');
+        } catch (queueError) {
+          setTextErrorMessage(queueError instanceof Error ? queueError.message : '本机保存失败，请保留输入内容后重试');
+        }
       } else {
         setTextErrorMessage(explainDocumentsError(message));
       }
@@ -1836,26 +1925,27 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       if (!hasRecordedVoice && shouldQueueAsOfflineTask(message)) {
         const title = `语音速记 ${new Date().toLocaleString('zh-CN', { hour12: false })}`;
         const rawContent = `【语音速记】\n录制时长：${getCurrentRecordedSeconds()} 秒\n\n${normalized}`;
-        enqueuePendingTextDraft({
-          title,
-          raw_content: rawContent,
-        });
-        refreshPendingUploadCount();
-        setQueueNoticeMessage('当前离线，语音速记已加入待同步队列。');
-        closeVoicePanel();
+        try {
+          enqueuePendingTextDraft({ title, raw_content: rawContent });
+          refreshPendingUploadCount();
+          setQueueNoticeMessage('当前离线，语音速记已加入待同步队列。');
+          closeVoicePanel();
+        } catch (queueError) {
+          setVoiceErrorMessage(queueError instanceof Error ? queueError.message : '本机保存失败，请保留输入内容后重试');
+        }
       } else if (hasRecordedVoice && shouldQueueAsOfflineTask(message)) {
         const voiceFile = await flushRecordedVoiceFile();
         if (!voiceFile) {
           setVoiceErrorMessage('当前离线，录音副本生成失败，请重新录制后再试。');
         } else {
-          await enqueuePendingVoiceUpload({
-            file: voiceFile,
-            durationSec: getCurrentRecordedSeconds(),
-            note: normalized,
-          });
-          refreshPendingUploadCount();
-          setQueueNoticeMessage('当前离线，语音录音已加入待同步队列，联网后会自动上传并转写。');
-          closeVoicePanel();
+          try {
+            await enqueuePendingVoiceUpload({ file: voiceFile, durationSec: getCurrentRecordedSeconds(), note: normalized });
+            refreshPendingUploadCount();
+            setQueueNoticeMessage('当前离线，语音录音已加入待同步队列，联网后会自动上传并转写。');
+            closeVoicePanel();
+          } catch (queueError) {
+            setVoiceErrorMessage(queueError instanceof Error ? queueError.message : '录音暂未保存，请重试');
+          }
         }
       } else {
         setVoiceErrorMessage(explainDocumentsError(message));
@@ -1868,7 +1958,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
   const handleImportLink = async () => {
     let normalized: string;
     try {
-      normalized = normalizeUserWebUrlInput(linkUrl);
+      normalized = sharedUrl(linkUrl) || normalizeUserWebUrlInput(linkUrl);
     } catch (error) {
       setLinkErrorMessage(
         error instanceof UserWebUrlInputError
@@ -1894,15 +1984,20 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       void syncDocumentVectorsThenBackfill([response.doc_id]);
       setFabPanel(null);
       setLinkUrl('');
+      if (autoExplore) scheduleExploration(response.doc_id);
       await openDocumentById(response.doc_id);
     } catch (error) {
       const message = error instanceof Error ? error.message : '链接导入失败';
       if (shouldQueueLinkImportAsOfflineTask(message)) {
-        enqueuePendingLinkImport({ url: normalized });
-        refreshPendingUploadCount();
-        setQueueNoticeMessage('当前离线，网页导入已加入待同步队列。');
-        setFabPanel(null);
-        setLinkUrl('');
+        try {
+          enqueuePendingLinkImport({ url: normalized });
+          refreshPendingUploadCount();
+          setQueueNoticeMessage('当前离线，网页导入已加入待同步队列。');
+          setFabPanel(null);
+          setLinkUrl('');
+        } catch (queueError) {
+          setLinkErrorMessage(queueError instanceof Error ? queueError.message : '本机保存失败，请保留链接后重试');
+        }
       } else {
         setLinkErrorMessage(explainLinkImportError(message));
       }
@@ -1929,27 +2024,19 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       return;
     }
     const matched = useAppStore.getState().documents.find((item) => item.id === docId) || null;
-    if (!matched) {
-      setSelectedFile((current) =>
-        current && current.docId === docId
-          ? { ...current, ragWarningMessage: '文档已解析完成，但列表同步较慢，请刷新后再打开。' }
-          : current,
-      );
-      return;
-    }
-    const blockReason = getDocumentReadBlockReason(matched);
+    const blockReason = matched ? getDocumentReadBlockReason(matched) : null;
     if (blockReason) {
       setSelectedFile((current) =>
         current && current.docId === docId ? { ...current, ragWarningMessage: blockReason } : current,
       );
       return;
     }
-    const detailedDocument = await ensureDocumentDetail(matched);
+    const detailedDocument = await ensureDocumentDetail(docId);
     if (!detailedDocument) {
       const latestReason = getDocumentReadBlockReason(useAppStore.getState().findDocumentById(docId));
       setSelectedFile((current) =>
         current && current.docId === docId
-          ? { ...current, ragWarningMessage: latestReason || '文档正文暂未同步完成，请稍后刷新后再打开。' }
+          ? { ...current, errorMessage: latestReason || '文档正文暂未同步完成，请稍后重试。' }
           : current,
       );
       return;
@@ -1985,6 +2072,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     if (continueReadingEntry.paragraphIndex > 0) {
       setPendingWormholeTarget({
         docId: detailedDocument.id,
+        resumeReading: true,
         paragraphId: continueReadingEntry.paragraphId,
         paragraphIndex: continueReadingEntry.paragraphIndex,
         paragraphPreview: continueReadingEntry.paragraphPreview,
@@ -1993,6 +2081,19 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
     }
     onNavigate('reader');
   };
+
+  const [practicing, setPracticing] = useState(import.meta.env.VITE_PRACTICE === 'true');
+  if (practicing) {
+    return <Suspense fallback={<div className="tablet-home p-10">正在载入练习…</div>}>
+      <Practice onClose={() => setPracticing(false)} open={(doc, excerpt) => {
+        setCurrentReadingDocument(doc);
+        setPendingWormholeTarget({
+          docId: doc.id, paragraphIndex: 0, paragraphPreview: excerpt, triggeredAt: Date.now(),
+        });
+        onNavigate('reader');
+      }}/>
+    </Suspense>;
+  }
 
   const displayedDocuments = filteredDocuments.slice(0, visibleArticleLimit);
   const displayedArticles = displayedDocuments.map((document) => {
@@ -2016,21 +2117,23 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
 
   return (
     <div
-      onTouchStart={handleHomeTouchStart}
-      onTouchEnd={handleHomeTouchEnd}
-      className={cn("min-h-screen pb-24 px-4 pt-12 relative transition-colors duration-700", isDarkMode ? "bg-[#151518]" : "bg-[#F9F8F6]")}
+      onTouchStart={classic ? handleHomeTouchStart : undefined}
+      onTouchEnd={classic ? handleHomeTouchEnd : undefined}
+      className={cn(classic ? "tablet-home min-h-screen pb-24 px-4 pt-12 relative transition-colors duration-700" : "tablet-home quiet-home min-h-screen relative", isDarkMode ? "bg-[#151518]" : "bg-[#F9F8F6]")}
     >
+      {!classic ? <>
+        <QuietLibrary docs={visibleDocuments} active={!!active} dark={isDarkMode} loading={isDocumentsLoading} navigate={onNavigate}
+          open={id=>void openDocumentById(id)} manage={(doc, anchor)=>{setManageAnchor(anchor);setManagedDocument(doc);}}
+          create={panel=>panel==='voice' ? openVoicePanel() : setFabPanel(panel)}
+          search={history=>{setHistoryFirst(history);setIsSearchExpanded(true);}}
+          toggleTheme={toggleTheme} about={()=>setIsAboutOpen(true)} />
+        {isSearchExpanded && <LibraryLookup historyFirst={historyFirst} docs={visibleDocuments} dark={isDarkMode}
+          close={()=>setIsSearchExpanded(false)} open={async (...args)=>{setIsSearchExpanded(false);await openDocumentById(...args);}} />}
+      </> : <>
       {/* Header with Fluid Search */}
       <header className="relative flex justify-between items-center mb-8 h-10">
-        <AnimatePresence mode="wait">
-          {!isSearchExpanded ? (
-            <motion.div 
-              key="greeting"
-              initial={{ opacity: 0, filter: 'blur(4px)' }}
-              animate={{ opacity: 1, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, filter: 'blur(4px)' }}
-              transition={{ duration: 0.3 }}
-              className="flex items-center gap-3"
+            <div
+              className="home-greeting flex items-center gap-3" data-hidden={isSearchExpanded} inert={isSearchExpanded}
             >
               <button 
                 onClick={() => setDrawerOpen(true)}
@@ -2040,75 +2143,26 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
               </button>
               <h1 className={`text-2xl font-medium tracking-tight transition-colors duration-700 ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>
                 {homeGreeting.title}，<br/>
-                <span className="text-[18px] leading-6">{homeGreeting.quote}</span>
+                <span className="home-quote text-[18px] leading-6">{homeGreeting.quote}</span>
               </h1>
-            </motion.div>
-          ) : (
-            <motion.div 
-              key="search"
-              initial={{ opacity: 0, width: 40 }}
-              animate={{ opacity: 1, width: '100%' }}
-              exit={{ opacity: 0, width: 40 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className="absolute right-0 z-20 flex items-center h-12"
-            >
-              <div className="relative w-full h-full flex items-center">
-                <Search className="absolute left-4 w-4 h-4 text-gray-400" />
-                <input 
-                  autoFocus
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索你的第二大脑或向 AI 提问..."
-                  className={`w-full h-full rounded-2xl pl-11 pr-11 text-[14px] outline-none shadow-[0_8px_30px_rgba(0,0,0,0.08)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E] text-gray-100 placeholder:text-gray-600' : 'bg-white text-gray-900 placeholder:text-gray-300'}`}
-                />
-                <button 
-                  onClick={() => {
-                    setIsSearchExpanded(false);
-                    setSearchQuery('');
-                  }}
-                  className={`absolute right-3 p-1.5 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800' : 'hover:bg-gray-100'}`}
-                >
-                  <X className="w-4 h-4 text-gray-400" />
-                </button>
-              </div>
-              
-              {/* Search Dropdown */}
-              <AnimatePresence>
-                {searchQuery && (
-                  <motion.div 
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 10 }}
-                    className={`absolute top-14 left-0 right-0 backdrop-blur-xl rounded-2xl shadow-[0_20px_40px_rgba(0,0,0,0.1)] border p-4 flex flex-col gap-5 transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]/90 border-gray-800' : 'bg-white/90 border-gray-100'}`}
-                  >
-                    <div>
-                      <h3 className={`text-[10px] font-bold uppercase tracking-widest mb-2 px-2 ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>相关文档</h3>
-                      <div className={`px-2 py-2 rounded-lg text-[13px] cursor-pointer transition-colors ${isDarkMode ? 'hover:bg-gray-800 text-gray-300' : 'hover:bg-gray-50 text-gray-700'}`}>端侧大模型部署白皮书</div>
-                    </div>
-                    <div>
-                      <h3 className={`text-[10px] font-bold uppercase tracking-widest mb-2 px-2 ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>历史笔记</h3>
-                      <div className={`px-2 py-2 rounded-lg text-[13px] cursor-pointer transition-colors ${isDarkMode ? 'hover:bg-gray-800 text-gray-300' : 'hover:bg-gray-50 text-gray-700'}`}>关于异构计算的思考</div>
-                    </div>
-                    <div>
-                      <h3 className="text-[10px] font-bold text-gradient-ai uppercase tracking-widest mb-2 px-2 flex items-center gap-1"><Sparkles className="w-3 h-3 text-[#6B46C1]"/> AI 智能图谱</h3>
-                      <div onClick={() => onNavigate('tree')} className={`px-2 py-2 rounded-lg text-[13px] cursor-pointer transition-colors ${isDarkMode ? 'hover:bg-gray-800 text-gray-300' : 'hover:bg-gray-50 text-gray-700'}`}>生成 "大模型" 知识图谱</div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+          {isSearchExpanded && <LibraryLookup historyFirst={historyFirst} docs={visibleDocuments} dark={isDarkMode}
+            close={() => setIsSearchExpanded(false)}
+            open={async (id, excerpt, paragraphId, paragraphIndex) => {
+              setIsSearchExpanded(false);
+              await openDocumentById(id, excerpt, paragraphId, paragraphIndex);
+            }} />}
 
         {!isSearchExpanded && (
           <motion.button 
             key="search-btn"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            onClick={() => setIsSearchExpanded(true)}
-            className={`p-2 rounded-full transition-colors z-10 absolute right-0 top-0 ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}
+            onClick={() => {setHistoryFirst(false); setIsSearchExpanded(true);}}
+            aria-label="搜索资料与联想记录"
+            className={`library-search-trigger p-2 rounded-full transition-colors z-10 absolute right-0 top-0 ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}
           >
+            <span className="library-search-caption">搜索资料与联想记录</span>
             <Search className={`w-5 h-5 stroke-[1.5] ${isDarkMode ? 'text-gray-300' : 'text-gray-400'}`} />
           </motion.button>
         )}
@@ -2178,7 +2232,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       </AnimatePresence>
 
       {/* Nav Chips */}
-      <div className="flex gap-3 overflow-x-auto scroll-smooth hide-scrollbar mb-8 pb-2 -mx-4 px-4">
+      <div className="library-filters flex gap-3 overflow-x-auto scroll-smooth hide-scrollbar mb-3 pb-2 -mx-4 px-4">
         {['全部', '文本类', '链接类', '文件类'].map((tag) => (
           <NavChip
             key={tag}
@@ -2190,8 +2244,35 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
         ))}
       </div>
 
+      <div className="mb-5 grid grid-cols-2 gap-3 text-sm font-medium sm:flex">
+        <button className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#6B46C1] px-4 text-white transition hover:bg-[#5938ab]"
+          onClick={() => window.dispatchEvent(new Event('pagesail:quick-text'))}><BookmarkPlus size={17}/>快速收藏</button>
+        <button className={cn('flex min-h-11 items-center justify-center gap-2 rounded-xl px-4', isDarkMode ? 'bg-violet-400/15 text-violet-200' : 'bg-[#ede9fa] text-[#5938ab]')}
+          onClick={() => {setHistoryFirst(true); setIsSearchExpanded(true);}}><History size={17}/>联想记录</button>
+      </div>
+      {readyImport && visibleDocuments.some(doc => doc.id === readyImport) &&
+        <div className="mb-4 flex items-center gap-3 rounded-2xl bg-violet-400/10 p-4 text-sm">
+          <span className="min-w-0 flex-1 truncate">导入完成 · {findDocumentById(readyImport)?.title}</span>
+          <button className="font-semibold" onClick={() => {void openDocumentById(readyImport); setReadyImport('');}}>立即阅读</button>
+          <button aria-label="稍后再读" onClick={() => setReadyImport('')}><X size={16}/></button>
+        </div>}
       {/* Article List */}
-      {latestReplaySummary ? (
+      {import.meta.env.VITE_PRACTICE === 'true' && (
+        <button className="mb-5 rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white"
+          onClick={() => setPracticing(true)}>进入练习台 · Java 并发与二分查找 →</button>
+      )}
+      {import.meta.env.DEV && !isDocumentsLoading && activeCategory === '全部' && !isSearchExpanded && (
+        <ExperienceShelf docs={documents} open={id => void openDocumentById(id)} />
+      )}
+      </>}
+      {!classic && readyImport && visibleDocuments.some(doc=>doc.id===readyImport) &&
+        <div className="fixed bottom-6 left-1/2 z-40 flex w-[min(92vw,460px)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-slate-800 p-4 text-sm text-white shadow-lg">
+          <span className="flex-1 truncate">导入完成 · {findDocumentById(readyImport)?.title}</span>
+          <button onClick={()=>{void openDocumentById(readyImport);setReadyImport('');}}>立即阅读</button>
+          <button aria-label="稍后再读" onClick={()=>setReadyImport('')}><X size={16}/></button>
+        </div>}
+      <div className="library-notices">
+      {latestReplaySummary && (classic || latestReplaySummary.failedCount > 0) ? (
         <div className="mb-4 mx-1">
           <StatusCard
             isDarkMode={isDarkMode}
@@ -2275,6 +2356,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
         </div>
       ) : null}
 
+      </div>
       {isDocumentsLoading ? (
         <div
           className={cn(
@@ -2320,7 +2402,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
             }}
           />
         </div>
-      ) : filteredDocuments.length === 0 ? (
+      ) : !classic ? null : filteredDocuments.length === 0 ? (
         <div className="mx-1">
           <StatusCard
             isDarkMode={isDarkMode}
@@ -2335,7 +2417,8 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
           />
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="library-grid space-y-3">
+          <h2 className={cn("library-title", isDarkMode ? "text-gray-100" : "text-gray-900")}>{activeCategory === '全部' ? '全部文档' : activeCategory} · {filteredDocuments.length} 篇</h2>
           {continueReadingDoc && continueReadingEntry && (
             <motion.button
               whileTap={{ scale: 0.97 }}
@@ -2376,7 +2459,8 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
               key={article.id}
               article={article}
               isDarkMode={isDarkMode}
-              onManage={() => {
+              onManage={(anchor) => {
+                setManageAnchor(anchor);
                 const target = documents.find((item) => item.id === article.id) || null;
                 setManagedDocument(target);
               }}
@@ -2425,80 +2509,10 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
         ) : null}
       </AnimatePresence>
 
-      {/* Morphing FAB */}
-      <div className="fixed bottom-8 right-6 z-50 flex flex-col items-end">
-        <AnimatePresence>
-          {isFabExpanded && (
-            <motion.div 
-              initial={{ opacity: 0, y: 20, scale: 0.9, filter: 'blur(4px)' }}
-              animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, y: 20, scale: 0.9, filter: 'blur(4px)' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-              className={`mb-4 flex flex-col gap-2 backdrop-blur-3xl p-2.5 rounded-[28px] origin-bottom transition-colors duration-700 border ${
-                isDarkMode 
-                  ? 'bg-[#1C1C1E]/60 border-[#2C2C2E] shadow-[0_20px_40px_rgba(0,0,0,0.4)]' 
-                  : 'bg-white/60 border-white shadow-[0_20px_40px_rgba(0,0,0,0.06)]'
-              }`}
-            >
-              <motion.button 
-                whileHover={{ scale: 1.02 }}
-                onClick={() => { setIsFabExpanded(false); setFabPanel('text'); }}
-                className={`flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-white/5' : 'hover:bg-black/5'}`}
-              >
-                <Edit3 className={`w-4 h-4 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`} />
-                <span className={`text-[13px] font-medium ${isDarkMode ? 'text-gray-200' : 'text-gray-700'}`}>文本速记</span>
-              </motion.button>
-              <motion.button 
-                whileHover={{ scale: 1.02 }}
-                onClick={() => { setIsFabExpanded(false); setFabPanel('link'); }}
-                className={`flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-colors relative ${isDarkMode ? 'hover:bg-white/5' : 'hover:bg-black/5'}`}
-              >
-                <LinkIcon className={`w-4 h-4 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`} />
-                <span className={`text-[13px] font-medium ${isDarkMode ? 'text-gray-200' : 'text-gray-700'}`}>粘贴网页链接</span>
-                <div className={`absolute right-3 text-[9px] px-1.5 py-0.5 rounded uppercase font-bold tracking-wider ${isDarkMode ? 'bg-gray-800 text-gray-400' : 'bg-gray-100 text-gray-400'}`}>Clip</div>
-              </motion.button>
-              <motion.button 
-                whileHover={{ scale: 1.02 }}
-                onClick={() => { setIsFabExpanded(false); setFabPanel('file'); }}
-                className={`flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-white/5' : 'hover:bg-black/5'}`}
-              >
-                <FileText className={`w-4 h-4 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`} />
-                <span className={`text-[13px] font-medium ${isDarkMode ? 'text-gray-200' : 'text-gray-700'}`}>导入本地文档</span>
-              </motion.button>
-              <motion.button 
-                whileHover={{ scale: 1.02 }}
-                onClick={openVoicePanel}
-                className={`flex items-center gap-3 px-4 py-3.5 rounded-2xl shadow-sm mt-1 transition-colors ${
-                  isDarkMode 
-                    ? 'bg-[#2D1B4E]/50 text-[#D6BCFA]' 
-                    : 'bg-[#F4F0FF] text-[#6B46C1]'
-                }`}
-              >
-                <Mic className="w-4 h-4" />
-                <span className="text-[13px] font-medium">闪录灵感</span>
-              </motion.button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <motion.button 
-          whileHover={{ scale: 1.05 }}
-          whileTap={{ scale: 0.95 }}
-          onClick={() => setIsFabExpanded(!isFabExpanded)}
-          className={`w-14 h-14 rounded-full flex items-center justify-center relative z-50 transition-colors duration-700 ${
-            isDarkMode 
-              ? 'bg-[#E5E5EA] text-[#1C1C1E] shadow-[0_12px_30px_rgba(255,255,255,0.08)] border border-white/20' 
-              : 'bg-[#2C2C2E] text-white shadow-[0_12px_30px_rgba(0,0,0,0.15)] border border-gray-700/50'
-          }`}
-        >
-          <motion.div
-            animate={{ rotate: isFabExpanded ? 45 : 0 }}
-            transition={{ type: "spring", stiffness: 300, damping: 20 }}
-          >
-            <Plus className="w-6 h-6 stroke-[1.5]" />
-          </motion.div>
-        </motion.button>
-      </div>
+      {classic && <HomeCreateMenu isDarkMode={isDarkMode} onSelect={(panel) => {
+        if (panel === 'voice') openVoicePanel();
+        else setFabPanel(panel);
+      }} />}
 
       {/* Shared Backdrop for Panels */}
       <AnimatePresence>
@@ -2507,10 +2521,11 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
             onClick={() => {
               if (activeFabPanel !== 'voice') setFabPanel(null);
             }}
-            className={`fixed inset-0 z-[60] backdrop-blur-md ${isDarkMode ? 'bg-black/40' : 'bg-black/20'}`}
+            className={`fixed inset-0 z-[60] ${isDarkMode ? 'bg-black/40' : 'bg-black/20'}`}
           />
         )}
       </AnimatePresence>
@@ -2519,11 +2534,8 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       <AnimatePresence>
         {activeFabPanel === 'text' && (
           <motion.div 
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className={`fixed bottom-0 left-0 right-0 z-[70] max-w-[480px] mx-auto h-[45vh] rounded-t-[32px] flex flex-col shadow-[0_-10px_40px_rgba(0,0,0,0.1)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]' : 'bg-[#F9F8F6]'}`}
+            {...sheetMotion(matchMedia('(min-width: 700px) and (min-height: 480px), (min-width: 1000px) and (orientation: landscape)').matches)}
+            className={`tablet-note fixed bottom-0 left-0 right-0 z-[70] max-w-[480px] mx-auto h-[45vh] rounded-t-[32px] flex flex-col shadow-[0_-10px_40px_rgba(0,0,0,0.1)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]' : 'bg-[#F9F8F6]'}`}
           >
             <div className="flex justify-center pt-3 pb-1">
               <div className={`w-10 h-1 rounded-full ${isDarkMode ? 'bg-gray-700' : 'bg-gray-300'}`} />
@@ -2538,6 +2550,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
                 {isSavingText ? '保存中...' : '保存至大脑'}
               </button>
             </header>
+            {explorationOption}
             {textErrorMessage ? (
               <div className="px-6">
                 <p className={`text-[12px] ${isDarkMode ? 'text-red-300' : 'text-red-600'}`}>{textErrorMessage}</p>
@@ -2591,6 +2604,13 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
                 <Clipboard className="w-4 h-4" />
               </button>
             </div>
+            {explorationOption}
+            {sharedUrl(linkUrl) && !textDraft && (
+              <button type="button" disabled={isExtractingLink} className="mb-3 w-full text-sm text-violet-600"
+                onClick={() => { setTextDraft(linkUrl); setLinkUrl(''); setFabPanel('text'); }}>
+                只收藏分享文字与链接，不抓取正文
+              </button>
+            )}
             {linkErrorMessage ? (
               <div className="mb-4">
                 <p className={`text-[12px] ${isDarkMode ? 'text-red-300' : 'text-red-600'}`}>{linkErrorMessage}</p>
@@ -2624,11 +2644,8 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
       <AnimatePresence>
         {activeFabPanel === 'file' && (
           <motion.div 
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className={`fixed bottom-0 left-0 right-0 z-[70] max-w-[480px] mx-auto h-[45vh] rounded-t-[32px] flex flex-col p-6 shadow-[0_-10px_40px_rgba(0,0,0,0.1)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]' : 'bg-white'}`}
+            {...sheetMotion(matchMedia('(min-width: 700px) and (min-height: 480px), (min-width: 1000px) and (orientation: landscape)').matches)}
+            className={`tablet-import fixed bottom-0 left-0 right-0 z-[70] max-w-[480px] mx-auto h-[45vh] rounded-t-[32px] flex flex-col p-6 shadow-[0_-10px_40px_rgba(0,0,0,0.1)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]' : 'bg-white'}`}
           >
             <div className="flex justify-between items-center mb-6">
               <h3 className={`text-lg font-medium ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>导入本地文档</h3>
@@ -2674,18 +2691,33 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
                   {selectedFile.status === 'processing' && '解析中'}
                   {selectedFile.status === 'ready' && '解析完成'}
                   {selectedFile.status === 'failed' && '解析失败'}
+                  {selectedFile.status === 'status_unavailable' && '任务状态未知'}
                 </div>
 
-                {selectedFile.errorMessage ? (
+                {selectedFile.status !== 'ready' && selectedFile.errorMessage ? (
                   <div className="w-full mb-5">
                     <StatusCard
                       isDarkMode={isDarkMode}
                       tone="danger"
                       icon={<AlertCircle className={cn("w-4 h-4", isDarkMode ? "text-red-300" : "text-red-600")} />}
-                      title="文件解析失败"
+                      title={selectedFile.status === 'status_unavailable' ? '任务状态查询暂停' : '文件解析失败'}
                       description={selectedFile.errorMessage}
-                      actionLabel="重新选择文件"
-                      onAction={() => setSelectedFile(null)}
+                      actionLabel={selectedFile.status === 'status_unavailable' ? '重新查询' : '重新选择文件'}
+                      onAction={() => setSelectedFile(current => current?.status === 'status_unavailable'
+                        ? { ...current, status: 'processing', errorMessage: null }
+                        : null)}
+                    />
+                  </div>
+                ) : selectedFile.status === 'ready' && selectedFile.errorMessage ? (
+                  <div className="w-full mb-5">
+                    <StatusCard
+                      isDarkMode={isDarkMode}
+                      tone="accent"
+                      icon={<AlertCircle className="w-4 h-4" />}
+                      title="文档解析完成，正文暂未同步"
+                      description={selectedFile.errorMessage}
+                      actionLabel="重试打开"
+                      onAction={handleOpenSelectedFileDocument}
                     />
                   </div>
                 ) : selectedFile.ragWarningMessage ? (
@@ -2704,6 +2736,10 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
                       onAction={handleOpenSelectedFileDocument}
                     />
                   </div>
+                ) : selectedFile.status === 'ready' ? (
+                  <button onClick={handleOpenSelectedFileDocument} className="w-full py-3.5 rounded-2xl bg-[#2C2C2E] text-white dark:bg-[#E5E5EA] dark:text-[#1C1C1E]">
+                    进入阅读器
+                  </button>
                 ) : (
                   <button
                     disabled
@@ -2740,7 +2776,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[70] flex flex-col items-center justify-between py-20 backdrop-blur-xl bg-black/60"
+            className="voice-screen fixed inset-0 z-[70] flex flex-col items-center justify-between py-20 backdrop-blur-xl bg-black/60"
           >
             {/* Close button */}
             <button 
@@ -2756,17 +2792,9 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
             </div>
 
             {/* Dynamic Ripple / Orb */}
-            <div className="relative flex items-center justify-center w-64 h-64">
-              <motion.div 
-                animate={{ scale: [1, 1.5, 1], opacity: [0.3, 0, 0.3] }}
-                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-                className="absolute inset-0 rounded-full bg-white/10 blur-xl"
-              />
-              <motion.div 
-                animate={{ scale: [1, 1.2, 1], opacity: [0.5, 0.2, 0.5] }}
-                transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut", delay: 0.2 }}
-                className="absolute inset-4 rounded-full bg-[#D6BCFA]/20 blur-md"
-              />
+            <div ref={voiceOrbRef} className="voice-orb relative flex items-center justify-center w-64 h-64">
+              <span aria-hidden="true" className="voice-wave" />
+              <span aria-hidden="true" className="voice-wave voice-wave-inner" />
               <div className="relative w-24 h-24 rounded-full bg-white/10 backdrop-blur-xl border border-white/20 shadow-[0_0_30px_rgba(255,255,255,0.05)] flex items-center justify-center">
                 <Mic className="w-8 h-8 text-white" />
               </div>
@@ -2854,21 +2882,22 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 28, scale: 0.98 }}
               transition={{ type: 'spring', damping: 28, stiffness: 260 }}
+              style={manageAnchor ? { '--anchor-x': `${manageAnchor.right}px`, '--anchor-y': `${manageAnchor.bottom}px` } as CSSProperties : undefined}
               className={cn(
-                "fixed inset-x-4 bottom-5 z-[82] mx-auto max-h-[calc(100vh-40px)] max-w-[520px] overflow-y-auto rounded-[30px] border p-5 shadow-[0_24px_80px_rgba(0,0,0,0.28)] backdrop-blur-2xl hide-scrollbar",
+                "article-manager fixed inset-x-4 bottom-5 z-[82] mx-auto max-h-[calc(100vh-40px)] max-w-[520px] overflow-y-auto rounded-[30px] border p-5 shadow-[0_24px_80px_rgba(0,0,0,0.28)] backdrop-blur-2xl hide-scrollbar",
                 isDarkMode ? "border-white/10 bg-[#1C1C1E]/92" : "border-white/70 bg-white/94"
               )}
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <div className={cn("text-[11px] uppercase tracking-[0.28em]", isDarkMode ? "text-gray-500" : "text-gray-400")}>
-                    Article Control
+                    资料管理
                   </div>
                   <h3 className={cn("mt-2 line-clamp-2 text-lg font-semibold leading-7", isDarkMode ? "text-gray-100" : "text-gray-900")}>
                 {formatReadableDocumentTitle(managedDocument.title, managedDocument.source_url)}
                   </h3>
                   <p className={cn("mt-2 text-sm leading-6", isDarkMode ? "text-gray-400" : "text-gray-600")}>
-                    先选择你要清理的是当前设备空间，还是要永久删除云端文章。
+                    从本机移除后仍可恢复，删除云端资料会影响所有设备。
                   </p>
                 </div>
                 <button
@@ -2982,7 +3011,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setDrawerOpen(false)}
-              className="fixed inset-0 bg-black/20 z-[70] backdrop-blur-[2px]"
+              className="phone-drawer fixed inset-0 bg-black/20 z-[70] backdrop-blur-[2px]"
             />
             <motion.div 
               initial={{ x: '-100%', opacity: 0 }}
@@ -2990,7 +3019,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
               exit={{ x: '-100%', opacity: 0 }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className={cn(
-                "fixed top-0 bottom-0 left-0 w-[260px] z-[80] flex flex-col font-sans transition-colors duration-700 m-4 h-[calc(100vh-32px)] rounded-[32px]",
+                "phone-drawer fixed top-0 bottom-0 left-0 w-[260px] z-[80] flex flex-col font-sans transition-colors duration-700 m-4 h-[calc(100vh-32px)] rounded-[32px]",
                 isDarkMode 
                   ? "bg-[#1C1C1E]/70 backdrop-blur-3xl border border-white/10 shadow-[20px_0_40px_rgba(0,0,0,0.4)]" 
                   : "bg-white/70 backdrop-blur-3xl border border-white/50 shadow-[20px_0_40px_rgba(0,0,0,0.06)]"
@@ -3038,7 +3067,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
                   </button>
                   <button onClick={() => { setDrawerOpen(false); setIsAboutOpen(true); }} className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-gray-800/50 text-gray-300' : 'hover:bg-gray-200/50 text-gray-700'}`}>
                     <Info className="w-5 h-5 opacity-70 flex-shrink-0" />
-                    <span className="text-[15px] font-medium truncate">关于知境</span>
+                    <span className="text-[15px] font-medium truncate">关于页航</span>
                   </button>
                 </div>
               </div>
@@ -3047,81 +3076,7 @@ export default function Home({ onNavigate }: { onNavigate: (view: AppView) => vo
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {isAboutOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsAboutOpen(false)}
-              className="fixed inset-0 z-[88] bg-black/30 backdrop-blur-[3px]"
-            />
-            <motion.div
-              initial={{ opacity: 0, y: 28, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 28, scale: 0.98 }}
-              transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-              className={cn(
-                "fixed inset-x-4 bottom-5 z-[96] mx-auto max-w-[520px] rounded-[30px] border p-5 shadow-[0_24px_80px_rgba(0,0,0,0.28)] backdrop-blur-2xl font-sans",
-                isDarkMode ? "border-white/10 bg-[#1C1C1E]/94 text-gray-100" : "border-white/70 bg-white/95 text-gray-900"
-              )}
-              role="dialog"
-              aria-modal="true"
-              aria-label="关于知境"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className={cn("text-[11px] uppercase tracking-[0.28em]", isDarkMode ? "text-gray-500" : "text-gray-400")}>
-                    About ReadVerse
-                  </div>
-                  <h2 className="mt-2 text-xl font-semibold">关于知境</h2>
-                  <p className={cn("mt-2 text-sm leading-6", isDarkMode ? "text-gray-400" : "text-gray-600")}>
-                    知境 ReadVerse 是面向长文阅读、知识沉淀和音频伴读的个人阅读空间。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAboutOpen(false)}
-                  className={cn("rounded-full p-2 transition-colors", isDarkMode ? "hover:bg-white/10" : "hover:bg-black/5")}
-                  aria-label="关闭关于知境"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
 
-              <div className="mt-5 grid gap-3">
-                <div className={cn("rounded-2xl border px-4 py-3", isDarkMode ? "border-white/8 bg-white/[0.03]" : "border-black/5 bg-[#FAFAFC]")}>
-                  <h3 className="text-sm font-semibold">核心能力</h3>
-                  <p className={cn("mt-1 text-sm leading-6", isDarkMode ? "text-gray-400" : "text-gray-600")}>
-                    多源导入、Reader 阅读联想、AI 问答、单篇播客、思想织锦、知识图谱，以及本地缓存和向量治理。
-                  </p>
-                </div>
-                <div className={cn("rounded-2xl border px-4 py-3", isDarkMode ? "border-white/8 bg-white/[0.03]" : "border-black/5 bg-[#FAFAFC]")}>
-                  <h3 className="text-sm font-semibold">使用流程</h3>
-                  <p className={cn("mt-1 text-sm leading-6", isDarkMode ? "text-gray-400" : "text-gray-600")}>
-                    导入内容 → 阅读与联想 → 提问或生成播客 → 复盘归档 → 资源治理。
-                  </p>
-                </div>
-                <div className={cn("rounded-2xl border px-4 py-3", isDarkMode ? "border-white/8 bg-white/[0.03]" : "border-black/5 bg-[#FAFAFC]")}>
-                  <h3 className="text-sm font-semibold">隐私说明</h3>
-                  <p className={cn("mt-1 text-sm leading-6", isDarkMode ? "text-gray-400" : "text-gray-600")}>
-                    本机缓存和本地向量用于离线阅读与加速；云端文章可在资源管理中按需清理。
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setIsAboutOpen(false)}
-                className="mt-5 w-full rounded-2xl bg-[#6B46C1] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#5B3AAE]"
-              >
-                我知道了
-              </button>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

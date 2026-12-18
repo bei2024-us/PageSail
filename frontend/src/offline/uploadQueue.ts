@@ -1,4 +1,5 @@
 import { getUserWebUrlIdentity, normalizeUserWebUrlInput } from '../lib/userWebUrl';
+import { clearTaskIdempotencyKey } from '../api/idempotency';
 
 const UPLOAD_QUEUE_KEY = 'readverse.offline.upload-queue.v1';
 const UPLOAD_QUEUE_REPLAY_SUMMARY_KEY = 'readverse.offline.upload-queue.last-replay.v1';
@@ -269,24 +270,49 @@ const normalizeQueue = (value: unknown): PendingUploadTask[] => {
 const writePendingUploads = (tasks: PendingUploadTask[]): void => {
   const storage = getStorage();
   if (!storage) {
-    return;
+    throw new Error('本机存储不可用，资料未加入待同步队列');
   }
   try {
     storage.setItem(UPLOAD_QUEUE_KEY, JSON.stringify(tasks));
   } catch {
-    // Storage full or unavailable; queue is best-effort for offline resilience.
+    throw new Error('本机存储空间不足或不可写，资料未加入待同步队列');
+  }
+};
+
+const readPendingUploadsForMutation = (): PendingUploadTask[] => {
+  const storage = getStorage();
+  if (!storage) throw new Error('本机存储不可用，无法修改待同步队列');
+  let raw: string | null;
+  try {
+    raw = storage.getItem(UPLOAD_QUEUE_KEY);
+  } catch {
+    throw new Error('无法读取待同步队列，已保留原数据');
+  }
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const normalized = normalizeQueue(parsed);
+    if (!Array.isArray(parsed) || normalized.length !== parsed.length) {
+      throw new Error('invalid queue');
+    }
+    return normalized;
+  } catch {
+    throw new Error('待同步队列数据异常，已保留原数据，请先备份后处理');
   }
 };
 
 const replacePendingUpload = (taskId: string, nextTask: PendingUploadTask): void => {
-  const queue = readPendingUploads();
+  const queue = readPendingUploadsForMutation();
   const nextQueue = queue.map((item) => (item.id === taskId ? nextTask : item));
   writePendingUploads(nextQueue);
 };
 
 const appendPendingTask = (task: PendingUploadTask): PendingUploadTask => {
-  const queue = readPendingUploads();
-  const nextQueue = [task, ...queue].slice(0, 100);
+  const queue = readPendingUploadsForMutation();
+  if (queue.length >= 100) {
+    throw new Error('待同步队列已满，请先联网同步或清理旧任务');
+  }
+  const nextQueue = [task, ...queue];
   writePendingUploads(nextQueue);
   return task;
 };
@@ -351,7 +377,8 @@ export const enqueuePendingFileUpload = async (file: File): Promise<PendingUploa
     lastModified: file.lastModified,
   });
 
-  return appendPendingTask({
+  try {
+    return appendPendingTask({
     id: taskId,
     kind: 'file',
     payload: {
@@ -364,7 +391,11 @@ export const enqueuePendingFileUpload = async (file: File): Promise<PendingUploa
     },
     createdAt: new Date().toISOString(),
     status: 'pending',
-  });
+    });
+  } catch (error) {
+    await deletePendingUploadFileRecord(blobKey);
+    throw error;
+  }
 };
 
 export const enqueuePendingVoiceUpload = async (payload: {
@@ -381,7 +412,8 @@ export const enqueuePendingVoiceUpload = async (payload: {
     lastModified: payload.file.lastModified,
   });
 
-  return appendPendingTask({
+  try {
+    return appendPendingTask({
     id: taskId,
     kind: 'voice',
     payload: {
@@ -395,11 +427,15 @@ export const enqueuePendingVoiceUpload = async (payload: {
     },
     createdAt: new Date().toISOString(),
     status: 'pending',
-  });
+    });
+  } catch (error) {
+    await deletePendingUploadFileRecord(blobKey);
+    throw error;
+  }
 };
 
 export const readPendingFileBlob = async (taskId: string): Promise<File | null> => {
-  const task = readPendingUploads().find((item) => item.id === taskId);
+  const task = readPendingUploadsForMutation().find((item) => item.id === taskId);
   if (!task || (task.kind !== 'file' && task.kind !== 'voice') || !task.payload.blobKey) {
     return null;
   }
@@ -415,13 +451,9 @@ export const markPendingFileUploadAsProcessing = async (
     remoteDocId: string;
   },
 ): Promise<void> => {
-  const task = readPendingUploads().find((item) => item.id === taskId);
+  const task = readPendingUploadsForMutation().find((item) => item.id === taskId);
   if (!task || task.kind !== 'file') {
     return;
-  }
-
-  if (task.payload.blobKey) {
-    await deletePendingUploadFileRecord(task.payload.blobKey);
   }
 
   replacePendingUpload(taskId, {
@@ -434,6 +466,9 @@ export const markPendingFileUploadAsProcessing = async (
       remoteDocId: remote.remoteDocId,
     },
   });
+  if (task.payload.blobKey) {
+    await deletePendingUploadFileRecord(task.payload.blobKey);
+  }
 };
 
 export const markPendingVoiceUploadAsProcessing = async (
@@ -442,13 +477,9 @@ export const markPendingVoiceUploadAsProcessing = async (
     remoteDocId: string;
   },
 ): Promise<void> => {
-  const task = readPendingUploads().find((item) => item.id === taskId);
+  const task = readPendingUploadsForMutation().find((item) => item.id === taskId);
   if (!task || task.kind !== 'voice') {
     return;
-  }
-
-  if (task.payload.blobKey) {
-    await deletePendingUploadFileRecord(task.payload.blobKey);
   }
 
   replacePendingUpload(taskId, {
@@ -460,18 +491,22 @@ export const markPendingVoiceUploadAsProcessing = async (
       remoteDocId: remote.remoteDocId,
     },
   });
+  if (task.payload.blobKey) {
+    await deletePendingUploadFileRecord(task.payload.blobKey);
+  }
 };
 
 export const getPendingUploadCount = (): number => readPendingUploads().length;
 
 export const removePendingUploadById = async (taskId: string): Promise<void> => {
-  const queue = readPendingUploads();
+  const queue = readPendingUploadsForMutation();
   const task = queue.find((item) => item.id === taskId);
+  const nextQueue = queue.filter((item) => item.id !== taskId);
+  writePendingUploads(nextQueue);
+  clearTaskIdempotencyKey(taskId);
   if ((task?.kind === 'file' || task?.kind === 'voice') && task.payload.blobKey) {
     await deletePendingUploadFileRecord(task.payload.blobKey);
   }
-  const nextQueue = queue.filter((item) => item.id !== taskId);
-  writePendingUploads(nextQueue);
 };
 
 export const getPendingUploadLabel = (task: PendingUploadTask): string => {

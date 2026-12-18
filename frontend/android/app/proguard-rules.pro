@@ -19,7 +19,3 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
-
--keep class com.vivo.aisdk.** { *; }
--dontwarn com.vivo.aisdk.**
--keep class com.vivo.aiservice.cms.** { *; }

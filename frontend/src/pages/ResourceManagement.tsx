@@ -278,9 +278,9 @@ export default function ResourceManagement({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0.85 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.12 }}
       className={cn(
         'min-h-screen font-sans transition-colors duration-700',
         isDarkMode ? 'bg-[#151518] text-[#E0E0E0]' : 'bg-[#F9F8F6] text-[#2C2C2C]',
@@ -288,7 +288,7 @@ export default function ResourceManagement({
     >
       <header
         className={cn(
-          'sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
+          'section-header sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
           isDarkMode ? 'border-white/5 bg-[#151518]/78' : 'border-black/5 bg-[#F9F8F6]/82',
         )}
         >
@@ -307,7 +307,7 @@ export default function ResourceManagement({
         <div className="w-10" />
       </header>
 
-      <main className="mx-auto flex max-w-4xl flex-col gap-6 px-5 pb-16 pt-6">
+      <main className="resource-grid mx-auto flex max-w-4xl flex-col gap-6 px-5 pb-16 pt-6">
         <section
           className={cn(
             'rounded-[28px] border px-5 py-5 backdrop-blur-xl',
@@ -317,7 +317,7 @@ export default function ResourceManagement({
           <div className="flex items-start gap-4">
             <div
               className={cn(
-                'flex h-12 w-12 items-center justify-center rounded-2xl',
+                'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl',
                 isDarkMode ? 'bg-[#2D1B4E]/38 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
               )}
             >

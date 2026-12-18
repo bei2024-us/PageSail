@@ -58,7 +58,7 @@ class Settings(BaseSettings):
 
     # P0 device boundary hardening. When enabled, every request must provide
     # X-Device-Secret; the backend binds its hash to X-Device-UUID on first use.
-    device_secret_auth_required: bool = False
+    device_secret_auth_required: bool = True
 
     # WA-Q1 付费接口限流 + 全局每日配额硬上限（保护答辩现场账单）。
     # 默认阈值：单用户正常阅读/提问远低于 20/min、300/day，不会被误限；
@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     rate_limit_per_device_per_day: int = 300
     rate_limit_per_ip_per_min: int = 60
     rate_limit_global_per_day: int = 5000
+    rate_limit_db_path: str = "./rate_limit.sqlite3"
     # Only honor X-Forwarded-For when a trusted reverse proxy strips user-supplied
     # forwarding headers before requests reach the app.
     rate_limit_trust_forwarded_for: bool = False

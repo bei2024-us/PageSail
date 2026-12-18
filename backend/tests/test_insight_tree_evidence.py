@@ -72,9 +72,15 @@ class _FakeClient:
 
 class InsightTreeEvidenceApiTest(unittest.TestCase):
     def setUp(self):
+        from app.core.config import settings
+        self.auth_patch = patch.object(settings, "device_secret_auth_required", False)
+        self.auth_patch.start()
         app = FastAPI()
         app.include_router(insight_tree_api.router)
         self.client = TestClient(app)
+
+    def tearDown(self):
+        self.auth_patch.stop()
 
     def test_evidence_uses_full_documents_for_current_device_only(self):
         fake_client = _FakeClient(

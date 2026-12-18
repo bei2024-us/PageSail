@@ -11,6 +11,7 @@ from app.core.deps import get_device_uuid
 class _FakeTable:
     def __init__(self, existing_rows=None, fail_preview_select: bool = False) -> None:
         self.payload = None
+        self.last_insert_payload = None
         self.existing_rows = existing_rows or []
         self.fail_preview_select = fail_preview_select
         self.filters = {}
@@ -48,6 +49,7 @@ class _FakeTable:
 
     def insert(self, payload):
         self.payload = payload
+        self.last_insert_payload = payload
         return self
 
     def execute(self):
@@ -96,10 +98,15 @@ class _FakeSupabaseClient:
 
 class ImportLinkDocumentApiTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.active_document_patch = patch("app.api.v1.documents._document_accepts_vectors", return_value=True)
+        self.active_document_patch.start()
         app = FastAPI()
         app.include_router(documents_router)
         app.dependency_overrides[get_device_uuid] = lambda: "device-link-1"
         self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        self.active_document_patch.stop()
 
     @patch("app.api.v1.documents.fetch_clean_markdown")
     @patch("app.api.v1.documents.get_supabase_client")
@@ -141,10 +148,10 @@ class ImportLinkDocumentApiTest(unittest.TestCase):
         self.assertEqual(payload["rag_status"], "ready")
         self.assertEqual(payload["vector_chunk_count"], 4)
         self.assertEqual(payload["vector_collection_count"], 12)
-        self.assertEqual(fake_client.table_client.payload["parse_status"], "ready")
+        self.assertEqual(fake_client.table_client.last_insert_payload["parse_status"], "ready")
         # WF-Q2: ready 文档也落库 quality_status，但无降级原因码。
-        self.assertEqual(fake_client.table_client.payload["quality_status"], "ready")
-        self.assertIsNone(fake_client.table_client.payload["quality_reason_code"])
+        self.assertEqual(fake_client.table_client.last_insert_payload["quality_status"], "ready")
+        self.assertIsNone(fake_client.table_client.last_insert_payload["quality_reason_code"])
         mock_chunk_and_store.assert_called_once()
         kwargs = mock_chunk_and_store.call_args.kwargs
         self.assertEqual(kwargs["device_uuid"], "device-link-1")
@@ -178,12 +185,12 @@ class ImportLinkDocumentApiTest(unittest.TestCase):
         self.assertEqual(payload["rag_status"], "skipped")
         self.assertEqual(payload["rag_error_code"], "quality_degraded_skipped")
         self.assertIsNone(payload["vector_chunk_count"])
-        self.assertEqual(fake_client.table_client.payload["parse_status"], "degraded")
-        self.assertIn("网页导入已降级保存", fake_client.table_client.payload["raw_content"])
+        self.assertEqual(fake_client.table_client.last_insert_payload["parse_status"], "degraded")
+        self.assertIn("网页导入已降级保存", fake_client.table_client.last_insert_payload["raw_content"])
         # WF-Q2: 降级原因/原因码结构化落库，不再只藏在占位正文里。
-        self.assertEqual(fake_client.table_client.payload["quality_status"], "degraded")
-        self.assertEqual(fake_client.table_client.payload["quality_reason_code"], "login_required")
-        self.assertTrue(fake_client.table_client.payload["quality_reason"])
+        self.assertEqual(fake_client.table_client.last_insert_payload["quality_status"], "degraded")
+        self.assertEqual(fake_client.table_client.last_insert_payload["quality_reason_code"], "login_required")
+        self.assertTrue(fake_client.table_client.last_insert_payload["quality_reason"])
         mock_chunk_and_store.assert_not_called()
 
     @patch("app.api.v1.documents.fetch_clean_markdown")
@@ -225,7 +232,7 @@ class ImportLinkDocumentApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 201)
         payload = response.json()
-        stored_content = fake_client.table_client.payload["raw_content"]
+        stored_content = fake_client.table_client.last_insert_payload["raw_content"]
         self.assertEqual(payload["status"], "ready")
         self.assertEqual(payload["rag_status"], "ready")
         self.assertIn("移动端阅读体验", stored_content)
