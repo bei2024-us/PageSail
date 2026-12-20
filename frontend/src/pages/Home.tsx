@@ -2722,6 +2722,18 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
                       onAction={handleOpenSelectedFileDocument}
                     />
                   </div>
+                ) : selectedFile.status === 'ready' && selectedFile.errorMessage ? (
+                  <div className="w-full mb-5">
+                    <StatusCard
+                      isDarkMode={isDarkMode}
+                      tone="accent"
+                      icon={<AlertCircle className="w-4 h-4" />}
+                      title="文档解析完成，正文暂未同步"
+                      description={selectedFile.errorMessage}
+                      actionLabel="重试打开"
+                      onAction={handleOpenSelectedFileDocument}
+                    />
+                  </div>
                 ) : selectedFile.ragWarningMessage ? (
                   <div className="w-full mb-5">
                     <StatusCard
