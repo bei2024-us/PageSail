@@ -12,6 +12,7 @@ import { sheetMotion } from '../lib/sheetMotion';
 import { ReaderOutlineContents } from '../components/ReaderOutlineContents';
 import { memo, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type CSSProperties, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
+import { ReaderMarkdownParagraph } from '../components/ReaderMarkdownParagraph';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
@@ -529,14 +530,17 @@ const ReaderMarkdownImage = memo(function ReaderMarkdownImage({
   isDarkMode,
 }: ReaderMarkdownImageProps) {
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [intrinsicRatio, setIntrinsicRatio] = useState<{ src: string; value: number } | null>(null);
   const resolved = useMemo(
     () => resolveReaderImageSource(src, imageAssets, documentSourceUrl),
     [src, imageAssets, documentSourceUrl],
   );
   const previousSrcRef = useRef<string | null>(resolved.src);
-  const caption = alt || title || resolved.asset?.caption || null;
-  const aspectRatio = resolveReaderImageAspectRatio(width, height, resolved.asset?.bbox);
-  const aspectRatioStyle = `${Math.min(3, Math.max(0.45, aspectRatio))}`;
+  const imageDescription = alt || title || resolved.asset?.caption || '文档图片';
+  const aspectRatio = intrinsicRatio?.src === resolved.src
+    ? intrinsicRatio.value
+    : resolveReaderImageAspectRatio(width, height, resolved.asset?.bbox);
+  const aspectRatioStyle = `${Math.min(6, Math.max(0.45, aspectRatio))}`;
 
   useEffect(() => {
     if (previousSrcRef.current === resolved.src) {
@@ -559,13 +563,19 @@ const ReaderMarkdownImage = memo(function ReaderMarkdownImage({
         {resolved.src && loadState !== 'error' ? (
           <img
             src={resolved.src}
-            alt={caption || '文档图片'}
+            alt={imageDescription}
             title={title || undefined}
             loading="lazy"
             decoding="async"
             draggable={false}
             referrerPolicy="no-referrer"
-            onLoad={() => setLoadState((current) => (current === 'loaded' ? current : 'loaded'))}
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              if (resolved.src && naturalWidth > 0 && naturalHeight > 0) {
+                setIntrinsicRatio({ src: resolved.src, value: naturalWidth / naturalHeight });
+              }
+              setLoadState('loaded');
+            }}
             onError={() => setLoadState((current) => (current === 'error' ? current : 'error'))}
             className={cn(
               'reader-markdown-image absolute inset-0 h-full w-full object-contain',
@@ -584,16 +594,6 @@ const ReaderMarkdownImage = memo(function ReaderMarkdownImage({
           </div>
         ) : null}
       </div>
-      {caption ? (
-        <figcaption
-          className={cn(
-            'text-center text-[12px] leading-6',
-            isDarkMode ? 'text-gray-400' : 'text-gray-500',
-          )}
-        >
-          {caption}
-        </figcaption>
-      ) : null}
     </figure>
   );
 }, (previous, next) =>
@@ -3000,10 +3000,10 @@ export default function Reader({
               {children}
             </h4>
           ),
-          p: ({ children }) => (
-            <p className={cn("leading-[1.85]", isDarkMode ? "text-[#D0D0D0]" : "text-[#2C2C2C]")}>
+          p: ({ children, node }) => (
+            <ReaderMarkdownParagraph node={node} isDarkMode={isDarkMode}>
               {children}
-            </p>
+            </ReaderMarkdownParagraph>
           ),
           ul: ({ children }) => <ul className="space-y-3 pl-5 list-disc">{children}</ul>,
           ol: ({ children }) => <ol className="space-y-3 pl-5 list-decimal">{children}</ol>,
