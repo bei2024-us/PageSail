@@ -12,7 +12,9 @@ from urllib.parse import quote
 import httpx
 from openai import APITimeoutError, OpenAI
 
+from app.core.byok import ByokLlmConfig
 from app.core.config import settings
+from app.services.byok_llm_client import complete_text
 from app.core.security import fetch_public_text, parse_allowed_hosts
 
 logger = logging.getLogger(__name__)
@@ -191,8 +193,11 @@ def fetch_clean_markdown(url: str) -> str:
         return _fetch_direct_markdown(url)
 
 
-def summarize_with_qwen(markdown_text: str) -> str:
+def summarize_with_qwen(markdown_text: str, *, byok_config: ByokLlmConfig | None = None) -> str:
     """Generate <=50-char summary with the configured OpenAI-compatible LLM."""
+    if byok_config is not None:
+        messages = _build_summary_messages(clean_markdown_for_summary(markdown_text), max_chars=4500)
+        return complete_text(byok_config, system_prompt=messages[0]["content"], user_prompt=messages[1]["content"])
     if not settings.qwen_api_key:
         raise ValueError("QWEN_API_KEY is required for Qwen summary")
 

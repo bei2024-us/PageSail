@@ -14,6 +14,7 @@ import {
 } from '../lib/readingPreferences';
 import { ANSWER_LENGTH_OPTIONS, EVIDENCE_DENSITY_OPTIONS } from '../lib/readerQaPreferences';
 import { PodcastPicker, VoiceLabel, speedOptions } from '../components/PodcastPicker';
+import ByokSettingsCard from '../components/ByokSettingsCard';
 import { DEFAULT_TTS_PREFERENCES, podcastVoices } from '../lib/ttsPreferences';
 
 type SettingsSectionMeta = {
@@ -424,6 +425,8 @@ export default function Settings({ onBack }: { onBack: () => void }) {
             </button>
           </div>
         </section>
+
+        <ByokSettingsCard isDarkMode={isDarkMode} />
 
         {SHOW_PENDING_SETTINGS && PENDING_SECTIONS.map(({ key, title, eyebrow, description, icon: Icon, placeholder }) => (
           <section

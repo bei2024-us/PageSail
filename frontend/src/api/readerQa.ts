@@ -1,4 +1,5 @@
 import { buildApiUrl } from './client';
+import { buildByokHeaders, loadByokConfig } from '../lib/byokPreferences';
 import type { ReaderQaRequest, ReaderQaResponse, ReaderQaSource } from '../types/readerQa';
 import { getOrCreateDeviceSecret, getOrCreateDeviceUUID } from '../utils/device';
 
@@ -7,8 +8,37 @@ type ReaderQaStreamHandlers = {
     sources: ReaderQaSource[];
     used_rag: boolean;
     degraded_note?: string | null;
+    byok_used?: boolean;
+    llm_protocol?: string | null;
+    free_quota_remaining?: number | null;
   }) => void;
   onDelta?: (content: string) => void;
+};
+
+export const formatReaderQaErrorMessage = (status: number, body: unknown): string | null => {
+  const detail =
+    body && typeof body === 'object' && 'detail' in body
+      ? (body as { detail?: unknown }).detail
+      : null;
+  const code =
+    detail && typeof detail === 'object' && 'code' in detail && typeof (detail as { code?: unknown }).code === 'string'
+      ? (detail as { code: string }).code
+      : null;
+  const message =
+    detail && typeof detail === 'object' && 'message' in detail && typeof (detail as { message?: unknown }).message === 'string'
+      ? (detail as { message: string }).message
+      : null;
+
+  if (status === 403 && code === 'byok_required') {
+    return message || '请先在「设置 → 自带模型（BYOK）」中配置 API Key 后再使用问答';
+  }
+  if (status === 429 && code === 'free_quota_exceeded') {
+    return message || '今日免费体验额度已用完，请在「设置 → 自带模型（BYOK）」中配置 API Key';
+  }
+  if (status === 429) {
+    return message || '请求过于频繁，请稍后再试';
+  }
+  return null;
 };
 
 const parseSseBlock = (block: string): { event: string; data: unknown } | null => {
@@ -33,6 +63,7 @@ export const askReaderQaStream = async (
 ): Promise<ReaderQaResponse> => {
   const connectController = new AbortController();
   const connectTimeoutId = window.setTimeout(() => connectController.abort(), 20_000);
+  const byokHeaders = buildByokHeaders(loadByokConfig());
   let response: Response;
   try {
     response = await fetch(buildApiUrl('/api/v1/reader/qa/stream'), {
@@ -41,6 +72,7 @@ export const askReaderQaStream = async (
         'Content-Type': 'application/json',
         'X-Device-UUID': getOrCreateDeviceUUID(),
         'X-Device-Secret': getOrCreateDeviceSecret(),
+        ...byokHeaders,
       },
       body: JSON.stringify(payload),
       signal: connectController.signal,
@@ -49,10 +81,12 @@ export const askReaderQaStream = async (
     window.clearTimeout(connectTimeoutId);
   }
 
-  if (response.status === 429) {
-    const payload = await response.json().catch(() => null);
-    const detail = payload?.detail;
-    throw new Error(typeof detail?.message === 'string' ? detail.message : '请求过于频繁，请稍后再试');
+  if (response.status === 403 || response.status === 429) {
+    const errorBody = await response.json().catch(() => null);
+    const formatted = formatReaderQaErrorMessage(response.status, errorBody);
+    if (formatted) {
+      throw new Error(formatted);
+    }
   }
   if (!response.ok || !response.body) {
     throw new Error(`API request failed: ${response.status} ${response.statusText}`);
@@ -65,6 +99,9 @@ export const askReaderQaStream = async (
   let sources: ReaderQaSource[] = [];
   let usedRag = false;
   let degradedNote: string | null = null;
+  let byokUsed: boolean | undefined;
+  let llmProtocol: string | null | undefined;
+  let freeQuotaRemaining: number | null | undefined;
   let receivedDone = false;
 
   const handleEvent = (block: string) => {
@@ -78,7 +115,17 @@ export const askReaderQaStream = async (
       sources = meta.sources ?? [];
       usedRag = Boolean(meta.used_rag);
       degradedNote = meta.degraded_note ?? null;
-      handlers.onMeta?.({ sources, used_rag: usedRag, degraded_note: degradedNote });
+      byokUsed = meta.byok_used;
+      llmProtocol = meta.llm_protocol ?? null;
+      freeQuotaRemaining = meta.free_quota_remaining ?? null;
+      handlers.onMeta?.({
+        sources,
+        used_rag: usedRag,
+        degraded_note: degradedNote,
+        byok_used: byokUsed,
+        llm_protocol: llmProtocol,
+        free_quota_remaining: freeQuotaRemaining,
+      });
       return;
     }
 
@@ -136,6 +183,9 @@ export const askReaderQaStream = async (
     sources,
     used_rag: usedRag,
     degraded_note: degradedNote,
+    byok_used: byokUsed,
+    llm_protocol: llmProtocol,
+    free_quota_remaining: freeQuotaRemaining,
   };
 };
 

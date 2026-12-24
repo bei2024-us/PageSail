@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { askReaderQaLocalFirst, askReaderQaStream } from './readerQa';
+import { askReaderQaLocalFirst, askReaderQaStream, formatReaderQaErrorMessage } from './readerQa';
+import { saveByokConfig } from '../lib/byokPreferences';
 import type { ReaderQaRequest } from '../types/readerQa';
 
 class MemoryStorage {
@@ -132,4 +133,63 @@ test('CRLF done event completes the answer before the HTTP connection closes', a
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('askReaderQaStream forwards BYOK headers and parses meta fields', async () => {
+  installWindowShim();
+  saveByokConfig({
+    enabled: true,
+    protocol: 'anthropic_messages',
+    baseUrl: 'https://api.anthropic.com',
+    apiKey: 'sk-ant-test-key-123456',
+    model: 'claude-3-5-sonnet-latest',
+  }, window.localStorage, 'c3652aba-708e-5c0d-842e-4fa3f81aaea8');
+  let observedHeaders: Headers | null = null;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = ((_url, init) => {
+    observedHeaders = init?.headers instanceof Headers ? init.headers : new Headers(init?.headers);
+    return Promise.resolve(
+      new Response(
+        [
+          'event: meta',
+          'data: {"sources":[],"used_rag":false,"degraded_note":null,"byok_used":true,"llm_protocol":"anthropic_messages","free_quota_remaining":null}',
+          '',
+          'event: done',
+          'data: {"answer":"ok"}',
+          '',
+        ].join('\n'),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    );
+  }) as typeof fetch;
+
+  try {
+    const result = await askReaderQaStream(createPayload());
+    assert.equal(result.byok_used, true);
+    assert.equal(result.llm_protocol, 'anthropic_messages');
+    assert.equal(result.free_quota_remaining, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(observedHeaders?.get('X-LLM-Protocol'), 'anthropic_messages');
+  assert.equal(observedHeaders?.get('X-LLM-Base-Url'), 'https://api.anthropic.com');
+  assert.equal(observedHeaders?.get('X-LLM-Model'), 'claude-3-5-sonnet-latest');
+  assert.equal(observedHeaders?.get('X-LLM-Api-Key'), 'sk-ant-test-key-123456');
+});
+
+test('formatReaderQaErrorMessage formats byok_required (403) and free_quota_exceeded (429)', () => {
+  assert.equal(
+    formatReaderQaErrorMessage(403, { detail: { code: 'byok_required', message: '请先配置 BYOK' } }),
+    '请先配置 BYOK',
+  );
+  assert.ok(formatReaderQaErrorMessage(403, { detail: { code: 'byok_required' } })?.includes('BYOK'));
+  assert.equal(
+    formatReaderQaErrorMessage(429, { detail: { code: 'free_quota_exceeded', message: '额度已用完' } }),
+    '额度已用完',
+  );
+  assert.ok(formatReaderQaErrorMessage(429, { detail: { code: 'free_quota_exceeded' } })?.includes('BYOK'));
+  assert.equal(formatReaderQaErrorMessage(429, { detail: {} }), '请求过于频繁，请稍后再试');
+  assert.equal(formatReaderQaErrorMessage(403, { detail: { code: 'other' } }), null);
+  assert.equal(formatReaderQaErrorMessage(500, { detail: { code: 'internal_error' } }), null);
 });

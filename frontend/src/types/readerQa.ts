@@ -44,6 +44,9 @@ export type ReaderQaResponse = {
   sources: ReaderQaSource[];
   used_rag: boolean;
   degraded_note?: string | null;
+  byok_used?: boolean;
+  llm_protocol?: string | null;
+  free_quota_remaining?: number | null;
 };
 
 export type ReaderQaRagContext = {

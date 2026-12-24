@@ -3,16 +3,18 @@
 from collections.abc import Iterator
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.core.config import settings
+from app.core.byok import resolve_generative_llm_access, sanitize_secret_text
+from app.core.config import settings as settings
 from app.core.db import get_supabase_client
 from app.core.deps import ensure_uuid, get_device_uuid
-from app.core.errors import internal_error, sse_error_payload
+from app.core.errors import internal_error, new_trace_id, sse_error_payload
 from app.core.rate_limit import enforce_paid_rate_limit
 from app.core.scoped_db import scoped_client
 from app.schemas.reader_qa import ReaderQaRequest
+from app.services.byok_llm_client import ByokUpstreamError
 from app.services.reader_qa_service import (
     build_reader_qa_context,
     stream_reader_question_answer,
@@ -39,7 +41,8 @@ def _sse_event(event: str, payload: dict) -> str:
 
 
 @router.post("/qa/stream", dependencies=[Depends(enforce_paid_rate_limit)])
-async def reader_qa_stream(
+def reader_qa_stream(
+    request: Request,
     payload: ReaderQaRequest,
     device_uuid: str = Depends(get_device_uuid),
 ) -> StreamingResponse:
@@ -47,9 +50,7 @@ async def reader_qa_stream(
     ensure_uuid(payload.current_doc_id, field="current_doc_id")
     for hit in payload.rag_hits:
         ensure_uuid(hit.doc_id, field="rag_hits[].doc_id")
-    # WC-Q5：缺 key 在流式开始前就干净返回 503，而不是流到一半（先发 meta 再在生成器内抛错）。
-    if not settings.qwen_api_key:
-        raise HTTPException(status_code=503, detail="Reader QA 服务暂不可用，请稍后重试")
+    access = resolve_generative_llm_access(request, device_uuid)
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         _assert_current_doc_exists(client, payload, device_uuid)
@@ -68,15 +69,25 @@ async def reader_qa_stream(
                 "sources": source_payload,
                 "used_rag": context.used_rag,
                 "degraded_note": context.degraded_note,
+                "byok_used": access.byok is not None,
+                "llm_protocol": access.byok.protocol if access.byok else None,
+                "free_quota_remaining": access.free_quota_remaining,
             },
         )
         try:
-            for delta in stream_reader_question_answer(context):
+            for delta in stream_reader_question_answer(context, byok_config=access.byok):
                 answer_parts.append(delta)
                 yield _sse_event("delta", {"content": delta})
             yield _sse_event("done", {"answer": "".join(answer_parts)})
         except Exception as exc:
-            yield _sse_event("error", sse_error_payload(exc, label="Reader QA stream failed"))
+            if access.byok is None:
+                error = sse_error_payload(exc, label="Reader QA stream failed")
+            elif isinstance(exc, ByokUpstreamError):
+                error = {"code": exc.error_code, "message": sanitize_secret_text(exc.message, access.byok.api_key)}
+            else:
+                # sse_error_payload logs the raw exception, unsafe for BYOK transports.
+                error = {"code": "internal_error", "trace_id": new_trace_id(), "message": "回答生成失败，请稍后重试"}
+            yield _sse_event("error", error)
 
     return StreamingResponse(
         generate_events(),

@@ -75,13 +75,16 @@ class ErrorHelpersTest(unittest.TestCase):
 class ReaderQaInternalErrorSanitizedTest(unittest.TestCase):
     def setUp(self) -> None:
         self.key_patch = patch.object(reader_qa_api.settings, "qwen_api_key", "test-only")
+        self.quota_patch = patch.object(reader_qa_api.settings, "byok_platform_free_daily_quota", -1)
         self.key_patch.start()
+        self.quota_patch.start()
         app = FastAPI()
         app.include_router(reader_qa_api.router)
         app.dependency_overrides[get_device_uuid] = lambda: _VALID_UUID
         self.client = TestClient(app, raise_server_exceptions=False)
 
     def tearDown(self) -> None:
+        self.quota_patch.stop()
         self.key_patch.stop()
 
     def test_endpoint_500_does_not_leak_raw_exception(self):
