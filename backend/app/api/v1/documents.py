@@ -1,6 +1,7 @@
 """Document CRUD and single-document podcast endpoints."""
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import mimetypes
 import logging
 from pathlib import Path
@@ -17,7 +18,6 @@ from fastapi.responses import StreamingResponse
 
 from app.api.v1.rag import clear_inline_rag_cache
 from app.core.db import get_supabase_client
-from app.utils.oss_client import playback_url
 from app.core.deps import get_device_uuid
 from app.core.errors import internal_error
 from app.core.rate_limit import enforce_paid_rate_limit
@@ -32,6 +32,10 @@ from app.core.security import (
 )
 from app.core.config import settings
 from app.schemas.document import (
+    DocumentDuplicateCheckRequest,
+    DocumentDuplicateCheckResponse,
+    DocumentDuplicateMatch,
+    DocumentSourceUrlResponse,
     DocumentCreate,
     DocumentCreateResponse,
     DocumentDeleteResponse,
@@ -68,13 +72,17 @@ from app.services.background_job_service import (
     mark_stale_background_jobs_failed,
 )
 from app.services.object_deletion_service import (
+    enqueue_pending_object_deletion_from_key,
     enqueue_pending_object_deletion_from_public_url,
     retry_pending_object_deletions,
 )
 from app.services.parser_service import fetch_clean_markdown
 from app.services.prompt_safety import sanitize_untrusted_audio_text
 from app.services.tts_service import synthesize_measured_podcast, synthesize_podcast_to_oss
-from app.utils.oss_client import delete_file_by_public_url, upload_file
+from app.utils.oss_client import (
+    delete_file_by_object_key, delete_file_by_public_url, is_oss_configured,
+    is_valid_source_object_key_for_device, playback_url, sign_source_url, upload_file, upload_source_original,
+)
 from app.services.vectorizer_service import chunk_and_store
 from app.utils.chroma_client import get_or_create_collection
 from app.services.web_content_cleaner_service import clean_web_markdown, normalize_web_document_title
@@ -279,6 +287,29 @@ async def _store_validated_voice_upload(file: UploadFile, *, suffix: str) -> Val
     return upload
 
 
+_DOCUMENT_FIELDS = (
+    "id, device_uuid, title, {content}, source_url, created_at, updated_at, "
+    "document_type, parse_status, quality_status, quality_reason, quality_reason_code, source_file_name, image_assets"
+)
+_SOURCE_COLUMNS = ("source_object_key", "source_mime_type", "source_sha256", "parser_provider", "structured_blocks_meta")
+
+
+def _missing_source_columns(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(column in text for column in _SOURCE_COLUMNS) and any(
+        marker in text for marker in ("column", "schema cache", "42703", "pgrst204", "does not exist")
+    )
+
+
+def _select_with_source_columns(query, columns: str, extra: str = ", ".join(_SOURCE_COLUMNS)):
+    try:
+        return query(f"{columns}, {extra}")
+    except Exception as exc:
+        if not _missing_source_columns(exc):
+            raise
+        return query(columns)
+
+
 def _has_missing_document_parse_columns(exc: Exception) -> bool:
     text = str(exc).lower()
     return (
@@ -365,6 +396,10 @@ def _utc_now() -> datetime:
 
 def _with_document_content_meta(item: dict, *, preview: bool) -> dict:
     data = dict(item)
+    data["has_source_original"] = bool(data.pop("source_object_key", None))
+    blocks = data.get("structured_blocks_meta")
+    if not isinstance(blocks, list) or not all(isinstance(block, dict) for block in blocks):
+        data["structured_blocks_meta"] = None
     has_raw_content = "raw_content" in data and data.get("raw_content") is not None
     raw_content = str(data.get("raw_content") or "")
     stored_preview = str(data.get("content_preview") or "")
@@ -686,6 +721,23 @@ def _delete_document_podcast_audio_objects(
                     exc_info=True,
                 )
     return deleted_count
+
+
+def _delete_original(*, client, device_uuid: str, doc_id: str, object_key: str) -> None:
+    if not is_valid_source_object_key_for_device(object_key, device_uuid):
+        return
+    prefix = f"sources/{device_uuid}/"
+    try:
+        delete_file_by_object_key(object_key, allowed_prefix=prefix)
+    except Exception as exc:
+        logger.warning("Original deletion failed: doc_id=%s", doc_id)
+        try:
+            enqueue_pending_object_deletion_from_key(
+                client=client, device_uuid=device_uuid, object_key=object_key, allowed_prefix=prefix,
+                source_type="document_source", source_id=doc_id, last_error=exc,
+            )
+        except Exception:
+            logger.exception("Failed to queue original deletion: doc_id=%s", doc_id)
 
 
 def _delete_document_source_objects(*, client, device_uuid: str, document: dict) -> int:
@@ -2330,54 +2382,24 @@ def _list_documents_sync(limit: int, offset: int, device_uuid: str) -> list[Docu
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         _retry_pending_object_deletions_best_effort(client=client, device_uuid=device_uuid)
+
+        def fetch(columns: str):
+            return (client.table("documents").select(columns).eq("device_uuid", device_uuid)
+                    .order("created_at", desc=True).range(offset, offset + limit - 1).execute())
+
         try:
-            result = (
-                client.table("documents")
-                .select(
-                    "id, device_uuid, title, content_preview, raw_content_length, source_url, created_at, updated_at, "
-                    "document_type, parse_status, quality_status, quality_reason, "
-                    "quality_reason_code, source_file_name, image_assets"
-                )
-                .eq("device_uuid", device_uuid)
-                .order("created_at", desc=True)
-                .range(offset, offset + limit - 1)
-                .execute()
-            )
+            result = _select_with_source_columns(fetch, _DOCUMENT_FIELDS.format(content="content_preview, raw_content_length"))
         except Exception as exc:
             if not _has_missing_document_list_columns(exc):
                 raise
-            logger.warning(
-                "documents list preview/metadata columns missing, falling back to legacy list select. "
-                "Run migrations 007_add_documents_parse_metadata.sql and 013_add_documents_preview_columns.sql."
-            )
+            logger.warning("Document preview columns missing, falling back to raw content")
             try:
-                result = (
-                    client.table("documents")
-                    .select(
-                        "id, device_uuid, title, raw_content, source_url, created_at, updated_at, "
-                        "document_type, parse_status, quality_status, quality_reason, "
-                        "quality_reason_code, source_file_name, image_assets"
-                    )
-                    .eq("device_uuid", device_uuid)
-                    .order("created_at", desc=True)
-                    .range(offset, offset + limit - 1)
-                    .execute()
-                )
+                result = _select_with_source_columns(fetch, _DOCUMENT_FIELDS.format(content="raw_content"))
             except Exception as legacy_exc:
                 if not _has_missing_document_parse_columns(legacy_exc):
                     raise
-                logger.warning(
-                    "documents parse metadata columns missing, falling back to minimal legacy list select. "
-                    "Run migration 007_add_documents_parse_metadata.sql to finish Quest 7.3."
-                )
-                result = (
-                    client.table("documents")
-                    .select("id, device_uuid, title, raw_content, created_at")
-                    .eq("device_uuid", device_uuid)
-                    .order("created_at", desc=True)
-                    .range(offset, offset + limit - 1)
-                    .execute()
-                )
+                logger.warning("Document parse metadata missing, using minimal legacy list")
+                result = fetch("id, device_uuid, title, raw_content, created_at")
         return [DocumentItem(**_with_document_content_meta(item, preview=True)) for item in (result.data or [])]
     except Exception as exc:
         raise internal_error(exc, label="List documents failed") from exc
@@ -2395,13 +2417,9 @@ async def delete_document(
 def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
-        existing = (
-            client.table("documents")
-            .select("id, document_type, raw_content, image_assets")
-            .eq("id", str(doc_id))
-            .eq("device_uuid", device_uuid)
-            .limit(1)
-            .execute()
+        existing = _select_with_source_columns(
+            lambda fields: _fetch_document(client, device_uuid, doc_id, fields),
+            "id, document_type, raw_content, image_assets", "source_object_key",
         )
         if not (existing.data or []):
             raise HTTPException(status_code=404, detail="Document not found")
@@ -2457,6 +2475,8 @@ def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteRespo
             .eq("device_uuid", device_uuid)
             .execute()
         )
+        if object_key := existing.data[0].get("source_object_key"):
+            _delete_original(client=client, device_uuid=device_uuid, doc_id=str(doc_id), object_key=object_key)
         with _UPLOAD_TASKS_LOCK:
             for task_id in [
                 task_id
@@ -2656,12 +2676,104 @@ def _import_link_document_sync(
         raise internal_error(exc, label="Import link failed") from exc
 
 
+def _fetch_document(client, device_uuid: str, doc_id: UUID, fields: str):
+    return (client.table("documents").select(fields).eq("id", str(doc_id))
+            .eq("device_uuid", device_uuid).limit(1).execute())
+
+
+@router.get("/{doc_id}/source-url", response_model=DocumentSourceUrlResponse)
+async def get_document_source_url(
+    doc_id: UUID, device_uuid: str = Depends(get_device_uuid),
+) -> DocumentSourceUrlResponse:
+    return await anyio.to_thread.run_sync(_get_document_source_url_sync, doc_id, device_uuid)
+
+
+def _get_document_source_url_sync(doc_id: UUID, device_uuid: str) -> DocumentSourceUrlResponse:
+    client = scoped_client(get_supabase_client(), device_uuid)
+    try:
+        result = _fetch_document(client, device_uuid, doc_id, "source_object_key, source_mime_type, source_file_name")
+    except Exception as exc:
+        if _missing_source_columns(exc):
+            raise HTTPException(status_code=404, detail="Original not available") from exc
+        raise internal_error(exc, label="Read original failed") from exc
+    row = (result.data or [{}])[0]
+    key = row.get("source_object_key")
+    if not key:
+        raise HTTPException(status_code=404, detail="Original not available")
+    try:
+        url = sign_source_url(key, device_uuid, expires_sec=900)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Original access denied") from exc
+    except Exception as exc:
+        raise internal_error(exc, label="Sign original failed") from exc
+    return DocumentSourceUrlResponse(
+        doc_id=str(doc_id), signed_url=url, expires_in_sec=900,
+        mime_type=row.get("source_mime_type"), file_name=row.get("source_file_name"),
+    )
+
+
+@router.post("/check-duplicate", response_model=DocumentDuplicateCheckResponse)
+async def check_document_duplicate(
+    request: DocumentDuplicateCheckRequest, device_uuid: str = Depends(get_device_uuid),
+) -> DocumentDuplicateCheckResponse:
+    return await anyio.to_thread.run_sync(_check_document_duplicate_sync, request, device_uuid)
+
+
+def _check_document_duplicate_sync(
+    request: DocumentDuplicateCheckRequest, device_uuid: str,
+) -> DocumentDuplicateCheckResponse:
+    digest = (request.source_sha256 or "").strip().lower()
+    name = (request.file_name or "").strip()
+    response = DocumentDuplicateCheckResponse(exact_matches=[], name_matches=[])
+    if not digest and not name:
+        return response
+    client = scoped_client(get_supabase_client(), device_uuid)
+    fields = "id, title, source_file_name, created_at, updated_at"
+
+    def fetch(column: str, value: str, columns: str):
+        return (client.table("documents").select(columns).eq("device_uuid", device_uuid)
+                .eq(column, value).execute().data or [])
+
+    try:
+        rows = []
+        if digest:
+            rows.extend(fetch("source_sha256", digest, fields + ", source_sha256"))
+        if name:
+            rows.extend(fetch("source_file_name", name, fields + ", source_sha256"))
+    except Exception as exc:
+        if not _missing_source_columns(exc):
+            raise internal_error(exc, label="Check duplicate failed") from exc
+        rows = fetch("source_file_name", name, fields) if name else []
+        digest = ""
+
+    seen = set()
+    for row in rows:
+        doc_id = str(row["id"])
+        if doc_id in seen:
+            continue
+        exact = bool(digest and (row.get("source_sha256") or "").strip().lower() == digest)
+        if not exact and (not name or (row.get("source_file_name") or "").strip() != name):
+            continue
+        seen.add(doc_id)
+        match = DocumentDuplicateMatch(
+            doc_id=doc_id, title=row["title"], file_name=row.get("source_file_name"),
+            match_kind="exact_hash" if exact else "same_name_different_content",
+            created_at=row.get("created_at"), updated_at=row.get("updated_at"),
+        )
+        if exact:
+            response.exact_matches.append(match)
+        else:
+            response.name_matches.append(match)
+    return response
+
+
 @router.post("/upload", response_model=DocumentUploadResponse, status_code=202, dependencies=[Depends(enforce_paid_rate_limit)])
 async def upload_document_for_parse(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     device_uuid: str = Depends(get_device_uuid),
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
+    retain_source: bool = Form(default=True),
 ) -> DocumentUploadResponse:
     """Create a parse task for a local PDF / DOC / DOCX style document."""
     original_name = (file.filename or "").strip()
@@ -2690,7 +2802,7 @@ async def upload_document_for_parse(
         # Once the file exists, ensure the scheduler either transfers ownership or unlinks it.
         with anyio.CancelScope(shield=True):
             return await anyio.to_thread.run_sync(
-                _schedule_upload, background_tasks, upload.path, device_uuid, original_name, suffix, key,
+                _schedule_upload, background_tasks, upload.path, device_uuid, original_name, suffix, key, retain_source,
             )
     except HTTPException:
         raise
@@ -2703,9 +2815,48 @@ def _lookup_upload(device_uuid: str, key: str) -> dict | None:
     return _find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
 
 
+def _process_uploaded_document(
+    *, client, tmp_path: Path, device_uuid: str, doc_id: str, suffix: str, retain_source: bool,
+) -> None:
+    def persist(values: dict):
+        return (client.table("documents").update(values).eq("device_uuid", device_uuid)
+                .eq("id", doc_id).execute())
+
+    # Confirm migration 017 before creating an object that needs a durable reference.
+    try:
+        digest = hashlib.sha256()
+        with tmp_path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        persist({
+            "source_sha256": digest.hexdigest(),
+            "source_mime_type": mimetypes.guess_type("source" + suffix)[0] or "application/octet-stream",
+        })
+    except Exception:
+        logger.warning("Could not persist source metadata: doc_id=%s", doc_id)
+        return
+    if not retain_source or not is_oss_configured():
+        return
+    try:
+        object_key = upload_source_original(tmp_path, device_uuid=device_uuid, doc_id=doc_id, extension=suffix)
+    except Exception:
+        logger.warning("Original upload failed: doc_id=%s", doc_id)
+        return
+    try:
+        result = persist({"source_object_key": object_key})
+        if result.data != []:
+            return
+    except Exception as exc:
+        logger.warning("Could not persist original key: doc_id=%s", doc_id)
+        if not _missing_source_columns(exc):
+            # A timed-out update may have committed. Avoid deleting a referenced object.
+            return
+    _delete_original(client=client, device_uuid=device_uuid, doc_id=doc_id, object_key=object_key)
+
+
 def _schedule_upload(
     background_tasks: BackgroundTasks, tmp_path: Path, device_uuid: str,
-    original_name: str, suffix: str, key: str | None,
+    original_name: str, suffix: str, key: str | None, retain_source: bool = True,
 ) -> DocumentUploadResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
@@ -2732,6 +2883,10 @@ def _schedule_upload(
                 created_at=created_doc.get("created_at") or _utc_now(),
             )
 
+        _process_uploaded_document(
+            client=client, tmp_path=tmp_path, device_uuid=device_uuid, doc_id=doc_id,
+            suffix=suffix, retain_source=retain_source,
+        )
         created_at = _utc_now_iso()
         is_markdown_upload = suffix in _MARKDOWN_UPLOAD_SUFFIXES
         task_payload = {
@@ -2817,17 +2972,9 @@ def _get_document_sync(doc_id: UUID, device_uuid: str) -> DocumentItem:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         try:
-            result = (
-                client.table("documents")
-                .select(
-                    "id, device_uuid, title, raw_content, source_url, created_at, updated_at, "
-                    "document_type, parse_status, quality_status, quality_reason, "
-                    "quality_reason_code, source_file_name, image_assets"
-                )
-                .eq("id", str(doc_id))
-                .eq("device_uuid", device_uuid)
-                .limit(1)
-                .execute()
+            result = _select_with_source_columns(
+                lambda fields: _fetch_document(client, device_uuid, doc_id, fields),
+                _DOCUMENT_FIELDS.format(content="raw_content"),
             )
         except Exception as exc:
             if not _has_missing_document_parse_columns(exc):

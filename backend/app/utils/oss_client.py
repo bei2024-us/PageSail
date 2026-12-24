@@ -2,12 +2,54 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import oss2
 
 from app.core.config import settings
+
+
+_ALLOWED_SOURCE_EXTENSIONS = frozenset({
+    ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".doc", ".docx", ".ppt", ".pptx", ".txt", ".md",
+})
+
+
+def is_oss_configured() -> bool:
+    return bool(settings.oss_access_key_id and settings.oss_access_key_secret
+                and settings.oss_bucket and settings.oss_endpoint)
+
+
+def build_source_original_object_key(device_uuid: str, doc_id: str, extension: str) -> str:
+    ext = extension.strip().lower()
+    if not ext.startswith("."):
+        ext = "." + ext
+    if ext not in _ALLOWED_SOURCE_EXTENSIONS:
+        raise ValueError("Unsupported source extension")
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", part) for part in (device_uuid, doc_id)):
+        raise ValueError("Invalid source identifier")
+    return f"sources/{device_uuid}/{doc_id}{ext}"
+
+
+def is_valid_source_object_key_for_device(object_key: str, device_uuid: str) -> bool:
+    pattern = r"^sources/" + re.escape(str(device_uuid)) + r"/[A-Za-z0-9_-]+\.[a-z0-9]{1,8}$"
+    return bool(object_key and ".." not in object_key and re.fullmatch(pattern, object_key))
+
+
+def upload_source_original(local_path: str | Path, *, device_uuid: str, doc_id: str, extension: str) -> str:
+    object_key = build_source_original_object_key(device_uuid, doc_id, extension)
+    with Path(local_path).open("rb") as file_obj:
+        result = _bucket().put_object(object_key, file_obj)
+    if result.status >= 300:
+        raise RuntimeError(f"OSS upload failed with status code: {result.status}")
+    return object_key
+
+
+def sign_source_url(object_key: str, device_uuid: str, *, expires_sec: int = 900) -> str:
+    if not is_valid_source_object_key_for_device(object_key, device_uuid):
+        raise PermissionError("Invalid source key for this device")
+    return _bucket().sign_url("GET", object_key, max(60, min(int(expires_sec), 3600)), slash_safe=True)
 
 
 def _normalized_endpoint() -> str:
@@ -70,7 +112,6 @@ def playback_url(url: str, device_uuid: str) -> str:
     key = unquote(parsed.path.lstrip("/"))
     if not key.startswith("podcasts/"):
         return url
-    import re
     if not re.fullmatch(r"podcasts/" + re.escape(str(device_uuid)) + r"/[A-Za-z0-9_-]+\.(?:wav|mp3)", key):
         raise PermissionError("Audio belongs to another device or is not a podcast object")
     return _bucket().sign_url("GET", key, 900, slash_safe=True)

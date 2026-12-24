@@ -1,6 +1,7 @@
 """Pydantic schemas for document APIs."""
 
 from datetime import datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, HttpUrl
@@ -79,6 +80,38 @@ class DocumentItem(BaseModel):
     quality_reason_code: str | None = None
     source_file_name: str | None = None
     image_assets: list[dict] | None = None
+    has_source_original: bool = False
+    source_mime_type: str | None = None
+    source_sha256: str | None = None
+    parser_provider: str | None = None
+    structured_blocks_meta: list[dict[str, Any]] | None = None
+
+
+class DocumentSourceUrlResponse(BaseModel):
+    doc_id: str
+    signed_url: str
+    expires_in_sec: int
+    mime_type: str | None = None
+    file_name: str | None = None
+
+
+class DocumentDuplicateCheckRequest(BaseModel):
+    source_sha256: str | None = Field(default=None, max_length=128)
+    file_name: str | None = Field(default=None, max_length=255)
+
+
+class DocumentDuplicateMatch(BaseModel):
+    doc_id: str
+    title: str
+    file_name: str | None = None
+    match_kind: Literal["exact_hash", "same_name_different_content"]
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class DocumentDuplicateCheckResponse(BaseModel):
+    exact_matches: list[DocumentDuplicateMatch]
+    name_matches: list[DocumentDuplicateMatch]
 
 
 class DocumentUploadResponse(BaseModel):

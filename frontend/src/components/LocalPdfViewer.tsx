@@ -20,6 +20,7 @@ export type LocalPdfViewerProps = {
   source: LocalPdfSource | null;
   fileName?: string;
   initialPage?: number;
+  targetPage?: number | null;
   dark?: boolean;
   className?: string;
   onPageChange?: (pageNumber: number, pageCount: number) => void;
@@ -31,6 +32,7 @@ export function LocalPdfViewer({
   source,
   fileName,
   initialPage = 1,
+  targetPage = null,
   dark = false,
   className = '',
   onPageChange,
@@ -119,8 +121,14 @@ export function LocalPdfViewer({
 
     cleanupPrevious();
     setIsLoading(true);
+    const loadController = new AbortController();
 
-    void openLocalPdfDocument(source, { fileName, initialPage, initialScale: scale })
+    void openLocalPdfDocument(source, {
+      fileName,
+      initialPage,
+      initialScale: scale,
+      signal: loadController.signal,
+    })
       .then(({ session, pdfDocument }) => {
         if (disposed) {
           void session.destroy();
@@ -136,7 +144,7 @@ export function LocalPdfViewer({
         onPageChangeRef.current?.(snapshot.currentPage, snapshot.pageCount);
       })
       .catch((error) => {
-        if (disposed) return;
+        if (disposed || (error instanceof DOMException && error.name === 'AbortError')) return;
         const message =
           error instanceof Error && error.message
             ? `无法打开此 PDF：${error.message}`
@@ -153,10 +161,22 @@ export function LocalPdfViewer({
 
     return () => {
       disposed = true;
+      loadController.abort();
       cancelActiveRender();
       cleanupPrevious();
     };
   }, [source, fileName]);
+
+  useEffect(() => {
+    if (!targetPage || pageCount <= 0) return;
+    const clamped = clampPdfPage(targetPage, pageCount);
+    if (clamped !== currentPage) {
+      setCurrentPage(clamped);
+      setPageInput(String(clamped));
+      sessionRef.current?.goToPage(clamped);
+      onPageChangeRef.current?.(clamped, pageCount);
+    }
+  }, [targetPage, pageCount]);
 
   useEffect(() => {
     const session = sessionRef.current;

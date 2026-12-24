@@ -8,6 +8,15 @@ export type ImageAssetItem = {
   bbox?: unknown;
 };
 
+export type StructuredBlockMetaItem = {
+  block_id?: string | null;
+  block_type?: string | null;
+  page_index?: number | null;
+  bbox?: number[] | null;
+  text_excerpt?: string | null;
+  heading_path?: string | null;
+};
+
 export type DocumentItem = {
   id: string;
   device_uuid: string;
@@ -26,6 +35,11 @@ export type DocumentItem = {
   rag_status?: string | null;
   source_file_name?: string | null;
   image_assets?: ImageAssetItem[] | null;
+  has_source_original?: boolean;
+  source_mime_type?: string | null;
+  source_sha256?: string | null;
+  parser_provider?: string | null;
+  structured_blocks_meta?: StructuredBlockMetaItem[] | null;
 };
 
 export type UploadDocumentResponse = {

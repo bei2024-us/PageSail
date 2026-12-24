@@ -349,6 +349,7 @@ export async function openLocalPdfDocument(
     initialPage?: number;
     initialScale?: number;
     baseUrl?: string;
+    signal?: AbortSignal;
   },
 ): Promise<OpenLocalPdfResult> {
   const [pdfjs, workerModule] = await Promise.all([
@@ -369,12 +370,29 @@ export async function openLocalPdfDocument(
 
   const initOptions = buildLocalPdfDocumentOptions(source, effectiveBaseUrl);
   const loadingTask = pdfjs.getDocument(initOptions);
-  const pdfDocument = await loadingTask.promise;
-  const session = createLocalPdfSession(pdfDocument, {
-    fileName: options?.fileName,
-    initialPage: options?.initialPage,
-    initialScale: options?.initialScale,
-  });
-
-  return { session, pdfDocument };
+  const signal = options?.signal;
+  // M1: destroy in-flight PDFDocumentLoadingTask when caller unmounts or switches source.
+  const handleAbort = () => {
+    void Promise.resolve(loadingTask.destroy()).catch(() => {});
+  };
+  if (signal?.aborted) {
+    handleAbort();
+    throw new DOMException('PDF load aborted', 'AbortError');
+  }
+  signal?.addEventListener('abort', handleAbort, { once: true });
+  try {
+    const pdfDocument = await loadingTask.promise;
+    if (signal?.aborted) {
+      handleAbort();
+      throw new DOMException('PDF load aborted', 'AbortError');
+    }
+    const session = createLocalPdfSession(pdfDocument, {
+      fileName: options?.fileName,
+      initialPage: options?.initialPage,
+      initialScale: options?.initialScale,
+    });
+    return { session, pdfDocument };
+  } finally {
+    signal?.removeEventListener('abort', handleAbort);
+  }
 }

@@ -202,12 +202,23 @@ const writeWebRecords = async (records: WebStoredReadLaterRecord[]): Promise<voi
   await putIndexedDbJsonRecord(buildWebReadLaterKey(), records);
 };
 
+// M8: encode '#' and '?' in native file paths before Capacitor converts them to URLs,
+// so filenames such as "lecture#1.pdf" are never truncated as URL fragments.
+export function encodeNativePathSegments(filePath: string): string {
+  return filePath.replace(/#/g, '%23').replace(/\?/g, '%3F');
+}
+
+export function convertNativeFileSrc(filePath: string): string {
+  const encodedPath = encodeNativePathSegments(filePath);
+  return Capacitor.convertFileSrc(encodedPath);
+}
+
 export function createSessionFromNativeHandle(
   handle: TempViewFileHandle | ReadLaterInboxItem,
   openMode: TempReadingOpenMode,
 ): TempReadingSession {
   const id = 'sessionId' in handle ? handle.sessionId : handle.id;
-  const convertedUrl = Capacitor.convertFileSrc(handle.filePath);
+  const convertedUrl = convertNativeFileSrc(handle.filePath);
   return {
     sessionId: id,
     openMode,
