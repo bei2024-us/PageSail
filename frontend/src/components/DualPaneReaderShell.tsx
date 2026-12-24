@@ -1,0 +1,181 @@
+import { useEffect, useState } from 'react';
+import { Columns2, FileText, Loader2, X } from 'lucide-react';
+import { cn } from '../lib/utils';
+import { fetchDocumentSourceUrl } from '../api/documentSource';
+import type { LocalPdfSource } from '../lib/localPdfSession';
+import type { ReaderLayoutMode } from '../lib/dualPaneMapping';
+import { LocalPdfViewer } from './LocalPdfViewer';
+
+type Props = {
+  docId: string;
+  fileName?: string;
+  layoutMode: ReaderLayoutMode;
+  onLayoutModeChange: (mode: ReaderLayoutMode) => void;
+  targetPage: number | null;
+  isDarkMode: boolean;
+  children: React.ReactNode;
+};
+
+export function DualPaneModeToggle({
+  layoutMode,
+  onLayoutModeChange,
+  isDarkMode,
+}: {
+  layoutMode: ReaderLayoutMode;
+  onLayoutModeChange: (mode: ReaderLayoutMode) => void;
+  isDarkMode: boolean;
+}) {
+  const buttonClass = (active: boolean) =>
+    cn(
+      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+      active
+        ? isDarkMode
+          ? 'bg-[#332840] text-[#D6BCFA] shadow-sm'
+          : 'bg-white text-[#6B46C1] shadow-sm'
+        : isDarkMode
+          ? 'text-gray-400 hover:text-gray-200'
+          : 'text-gray-500 hover:text-gray-700',
+    );
+
+  return (
+    <div
+      role="group"
+      aria-label="原页对照视图"
+      className={cn(
+        'inline-flex items-center rounded-full border p-0.5 text-[11px]',
+        isDarkMode ? 'border-white/10 bg-white/5' : 'border-black/8 bg-black/[0.04]',
+      )}
+    >
+      <button
+        type="button"
+        aria-pressed={layoutMode === 'markdown'}
+        onClick={() => onLayoutModeChange('markdown')}
+        className={buttonClass(layoutMode === 'markdown')}
+      >
+        精读
+      </button>
+      <button
+        type="button"
+        aria-pressed={layoutMode === 'split'}
+        onClick={() => onLayoutModeChange('split')}
+        className={cn('hidden lg:inline-flex', buttonClass(layoutMode === 'split'))}
+      >
+        <Columns2 className="h-3 w-3" />
+        双栏
+      </button>
+      <button
+        type="button"
+        aria-pressed={layoutMode === 'original_pdf'}
+        onClick={() => onLayoutModeChange('original_pdf')}
+        className={buttonClass(layoutMode === 'original_pdf')}
+      >
+        <FileText className="h-3 w-3" />
+        原页
+      </button>
+    </div>
+  );
+}
+
+export function DualPaneReaderShell({
+  docId,
+  fileName,
+  layoutMode,
+  onLayoutModeChange,
+  targetPage,
+  isDarkMode,
+  children,
+}: Props) {
+  const [source, setSource] = useState<LocalPdfSource | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setSource(null);
+    setError('');
+    setLoading(false);
+  }, [docId]);
+
+  useEffect(() => {
+    if (layoutMode === 'markdown' || source || loading) return;
+    let active = true;
+    setLoading(true);
+    setError('');
+    void fetchDocumentSourceUrl(docId)
+      .then((res) => {
+        if (!active) return;
+        setSource({ url: res.signed_url });
+      })
+      .catch(() => {
+        if (!active) return;
+        setError('未能获取原件签名地址，可能尚未留存原件或网络不可用。');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [docId, layoutMode, source, loading]);
+
+  if (layoutMode === 'markdown') {
+    return <>{children}</>;
+  }
+
+  const pdfPane = (
+    <div
+      className={cn(
+        'relative flex h-full min-h-[60vh] flex-col overflow-hidden rounded-2xl border',
+        isDarkMode ? 'border-white/10 bg-[#151518]' : 'border-black/10 bg-white',
+      )}
+    >
+      <div
+        className={cn(
+          'flex items-center justify-between border-b px-3 py-2 text-xs',
+          isDarkMode ? 'border-white/10 text-gray-300' : 'border-black/8 text-gray-600',
+        )}
+      >
+        <span className="truncate font-medium">
+          原页 PDF{fileName ? ` · ${fileName}` : ''}
+          {targetPage ? `（定位第 ${targetPage} 页）` : '（当前段无可靠页码映射）'}
+        </span>
+        <button
+          type="button"
+          aria-label="返回精读视图"
+          onClick={() => onLayoutModeChange('markdown')}
+          className="rounded-full p-1 opacity-70 hover:opacity-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {loading ? (
+          <div className="flex h-full min-h-[240px] items-center justify-center gap-2 text-xs opacity-70">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            正在获取原件短期签名地址…
+          </div>
+        ) : error ? (
+          <p className="p-4 text-xs text-amber-600 dark:text-amber-300">{error}</p>
+        ) : (
+          <LocalPdfViewer
+            source={source}
+            fileName={fileName}
+            targetPage={targetPage}
+            dark={isDarkMode}
+            className="h-full"
+          />
+        )}
+      </div>
+    </div>
+  );
+
+  if (layoutMode === 'original_pdf') {
+    return <div className="mx-auto h-[calc(100vh-5rem)] max-w-5xl px-4 pb-6 pt-20">{pdfPane}</div>;
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-4 px-3 lg:grid-cols-2 lg:items-start">
+      <div className="min-w-0">{children}</div>
+      <aside className="sticky top-20 h-[calc(100vh-6rem)] min-w-0">{pdfPane}</aside>
+    </div>
+  );
+}

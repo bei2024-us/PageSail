@@ -4,6 +4,12 @@ import { Ellipsis as ReaderMore, ChevronDown as ExpandIdeas } from 'lucide-react
 import { Fragment } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
 import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
+import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
+import {
+  hasOriginalPdfSource,
+  resolvePageNumberForParagraph,
+  type ReaderLayoutMode,
+} from '../lib/dualPaneMapping';
 import { SkyModeWhisperCard } from '../components/SkyModeWhisperCard';
 import { ReaderQaControls, ReaderQaMetaBadges } from '../components/ReaderQaControls';
 import { loadFiling, type Filing } from '../lib/folders';
@@ -1373,6 +1379,7 @@ export default function Reader({
   const [readingModePref, setReadingModePref] = useState<ReadingMode>(() =>
     loadReadingModePreference(getOrCreateDeviceUUID()),
   );
+  const [layoutMode, setLayoutMode] = useState<ReaderLayoutMode>('markdown');
   const [dismissedSkyKeys, setDismissedSkyKeys] = useState<Set<string>>(() => new Set());
   const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
   const effectiveOpenMode: OpenMode = 'library';
@@ -1408,6 +1415,7 @@ export default function Reader({
   useEffect(() => {
     setCheckingPodcast(false);
     setPodcastModalOpen(false);
+    setLayoutMode('markdown');
     return () => {
       podcastLookup.current?.abort();
       podcastLookup.current = null;
@@ -3947,6 +3955,13 @@ export default function Reader({
         <span className={`text-sm font-medium truncate max-w-[200px] ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>{readingTitle}</span>
         
         <div className="relative flex shrink-0 items-center gap-1">
+          {hasOriginalPdfSource(currentReadingDocument) && (
+            <DualPaneModeToggle
+              layoutMode={layoutMode}
+              onLayoutModeChange={setLayoutMode}
+              isDarkMode={isDarkMode}
+            />
+          )}
           <ReaderModeToolbar
             mode={effectiveReadingMode}
             lockedImmersive={effectiveOpenMode !== 'library'}
@@ -4136,6 +4151,17 @@ export default function Reader({
 
       {/* Content */}
       <div ref={readerColumn} className="reader-column" data-panel={columnPanel}>
+      <DualPaneReaderShell
+        docId={currentReadingDocument?.id || ''}
+        fileName={currentReadingDocument?.source_file_name || undefined}
+        layoutMode={hasOriginalPdfSource(currentReadingDocument) && currentReadingDocument?.id ? layoutMode : 'markdown'}
+        onLayoutModeChange={setLayoutMode}
+        targetPage={resolvePageNumberForParagraph(
+          activeParagraphText || '',
+          currentReadingDocument?.structured_blocks_meta,
+        )}
+        isDarkMode={isDarkMode}
+      >
       <main
         className={`pt-24 pb-32 px-6 ${resolveReadingWidthClass(readingPreferences.readingWidth)} mx-auto`}
         style={{ fontSize: `${fontSize}px` }}
@@ -4294,6 +4320,7 @@ export default function Reader({
           ) : null}
         </div> : null}
       </main>
+      </DualPaneReaderShell>
       </div>
       <div aria-hidden="true" className="reader-bottom-fade" />
 

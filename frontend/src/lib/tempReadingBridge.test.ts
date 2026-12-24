@@ -39,6 +39,7 @@ android.PluginHeaders = [{
 }];
 const {
   buildStandaloneExcerptInput,
+  encodeNativePathSegments,
   getActiveTempReadingOpenMode,
   isNonLibrarySessionActive,
   setActiveTempReadingOpenMode,
@@ -299,4 +300,15 @@ test('连续替换临时阅读与稍后处理只在退出时恢复一次自动�
     unsubscribe();
     setActiveTempReadingOpenMode('library');
   }
+});
+
+test('encodeNativePathSegments 对 # 与 ? 编码防止原生路径被截断 (M8)', () => {
+  assert.equal(
+    encodeNativePathSegments('/data/user/0/com.readverse.app/cache/temp-view/s1/lecture#1?v=2.pdf'),
+    '/data/user/0/com.readverse.app/cache/temp-view/s1/lecture%231%3Fv=2.pdf',
+  );
+  assert.equal(
+    encodeNativePathSegments('/data/user/0/com.readverse.app/cache/temp-view/s1/normal.pdf'),
+    '/data/user/0/com.readverse.app/cache/temp-view/s1/normal.pdf',
+  );
 });

@@ -462,6 +462,18 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
               : message}
         </p>
 
+        {/* M7: offer system file picker recovery on late URI/copy failures too. */}
+        {!saved && !busy && Boolean(message) && token && (
+          <button
+            type="button"
+            onClick={() => filePickerRef.current?.click()}
+            className={secondary}
+          >
+            <FolderOpen size={17} />
+            从系统文件选择器打开
+          </button>
+        )}
+
         {saved && savedMode === 'read_later' && (
           <div className="space-y-2">
             <button

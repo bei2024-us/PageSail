@@ -40,6 +40,26 @@ def enqueue_pending_object_deletion_from_public_url(
     if not object_key:
         return False
 
+    return _enqueue_deletion(client=client, device_uuid=device_uuid, object_url=object_url,
+                             object_key=object_key, allowed_prefix=allowed_prefix,
+                             source_type=source_type, source_id=source_id, last_error=last_error)
+
+
+def enqueue_pending_object_deletion_from_key(
+    *, client, device_uuid: str, object_key: str, allowed_prefix: str,
+    source_type: str, source_id: str, last_error: Exception | str | None = None,
+) -> bool:
+    if not object_key or not allowed_prefix or ".." in object_key or not object_key.startswith(allowed_prefix):
+        return False
+    return _enqueue_deletion(client=client, device_uuid=device_uuid, object_url="",
+                             object_key=object_key, allowed_prefix=allowed_prefix,
+                             source_type=source_type, source_id=source_id, last_error=last_error)
+
+
+def _enqueue_deletion(
+    *, client, device_uuid: str, object_url: str, object_key: str, allowed_prefix: str,
+    source_type: str, source_id: str, last_error: Exception | str | None,
+) -> bool:
     now = _utc_now_iso()
     payload = {
         "device_uuid": device_uuid,
