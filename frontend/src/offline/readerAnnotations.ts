@@ -5,6 +5,15 @@ export const MAX_ANNOTATIONS_PER_DOC = 200;
 
 export type ReaderAnnotationKind = 'highlight' | 'note' | 'qa_excerpt' | 'recall';
 
+export const UNARCHIVED_SOURCE_LABEL = '原件未保存';
+
+export type SourceProvenance = {
+  fileName?: string;
+  pageIndex?: number | null;
+  section?: string;
+  contentHash?: string;
+};
+
 export type ReaderAnnotation = {
   id: string;
   docId: string;
@@ -16,6 +25,8 @@ export type ReaderAnnotation = {
   sourceTitle?: string;
   via?: string;
   originalIdea?: string;
+  sourceUnarchived?: boolean;
+  sourceProvenance?: SourceProvenance;
   selectedText: string;
   note: string;
   question: string;
@@ -29,12 +40,66 @@ type ReaderAnnotationState = {
 
 const ANNOTATION_KINDS: ReaderAnnotationKind[] = ['highlight', 'note', 'qa_excerpt', 'recall'];
 const MAX_TEXT_CHARS = 600;
+const MAX_HASH_CHARS = 128;
 
 const buildScopedKey = (): string => `${READER_ANNOTATIONS_KEY}:${getOrCreateDeviceUUID()}`;
 
 const clampText = (value: unknown): string =>
   // 按码点截断（Array.from 拆码点），避免在 MAX_TEXT_CHARS 边界切断 emoji 等代理对产生半个乱码字符。
   typeof value === 'string' ? Array.from(value.trim()).slice(0, MAX_TEXT_CHARS).join('') : '';
+
+const normalizeSourceProvenance = (value: unknown): SourceProvenance | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const candidate = value as Partial<SourceProvenance>;
+  const provenance: SourceProvenance = {};
+  let hasField = false;
+
+  const fileName = clampText(candidate.fileName);
+  if (fileName) {
+    provenance.fileName = fileName;
+    hasField = true;
+  }
+
+  if (candidate.pageIndex === null) {
+    provenance.pageIndex = null;
+    hasField = true;
+  } else if (typeof candidate.pageIndex === 'number' && Number.isFinite(candidate.pageIndex) && candidate.pageIndex >= 0) {
+    provenance.pageIndex = Math.floor(candidate.pageIndex);
+    hasField = true;
+  }
+
+  const section = clampText(candidate.section);
+  if (section) {
+    provenance.section = section;
+    hasField = true;
+  }
+
+  if (typeof candidate.contentHash === 'string') {
+    const contentHash = candidate.contentHash.trim().slice(0, MAX_HASH_CHARS);
+    if (contentHash) {
+      provenance.contentHash = contentHash;
+      hasField = true;
+    }
+  }
+
+  return hasField ? provenance : undefined;
+};
+
+export const isUnarchivedAnnotation = (
+  annotation: Pick<ReaderAnnotation, 'sourceUnarchived'>,
+): boolean => annotation.sourceUnarchived === true;
+
+export const formatAnnotationSourceLabel = (
+  annotation: ReaderAnnotation,
+  titles?: ReadonlyMap<string, string>,
+): string => {
+  if (isUnarchivedAnnotation(annotation)) {
+    return UNARCHIVED_SOURCE_LABEL;
+  }
+  return titles?.get(annotation.docId) || '';
+};
 
 const normalizeAnnotation = (value: unknown): ReaderAnnotation | null => {
   if (!value || typeof value !== 'object') {
@@ -44,16 +109,19 @@ const normalizeAnnotation = (value: unknown): ReaderAnnotation | null => {
   if (typeof candidate.id !== 'string' || !candidate.id) {
     return null;
   }
-  if (typeof candidate.docId !== 'string' || !candidate.docId) {
+  const sourceUnarchived = candidate.sourceUnarchived === true;
+  const docId = typeof candidate.docId === 'string' ? candidate.docId : '';
+  if (!sourceUnarchived && !docId) {
     return null;
   }
   if (!ANNOTATION_KINDS.includes(candidate.kind as ReaderAnnotationKind)) {
     return null;
   }
+  const sourceProvenance = normalizeSourceProvenance(candidate.sourceProvenance);
   const paragraphIndex = Number(candidate.paragraphIndex);
   return {
     id: candidate.id,
-    docId: candidate.docId,
+    docId,
     paragraphId: typeof candidate.paragraphId === 'string' && candidate.paragraphId.trim()
       ? candidate.paragraphId.trim()
       : null,
@@ -68,29 +136,34 @@ const normalizeAnnotation = (value: unknown): ReaderAnnotation | null => {
       via: clampText(candidate.via),
       originalIdea: clampText(candidate.originalIdea),
     } : {}),
+    ...(sourceUnarchived ? { sourceUnarchived: true } : {}),
+    ...(sourceProvenance ? { sourceProvenance } : {}),
     question: clampText(candidate.question),
     createdAt:
       typeof candidate.createdAt === 'string' ? candidate.createdAt : new Date(0).toISOString(),
   };
 };
 
-// 解析缓存：以 localStorage 原始字符串为键。getItem 很廉价，命中即跳过昂贵的
-// JSON.parse + 逐条 normalize；raw 一旦变化（含另一标签页改写）键不匹配会自动失效，
+// 解析缓存：以 scoped key + localStorage 原始字符串为键。getItem 很廉价，命中即跳过昂贵的
+// JSON.parse + 逐条 normalize；key 或 raw 一旦变化（含切设备/另一标签页改写）键不匹配会自动失效，
 // 故无需监听 storage 事件，天然跨标签页安全（与 WF-Q4 不冲突）。
-let annotationParseCache: { raw: string; state: ReaderAnnotationState } | null = null;
+let annotationParseCache: { key: string; raw: string; state: ReaderAnnotationState } | null = null;
 
 const readState = (): ReaderAnnotationState => {
   const deviceUuid = getOrCreateDeviceUUID();
+  const key = buildScopedKey();
   if (typeof window === 'undefined' || !window.localStorage) {
     return { deviceUuid, annotations: [] };
   }
   try {
-    const raw = window.localStorage.getItem(buildScopedKey());
+    const raw = window.localStorage.getItem(key);
     if (!raw) {
-      annotationParseCache = null;
+      if (annotationParseCache?.key === key) {
+        annotationParseCache = null;
+      }
       return { deviceUuid, annotations: [] };
     }
-    if (annotationParseCache && annotationParseCache.raw === raw) {
+    if (annotationParseCache && annotationParseCache.key === key && annotationParseCache.raw === raw) {
       return annotationParseCache.state;
     }
     const parsed = JSON.parse(raw) as Partial<ReaderAnnotationState>;
@@ -103,10 +176,12 @@ const readState = (): ReaderAnnotationState => {
       deviceUuid: parsed.deviceUuid || deviceUuid,
       annotations,
     };
-    annotationParseCache = { raw, state };
+    annotationParseCache = { key, raw, state };
     return state;
   } catch {
-    annotationParseCache = null;
+    if (annotationParseCache?.key === key) {
+      annotationParseCache = null;
+    }
     return { deviceUuid, annotations: [] };
   }
 };
@@ -115,11 +190,12 @@ const writeState = (state: ReaderAnnotationState): boolean => {
   if (typeof window === 'undefined' || !window.localStorage) {
     return false;
   }
+  const key = buildScopedKey();
   try {
     const raw = JSON.stringify(state);
-    window.localStorage.setItem(buildScopedKey(), raw);
-    // 写时增量更新缓存：raw 与 state 同步，后续读直接命中、无需重解析。
-    annotationParseCache = { raw, state };
+    window.localStorage.setItem(key, raw);
+    // 写时增量更新缓存：key/raw 与 state 同步，后续读直接命中、无需重解析。
+    annotationParseCache = { key, raw, state };
     return true;
   } catch {
     // 存储满 / 隐私模式：写入失败时返回 false，由调用方据此提示用户，不再静默吞掉。
@@ -136,7 +212,7 @@ const generateAnnotationId = (): string => {
 };
 
 export const addReaderAnnotation = (input: {
-  docId: string;
+  docId?: string;
   paragraphId?: string | null;
   paragraphIndex: number;
   paragraphPreview?: string;
@@ -144,16 +220,21 @@ export const addReaderAnnotation = (input: {
   sourceDocId?: string;
   sourceTitle?: string;
   via?: string;
+  sourceUnarchived?: boolean;
+  sourceProvenance?: SourceProvenance;
   selectedText?: string;
   note?: string;
   question?: string;
 }): ReaderAnnotation | null => {
-  if (!input.docId) {
+  const sourceUnarchived = input.sourceUnarchived === true;
+  const docId = typeof input.docId === 'string' ? input.docId : '';
+  if (!sourceUnarchived && !docId) {
     return null;
   }
+  const sourceProvenance = normalizeSourceProvenance(input.sourceProvenance);
   const annotation: ReaderAnnotation = {
     id: generateAnnotationId(),
-    docId: input.docId,
+    docId,
     paragraphId: input.paragraphId?.trim() || null,
     paragraphIndex: Math.max(0, Math.floor(input.paragraphIndex)),
     paragraphPreview: clampText(input.paragraphPreview),
@@ -165,6 +246,8 @@ export const addReaderAnnotation = (input: {
       sourceTitle: clampText(input.sourceTitle),
       via: clampText(input.via),
     } : {}),
+    ...(sourceUnarchived ? { sourceUnarchived: true } : {}),
+    ...(sourceProvenance ? { sourceProvenance } : {}),
     question: clampText(input.question),
     createdAt: new Date().toISOString(),
   };
@@ -180,8 +263,10 @@ export const addReaderAnnotation = (input: {
     return null;
   }
   const state = readState();
-  const sameDocCount = state.annotations.filter((item) => item.docId === input.docId).length;
-  if (sameDocCount >= MAX_ANNOTATIONS_PER_DOC) {
+  const sameBucketCount = sourceUnarchived
+    ? state.annotations.filter((item) => item.sourceUnarchived === true).length
+    : state.annotations.filter((item) => !item.sourceUnarchived && item.docId === docId).length;
+  if (sameBucketCount >= MAX_ANNOTATIONS_PER_DOC) {
     return null;
   }
   const persisted = writeState({
@@ -194,10 +279,19 @@ export const addReaderAnnotation = (input: {
 export const incomingRecalls = (docId: string) =>
   readState().annotations.filter(item => item.kind === 'recall' && item.sourceDocId === docId);
 
-export const listReaderAnnotationsByDoc = (docId: string): ReaderAnnotation[] =>
-  readState()
-    .annotations.filter((item) => item.docId === docId)
+export const listReaderAnnotationsByDoc = (docId: string): ReaderAnnotation[] => {
+  if (!docId) {
+    return [];
+  }
+  return readState()
+    .annotations.filter((item) => !item.sourceUnarchived && item.docId === docId)
     .sort((a, b) => a.paragraphIndex - b.paragraphIndex || a.createdAt.localeCompare(b.createdAt));
+};
+
+export const listStandaloneExcerpts = (): ReaderAnnotation[] =>
+  readState()
+    .annotations.filter((item) => item.sourceUnarchived === true)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
 export const removeReaderAnnotation = (annotationId: string): void => {
   const state = readState();
@@ -208,23 +302,33 @@ export const removeReaderAnnotation = (annotationId: string): void => {
 };
 
 export const removeReaderAnnotationsByDoc = (docId: string): void => {
+  if (!docId) {
+    return;
+  }
   const state = readState();
   writeState({
     deviceUuid: state.deviceUuid,
-    annotations: state.annotations.filter((item) => item.docId !== docId),
+    annotations: state.annotations.filter((item) => item.sourceUnarchived === true || item.docId !== docId),
   });
 };
 
 export const countReaderAnnotations = (docId?: string): number => {
   const annotations = readState().annotations;
-  if (!docId) {
+  if (docId === undefined) {
     return annotations.length;
   }
-  return annotations.filter((item) => item.docId === docId).length;
+  if (!docId) {
+    return 0;
+  }
+  return annotations.filter((item) => !item.sourceUnarchived && item.docId === docId).length;
 };
 
 export const isReaderAnnotationLimitReached = (docId: string): boolean =>
   countReaderAnnotations(docId) >= MAX_ANNOTATIONS_PER_DOC;
+
+export const __clearReaderAnnotationsCacheForTests = (): void => {
+  annotationParseCache = null;
+};
 
 export const __resetReaderAnnotationsForTests = (): void => {
   annotationParseCache = null;
@@ -234,10 +338,11 @@ export const __resetReaderAnnotationsForTests = (): void => {
   window.localStorage.removeItem(buildScopedKey());
 };
 
-/** Return only records whose originating document is visible on this device. */
+/** Return visible shelf memories plus standalone excerpts whose source was not archived. */
 export const listReadingMemories = (visible: Set<string>) =>
-  readState().annotations.filter(item => visible.has(item.docId) &&
-    (item.kind === 'recall' || item.kind === 'qa_excerpt'))
+  readState().annotations.filter(item =>
+    item.sourceUnarchived === true ||
+    (visible.has(item.docId) && (item.kind === 'recall' || item.kind === 'qa_excerpt')))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
 export function attachMemorySource(id: string, source: {docId:string; title:string; excerpt:string}) {

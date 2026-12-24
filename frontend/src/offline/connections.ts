@@ -34,8 +34,109 @@ function sharedPhrase(text: string, other: string, terms: string[]) {
   return best.trim();
 }
 
+const ASCII_WORD_CHAR_REGEX = /[a-z0-9]/;
+const MATH_OPERATOR_REGEX = /[+*^<>≤≥≠≈∑∏∫√∂∞÷×±·%]/;
+const MINUS_OPERATOR_REGEX = /(?:^|\s)-(?:\s|\d)|(?:\d)-(?:\d|\s|$)/;
+const DIVISION_OPERATOR_REGEX = /\s\/\s|\d\/\d/;
+const LATEX_MARKER_REGEX = /[\\$]/;
+const GREEK_MATH_REGEX = /[α-ωΑ-ΩΔΣΠ]/;
+const FUNCTION_EXPR_REGEX = /\b[a-zA-Z][a-zA-Z0-9_]?\([^)]+\)/;
+const NUMERIC_LITERAL_REGEX = /^[\d.,\s%eE+-]+$/;
+const CODE_LITERAL_REGEX = /^(?:true|false|null|none|undefined|nan|\[.*\]|\{.*\}|["'].*["'])$/i;
+const COMPARISON_OR_ASSIGN_REGEX = /==|!=|<=|>=|:=|=>/;
+
+export function matchesTermPhrase(normalizedHaystack: string, normalizedNeedle: string): boolean {
+  if (!normalizedHaystack || !normalizedNeedle) {
+    return false;
+  }
+  const startsWithAsciiWord = ASCII_WORD_CHAR_REGEX.test(normalizedNeedle[0] || '');
+  const endsWithAsciiWord = ASCII_WORD_CHAR_REGEX.test(
+    normalizedNeedle[normalizedNeedle.length - 1] || '',
+  );
+  let fromIndex = 0;
+  while (fromIndex <= normalizedHaystack.length - normalizedNeedle.length) {
+    const idx = normalizedHaystack.indexOf(normalizedNeedle, fromIndex);
+    if (idx < 0) {
+      return false;
+    }
+    const endIdx = idx + normalizedNeedle.length;
+    const leftBoundaryOk =
+      !startsWithAsciiWord || idx === 0 || !ASCII_WORD_CHAR_REGEX.test(normalizedHaystack[idx - 1]);
+    const rightBoundaryOk =
+      !endsWithAsciiWord ||
+      endIdx === normalizedHaystack.length ||
+      !ASCII_WORD_CHAR_REGEX.test(normalizedHaystack[endIdx]);
+    if (leftBoundaryOk && rightBoundaryOk) {
+      return true;
+    }
+    fromIndex = idx + 1;
+  }
+  return false;
+}
+
+export function isLikelyMathOrAssignmentEquation(
+  rawLeft: string,
+  rawRight: string,
+  rawLine?: string,
+): boolean {
+  if (rawLine && COMPARISON_OR_ASSIGN_REGEX.test(rawLine)) {
+    return true;
+  }
+  const sides = [rawLeft.trim(), rawRight.trim()];
+  for (const side of sides) {
+    if (!side) {
+      return true;
+    }
+    if (
+      MATH_OPERATOR_REGEX.test(side) ||
+      MINUS_OPERATOR_REGEX.test(side) ||
+      DIVISION_OPERATOR_REGEX.test(side) ||
+      LATEX_MARKER_REGEX.test(side) ||
+      GREEK_MATH_REGEX.test(side) ||
+      FUNCTION_EXPR_REGEX.test(side) ||
+      NUMERIC_LITERAL_REGEX.test(side)
+    ) {
+      return true;
+    }
+  }
+  if (CODE_LITERAL_REGEX.test(sides[1])) {
+    return true;
+  }
+  return false;
+}
+
+export function extractTermAliasPair(line: string): { left: string; right: string } | null {
+  const trimmed = line.trim();
+  if (!trimmed || COMPARISON_OR_ASSIGN_REGEX.test(trimmed)) {
+    return null;
+  }
+  const equalsMatches = trimmed.match(/[=＝]/g);
+  if (!equalsMatches || equalsMatches.length !== 1) {
+    return null;
+  }
+  const pair = trimmed.match(/^([^=＝]+?)\s*[=＝]\s*([^=＝]+)$/);
+  if (!pair) {
+    return null;
+  }
+  const rawLeft = pair[1].trim();
+  const rawRight = pair[2].trim();
+  if (rawLeft.length < 2 || rawLeft.length > 32 || rawRight.length < 2 || rawRight.length > 64) {
+    return null;
+  }
+  if (isLikelyMathOrAssignmentEquation(rawLeft, rawRight, trimmed)) {
+    return null;
+  }
+  const left = normalizeLocalRagText(rawLeft);
+  const right = normalizeLocalRagText(rawRight);
+  if (left.length < 2 || right.length < 2 || left === right) {
+    return null;
+  }
+  return { left, right };
+}
+
 export function buildConnections(docs: DocumentItem[], device: string, current: string) {
   const index = new Map<string, Passage[]>();
+  const passages: Passage[] = [];
   const aliases: { left: string; right: string; via: Passage }[] = [];
   let count = 0;
   // Bound the work performed synchronously when opening a large library.
@@ -47,13 +148,13 @@ export function buildConnections(docs: DocumentItem[], device: string, current: 
       const excerpt = raw.trim().slice(0, 360);
       if (excerpt.length < 8 || /^(?:#|!\[|https?:\/\/)/i.test(excerpt)) continue;
       const passage = { docId: doc.id, title: doc.title, excerpt, normalized: normalizeLocalRagText(excerpt) };
-      const pair = excerpt.match(/^([^=＝]{2,32})\s*[=＝]\s*([^=＝]{2,64})$/);
+      passages.push(passage);
+      const pair = extractTermAliasPair(excerpt);
       if (pair) {
-        const left = normalizeLocalRagText(pair[1]);
-        const right = normalizeLocalRagText(pair[2]);
-        if (left.length >= 2 && right.length >= 2) {
-          aliases.push({ left, right, via: passage }, { left: right, right: left, via: passage });
-        }
+        aliases.push(
+          { left: pair.left, right: pair.right, via: passage },
+          { left: pair.right, right: pair.left, via: passage },
+        );
       }
       for (const term of termsOf(excerpt)) {
         const matches = index.get(term) || [];
@@ -84,11 +185,14 @@ export function buildConnections(docs: DocumentItem[], device: string, current: 
       ranked.push({ ...passage, score: score + (exact ? 5 : 0), reason: '共同线索 · ' + sharedPhrase(text, passage.normalized, rare) });
     }
     // Follow a relation the reader actually stored, never a guessed translation.
+    const seenAliasHits = new Set<string>();
     for (const { left, right, via } of aliases) {
-      if (!text.includes(left)) continue;
-      const term = termsOf(right)[0];
-      for (const passage of index.get(term) || []) {
-        if (passage.docId === via.docId || !passage.normalized.includes(right)) continue;
+      if (!matchesTermPhrase(text, left)) continue;
+      for (const passage of passages) {
+        if (passage.docId === via.docId || !matchesTermPhrase(passage.normalized, right)) continue;
+        const dedupKey = `${left}\0${right}\0${passage.docId}\0${passage.normalized}`;
+        if (seenAliasHits.has(dedupKey)) continue;
+        seenAliasHits.add(dedupKey);
         ranked.push({ ...passage, via, score: 12, reason: left + ' → ' + right });
       }
     }

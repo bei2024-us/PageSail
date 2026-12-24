@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  __clearReaderAnnotationsCacheForTests,
   __resetReaderAnnotationsForTests,
+  UNARCHIVED_SOURCE_LABEL,
   addReaderAnnotation, attachMemorySource, listReadingMemories,
   countReaderAnnotations,
+  formatAnnotationSourceLabel,
   isReaderAnnotationLimitReached,
+  isUnarchivedAnnotation,
   listReaderAnnotationsByDoc,
+  listStandaloneExcerpts,
   removeReaderAnnotation,
   removeReaderAnnotationsByDoc,
 } from './readerAnnotations';
@@ -304,4 +309,86 @@ test('从待查问题补连原文，保留问题和最初的想法，隐藏的�
   assert.equal(linked.note,source.excerpt);
   assert.equal(linked.question,'怎么写？');
   assert.equal(linked.sourceDocId,'two');
+});
+
+test('独立摘录（原件未保存）支持空 docId 与来源元数据，刷新后仍可在 listReadingMemories 查回', () => {
+  const provenance = {
+    fileName: 'teacher-peft-paper.pdf',
+    pageIndex: 3,
+    section: '2.1 Parameter-Efficient Fine-Tuning',
+    contentHash: 'sha256:abc123def456',
+  };
+
+  const highlight = addReaderAnnotation({
+    docId: '',
+    paragraphIndex: 0,
+    kind: 'highlight',
+    sourceUnarchived: true,
+    sourceProvenance: provenance,
+    selectedText: 'PEFT freezes most pretrained parameters.',
+  });
+  const note = addReaderAnnotation({
+    paragraphIndex: 1,
+    kind: 'note',
+    sourceUnarchived: true,
+    sourceProvenance: provenance,
+    selectedText: 'PEFT reduces memory footprint.',
+    note: '核心优势是降低显存开销',
+  });
+  const qa = addReaderAnnotation({
+    docId: '',
+    paragraphIndex: 2,
+    kind: 'qa_excerpt',
+    sourceUnarchived: true,
+    sourceProvenance: { ...provenance, pageIndex: null },
+    question: '为什么不微调全部参数？',
+    note: '仅更新少量适配器参数即可接近全量微调效果。',
+  });
+
+  assert.ok(highlight && note && qa);
+  assert.equal(isUnarchivedAnnotation(highlight), true);
+  assert.equal(highlight.docId, '');
+  assert.deepEqual(highlight.sourceProvenance, provenance);
+  assert.equal(qa.sourceProvenance?.pageIndex, null);
+  assert.equal(formatAnnotationSourceLabel(highlight, new Map()), UNARCHIVED_SOURCE_LABEL);
+  assert.equal(formatAnnotationSourceLabel(highlight, new Map([['', '不应匹配']])), '原件未保存');
+
+  // 模拟关闭/刷新页面：清空内存解析缓存，仅保留 localStorage
+  __clearReaderAnnotationsCacheForTests();
+
+  const memories = listReadingMemories(new Set());
+  assert.equal(memories.length, 3);
+  assert.ok(memories.every((item) => item.sourceUnarchived === true));
+  assert.ok(memories.every((item) => formatAnnotationSourceLabel(item, new Map()) === '原件未保存'));
+
+  const standalone = listStandaloneExcerpts();
+  assert.equal(standalone.length, 3);
+  assert.deepEqual(standalone.find((item) => item.id === highlight.id)?.sourceProvenance, provenance);
+
+  // 普通按文档读取与删除不会混入或误删独立摘录
+  assert.deepEqual(listReaderAnnotationsByDoc(''), []);
+  assert.equal(countReaderAnnotations(''), 0);
+  addReaderAnnotation({ docId: 'doc-1', paragraphIndex: 0, kind: 'note', note: '归档笔记' });
+  removeReaderAnnotationsByDoc('');
+  removeReaderAnnotationsByDoc('doc-1');
+  assert.equal(listStandaloneExcerpts().length, 3);
+  assert.equal(listReaderAnnotationsByDoc('doc-1').length, 0);
+});
+
+test('未标记 sourceUnarchived 的批注仍拒绝空 docId 且不污染旧格式键名', () => {
+  assert.equal(
+    addReaderAnnotation({ docId: '', paragraphIndex: 0, kind: 'highlight', selectedText: 'test' }),
+    null,
+  );
+  const archived = addReaderAnnotation({
+    docId: 'doc-archived',
+    paragraphIndex: 0,
+    kind: 'note',
+    note: '普通归档笔记',
+  });
+  assert.ok(archived);
+  assert.equal('sourceUnarchived' in archived, false);
+  assert.equal('sourceProvenance' in archived, false);
+  assert.equal(isUnarchivedAnnotation(archived), false);
+  assert.equal(formatAnnotationSourceLabel(archived, new Map([['doc-archived', '测试文档']])), '测试文档');
 });
