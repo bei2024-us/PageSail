@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Archive, BookOpen, Check, ChevronRight, ClipboardPaste, Ellipsis, FileText, FolderInput, FolderPlus, History, Inbox, Layers, Link2, Mic, Moon, Network, Plus, Search, Settings2, Sun, Upload, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Archive, BookOpen, Check, ChevronRight, ClipboardPaste, Clock, Ellipsis, FileText, FolderInput, FolderPlus, History, Inbox, Layers, Link2, Mic, Moon, Network, Plus, Search, Settings2, Sun, Upload, X } from 'lucide-react';
 import type { DocumentItem } from '../types/document';
 import type { AppView } from '../lib/navigation';
 import { getOrCreateDeviceUUID } from '../utils/device';
@@ -8,6 +8,7 @@ import { formatReadableDocumentTitle } from '../lib/documentTitle';
 import { getDocumentReadBlockReason, getParseStatusLabel } from '../lib/documentReadiness';
 import { fileItems, loadFiling, nameFolder, removeFolder, type Filing } from '../lib/folders';
 import { useAppStore } from '../store/useAppStore';
+import { dispatchOpenReadLaterInbox } from '../lib/tempReadingBridge';
 import { ExperienceShelf } from './ExperienceShelf';
 import './quiet.css';
 
@@ -196,7 +197,10 @@ export function QuietLibrary({active,docs,loading,dark,open,manage,create,search
         {folder && <button onClick={docs.length?addToFolder:add}>{docs.length?'从已有资料中添加':'先收藏一份资料'}</button>}</div>}
       {list.length>limit && <button onClick={()=>setLimit(limit+40)}>显示更多</button>}
     </div>
-    {home && <button className="q-history" onClick={()=>search(true)}><History size={17}/>联想记录<ChevronRight size={15}/></button>}
+    {home && <div className="flex flex-wrap items-center justify-center gap-4">
+      <button className="q-history" onClick={()=>search(true)}><History size={17}/>联想记录<ChevronRight size={15}/></button>
+      <button className="q-history" onClick={()=>dispatchOpenReadLaterInbox()}><Clock size={17}/>本机收件箱<ChevronRight size={15}/></button>
+    </div>}
     {toast && <div role="status" className="q-toast">{toast}</div>}
     {panel && <dialog ref={dialog} aria-label={panel} onCancel={close} onClick={e=>{if(e.target===e.currentTarget) close();}}>
       <div className="q-panel">
@@ -221,6 +225,7 @@ export function QuietLibrary({active,docs,loading,dark,open,manage,create,search
         </>}
         {panel==='更多' && <>
           <button onClick={action(()=>search(true))}><History/>联想记录</button>
+          <button onClick={action(()=>dispatchOpenReadLaterInbox())}><Clock/>本机收件箱</button>
           <button onClick={action(toggleTheme)}>{dark?<Sun/>:<Moon/>}{dark?'浅色模式':'深色模式'}</button>
           <button onClick={action(()=>navigate('settings'))}><Settings2/>偏好设置</button>
           <button onClick={action(()=>navigate('resources'))}><Layers/>资源管理</button>
