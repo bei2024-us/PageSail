@@ -50,6 +50,9 @@ def reader_qa_stream(
     ensure_uuid(payload.current_doc_id, field="current_doc_id")
     for hit in payload.rag_hits:
         ensure_uuid(hit.doc_id, field="rag_hits[].doc_id")
+    for doc_id in payload.scope_doc_ids or []:
+        if doc_id.strip():
+            ensure_uuid(doc_id.strip(), field="scope_doc_ids[]")
     access = resolve_generative_llm_access(request, device_uuid)
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
@@ -69,6 +72,9 @@ def reader_qa_stream(
                 "sources": source_payload,
                 "used_rag": context.used_rag,
                 "degraded_note": context.degraded_note,
+                "resolved_tier": context.resolved_tier,
+                "resolved_scope": context.resolved_scope,
+                "rcs_screened_count": context.rcs_screened_count,
                 "byok_used": access.byok is not None,
                 "llm_protocol": access.byok.protocol if access.byok else None,
                 "free_quota_remaining": access.free_quota_remaining,

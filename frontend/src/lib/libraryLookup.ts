@@ -600,12 +600,14 @@ export type ShelfSearchCacheKeyParams = {
   terminologyVersion: number;
   vectorStoreVersion: string;
   allowCloud: boolean;
+  docsRevision?: string;
 };
 
 export function buildShelfSearchCacheKey(params: ShelfSearchCacheKeyParams): string {
+  // M4: preserve punctuation differences & document revision in cache key.
   return JSON.stringify([
     params.deviceUuid,
-    normalizeLocalRagText(params.query),
+    params.query.trim().replace(/\s+/g, ' '),
     params.mode,
     params.tab,
     params.scopeKey,
@@ -613,6 +615,7 @@ export function buildShelfSearchCacheKey(params: ShelfSearchCacheKeyParams): str
     params.terminologyVersion,
     params.vectorStoreVersion,
     params.allowCloud ? 1 : 0,
+    params.docsRevision ?? '',
   ]);
 }
 
@@ -721,6 +724,11 @@ export async function runShelfSemanticSearch(
   const scopeKey = scopeMode === 'all' ? 'all' : `folder:${folderId?.trim() || 'inbox'}`;
   const effectiveAllowCloud = mode === 'combined' && allowCloud;
 
+  const docsRevision = scope.scopedDocs
+    .map((doc) => `${doc.id}:${doc.updated_at ?? doc.created_at ?? ''}`)
+    .sort()
+    .join('|');
+
   const cacheKey = buildShelfSearchCacheKey({
     deviceUuid,
     query: trimmedQuery,
@@ -731,6 +739,7 @@ export async function runShelfSemanticSearch(
     terminologyVersion,
     vectorStoreVersion,
     allowCloud: effectiveAllowCloud,
+    docsRevision,
   });
 
   const cached = shelfSearchCache.get(cacheKey);

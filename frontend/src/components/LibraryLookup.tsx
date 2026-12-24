@@ -78,8 +78,6 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
 
   const visible = useMemo(() => docs.filter((d) => d.device_uuid === device), [docs, device]);
   const titles = useMemo(() => new Map(visible.map((d) => [d.id, d.title])), [visible]);
-  const records = useMemo(() => listReadingMemories(new Set(titles.keys())), [titles, revision]);
-  const memories = useMemo(() => matchMemories(records, titles, query), [records, titles, query]);
 
   const folderOptions = useMemo(
     () => [{ id: 'inbox', name: '待整理' }, ...filing.folders],
@@ -90,6 +88,16 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
     () => resolveFolderScope(visible, filing, scopeMode, folderId),
     [visible, filing, scopeMode, folderId],
   );
+
+  const records = useMemo(() => {
+    // M2: apply folder scope strictly to the reading memories panel too.
+    if (scopeMode === 'folder') {
+      const scopedIds = new Set(activeScope.scopedDocs.map((d) => d.id));
+      return listReadingMemories(scopedIds).filter((m) => !isUnarchivedAnnotation(m));
+    }
+    return listReadingMemories(new Set(titles.keys()));
+  }, [activeScope.scopedDocs, scopeMode, titles, revision]);
+  const memories = useMemo(() => matchMemories(records, titles, query), [records, titles, query]);
 
   const instantGroups = useMemo<GroupedDocumentSearchResult[]>(() => {
     if (!query.trim() || tab === '联想记录' || activeScope.isEmptyFolder) return [];
@@ -261,6 +269,11 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
             value={query}
             onChange={(e) => {
               const next = e.target.value;
+              // M3: immediately invalidate any in-flight search from an earlier query.
+              requestSeqRef.current += 1;
+              abortControllerRef.current?.abort();
+              abortControllerRef.current = null;
+              setIsSearching(false);
               setQuery(next);
               if (!next.trim()) {
                 setSubmittedQuery('');

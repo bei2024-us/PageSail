@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from collections.abc import Iterator, Sequence
 import logging
 import re
@@ -10,7 +10,9 @@ import re
 from app.core.byok import ByokLlmConfig
 from app.core.config import settings
 from app.services.byok_llm_client import stream_text_completion
-from app.schemas.reader_qa import RagHitSource, ReaderQaRequest, ReaderQaSource
+from app.schemas.reader_qa import (
+    RagHitSource, ReaderQaRequest, ReaderQaScope, ReaderQaSource, ResolvedReaderQaTier,
+)
 from app.utils.chroma_client import get_or_create_collection
 
 logger = logging.getLogger(__name__)
@@ -24,6 +26,9 @@ class ReaderQaContext:
     system_prompt: str
     user_prompt: str
     max_tokens: int
+    resolved_tier: ResolvedReaderQaTier = "tier2_hybrid"
+    resolved_scope: ReaderQaScope = "library"
+    rcs_screened_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -34,6 +39,79 @@ class VerifiedReaderQaRagHit:
     chunk_id: str
     section_title: str | None
     content_type: str | None
+    page_index: int | None = None
+    anchor_id: str | None = None
+    score: float = 0.0
+    rcs_score: float | None = None
+
+
+_COMPARISON_CUES = (
+    "对比", "比较", "区别", "异同", "综合", "联系", "分歧", "冲突",
+    "compare", "contrast", "difference", "versus", "vs", "across",
+)
+
+
+def resolve_qa_tier(payload: ReaderQaRequest) -> ResolvedReaderQaTier:
+    if payload.qa_tier != "auto":
+        return payload.qa_tier
+    if payload.qa_scope == "selection":
+        return "tier1_selection"
+    question = payload.question.strip().lower()
+    if payload.qa_scope in ("folder", "library") and (
+        len(question) >= 28 or any(cue in question for cue in _COMPARISON_CUES)
+    ):
+        return "tier3_rcs"
+    return "tier2_hybrid"
+
+
+def _allowed_doc_ids(payload: ReaderQaRequest) -> set[str] | None:
+    if payload.qa_scope == "document":
+        return {payload.current_doc_id}
+    if payload.qa_scope == "library" and payload.scope_doc_ids is None:
+        return None
+    return {doc.strip() for doc in payload.scope_doc_ids or [] if doc.strip()}
+
+
+def _rcs_terms(text: str) -> set[str]:
+    terms = set(re.findall(r"[a-z0-9_]{2,}", text.lower()))
+    for phrase in re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]{2,}", text):
+        terms.add(phrase)
+        terms.update(phrase[i:i + 2] for i in range(len(phrase) - 1))
+    return terms
+
+
+def _screen_rcs_evidence(
+    question: str,
+    current_paragraph_text: str,
+    candidates: Sequence[VerifiedReaderQaRagHit],
+    max_per_doc: int = 2,
+    min_score: float = 0.15,
+    max_selected: int = 4,
+) -> list[VerifiedReaderQaRagHit]:
+    query = _rcs_terms(question)
+    context = _rcs_terms(current_paragraph_text)
+    ranked = []
+    for hit in candidates:
+        terms = _rcs_terms(f"{hit.content} {hit.section_title or ''}")
+        score = (
+            0.55 * len(query & terms) / max(1, len(query))
+            + 0.25 * len(context & terms) / max(1, len(context))
+            + 0.20 * max(0.0, min(1.0, hit.score))
+        )
+        score = round(min(1.0, max(0.0, score)), 4)
+        if score >= min_score:
+            ranked.append(replace(hit, rcs_score=score))
+
+    selected = []
+    counts: dict[str, int] = {}
+    for hit in sorted(ranked, key=lambda item: item.rcs_score, reverse=True):
+        if len(selected) >= max_selected:
+            break
+        count = counts.get(hit.doc_id, 0)
+        if count < max_per_doc:
+            selected.append(hit)
+            counts[hit.doc_id] = count + 1
+    return selected
 
 
 def _compact_text(text: str, limit: int) -> str:
@@ -67,11 +145,14 @@ def _resolve_verified_rag_hits(
     payload: ReaderQaRequest,
     *,
     device_uuid: str,
+    allowed_doc_ids: set[str] | None,
+    max_hits: int,
 ) -> list[VerifiedReaderQaRagHit]:
     requested = [
         hit
-        for hit in payload.rag_hits[:3]
+        for hit in payload.rag_hits
         if hit.chunk_id and hit.doc_id and hit.chunk_id.strip()
+        and (allowed_doc_ids is None or hit.doc_id in allowed_doc_ids)
     ]
     if not requested:
         return []
@@ -113,8 +194,12 @@ def _resolve_verified_rag_hits(
         stored_doc_id = str(metadata.get("doc_id") or "").strip()
         if stored_doc_id != hit.doc_id:
             continue
+        if allowed_doc_ids is not None and stored_doc_id not in allowed_doc_ids:
+            continue
         seen.add(chunk_id)
-        section_title = str(metadata.get("section_title") or "").strip() or hit.section_title
+        page = metadata.get("page_index")
+        anchor = metadata.get("stable_paragraph_id")
+        section_title = str(metadata.get("section_title") or "").strip() or None
         content_type = str(metadata.get("content_type") or "").strip() or hit.content_type
         verified.append(
             VerifiedReaderQaRagHit(
@@ -124,8 +209,13 @@ def _resolve_verified_rag_hits(
                 chunk_id=chunk_id,
                 section_title=section_title,
                 content_type=content_type,
+                page_index=page if type(page) is int and page >= 0 else None,
+                anchor_id=(anchor.strip() or None) if isinstance(anchor, str) else None,
+                score=hit.score,
             )
         )
+        if len(verified) >= max_hits:
+            break
     return verified
 
 
@@ -161,6 +251,9 @@ def _build_sources(
                 title=f"{base_title} / {section_title}" if section_title else base_title,
                 snippet=_compact_text(hit.content, 180),
                 rag_hit_source=hit.rag_hit_source,
+                page_index=getattr(hit, "page_index", None),
+                anchor_id=getattr(hit, "anchor_id", None),
+                rcs_score=getattr(hit, "rcs_score", None),
             )
         )
     return sources, used_rag
@@ -231,7 +324,12 @@ def _build_prompt(payload: ReaderQaRequest, sources: list[ReaderQaSource], used_
         if source.source_type != "rag_doc":
             continue
         source_label = _format_rag_hit_source_label(source.rag_hit_source)
-        rag_lines.append(f"- [{source_label}] {source.title}: {_wrap_user_data(source.snippet)}")
+        location = ""
+        if source.page_index is not None:
+            location += f" 第{source.page_index + 1}页"
+        if source.anchor_id:
+            location += f" 锚点={_wrap_user_data(source.anchor_id)}"
+        rag_lines.append(f"- [{source_label}] {source.title}{location}: {_wrap_user_data(source.snippet)}")
 
     answer_length_instruction = _format_answer_length_instruction(payload.answer_length)
     evidence_density_instruction = _format_evidence_density_instruction(payload.evidence_density)
@@ -345,20 +443,57 @@ def _stream_answer(system_prompt: str, user_prompt: str, max_tokens: int) -> Ite
 
 
 def build_reader_qa_context(*, client, device_uuid: str, payload: ReaderQaRequest) -> ReaderQaContext:
-    verified_rag_hits = _resolve_verified_rag_hits(payload, device_uuid=device_uuid)
+    scope = payload.qa_scope
+    tier = resolve_qa_tier(payload)
+    selection_only = scope == "selection" or tier == "tier1_selection"
+    allowed_doc_ids = _allowed_doc_ids(payload)
+    verified_rag_hits = []
+    if not selection_only and allowed_doc_ids != set():
+        verified_rag_hits = _resolve_verified_rag_hits(
+            payload, device_uuid=device_uuid, allowed_doc_ids=allowed_doc_ids,
+            max_hits=6 if tier == "tier3_rcs" else 3,
+        )
     doc_ids = [payload.current_doc_id] + [hit.doc_id for hit in verified_rag_hits]
     title_map = _fetch_doc_title_map(client, device_uuid, doc_ids)
+    verified_rag_hits = [hit for hit in verified_rag_hits if hit.doc_id in title_map]
+
+    screened_count = 0
+    if tier == "tier3_rcs" and verified_rag_hits:
+        screened_count = len(verified_rag_hits)
+        verified_rag_hits = _screen_rcs_evidence(
+            payload.question, payload.current_paragraph_text, verified_rag_hits,
+        )
 
     sources, used_rag = _build_sources(payload, title_map, verified_rag_hits)
-    degraded_note = None if used_rag else "未检索到外部关联，已退化为仅基于当前文回答。"
     system_prompt, user_prompt = _build_prompt(payload, sources, used_rag)
+    max_tokens = _resolve_reader_qa_max_tokens(payload.answer_length)
+    degraded_note = None
+    if selection_only:
+        system_prompt += "\n仅依据选中段落和邻近段直接回答，不引用外部资料库。"
+        if payload.answer_length != "detailed":
+            max_tokens = min(max_tokens, 260)
+    elif not used_rag:
+        if scope == "folder" and not allowed_doc_ids:
+            degraded_note = "当前文件夹暂无可检索资料，仅基于当前段回答。"
+        elif screened_count:
+            degraded_note = "深度证据筛选未找到足够相关的片段，仅基于当前文回答。"
+        else:
+            degraded_note = "未检索到外部关联，已退化为仅基于当前文回答。"
+    if tier == "tier3_rcs" and not selection_only:
+        system_prompt += (
+            "\n有多篇文档时明确跨文档对比证据，指出矛盾和局限；"
+            "逐条引用来源，附上提供的锚点和页码，不得虚构。"
+        )
     return ReaderQaContext(
         sources=sources,
         used_rag=used_rag,
         degraded_note=degraded_note,
         system_prompt=system_prompt,
         user_prompt=user_prompt,
-        max_tokens=_resolve_reader_qa_max_tokens(payload.answer_length),
+        max_tokens=max_tokens,
+        resolved_tier=tier,
+        resolved_scope=scope,
+        rcs_screened_count=screened_count,
     )
 
 
