@@ -253,6 +253,16 @@ test('startLocalFirstRag blocks automatic cloud requests for temp_view and read_
     });
     assert.equal(emptyState.shouldRequestCloud, false);
     assert.equal(emptyState.loading, false);
+
+    // M6 guard: allowCloudOverride alone without explicitRequest must still stay local.
+    const passiveOverride = startLocalFirstRag([], true, {
+      openMode,
+      readingMode: 'sky',
+      explicitRequest: false,
+      allowCloudOverride: true,
+    });
+    assert.equal(passiveOverride.shouldRequestCloud, false);
+    assert.equal(passiveOverride.loading, false);
   }
 });
 

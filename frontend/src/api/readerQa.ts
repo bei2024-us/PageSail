@@ -1,6 +1,7 @@
 import { buildApiUrl } from './client';
 import { buildByokHeaders, loadByokConfig } from '../lib/byokPreferences';
 import type { ReaderQaRequest, ReaderQaResponse, ReaderQaSource } from '../types/readerQa';
+import type { ReaderQaScope, ResolvedReaderQaTier } from '../lib/readerTieredQa';
 import { getOrCreateDeviceSecret, getOrCreateDeviceUUID } from '../utils/device';
 
 type ReaderQaStreamHandlers = {
@@ -11,6 +12,9 @@ type ReaderQaStreamHandlers = {
     byok_used?: boolean;
     llm_protocol?: string | null;
     free_quota_remaining?: number | null;
+    resolved_tier?: ResolvedReaderQaTier | null;
+    resolved_scope?: ReaderQaScope | null;
+    rcs_screened_count?: number;
   }) => void;
   onDelta?: (content: string) => void;
 };
@@ -102,6 +106,9 @@ export const askReaderQaStream = async (
   let byokUsed: boolean | undefined;
   let llmProtocol: string | null | undefined;
   let freeQuotaRemaining: number | null | undefined;
+  let resolvedTier: ResolvedReaderQaTier | null | undefined;
+  let resolvedScope: ReaderQaScope | null | undefined;
+  let rcsScreenedCount: number | undefined;
   let receivedDone = false;
 
   const handleEvent = (block: string) => {
@@ -118,6 +125,9 @@ export const askReaderQaStream = async (
       byokUsed = meta.byok_used;
       llmProtocol = meta.llm_protocol ?? null;
       freeQuotaRemaining = meta.free_quota_remaining ?? null;
+      resolvedTier = meta.resolved_tier ?? null;
+      resolvedScope = meta.resolved_scope ?? null;
+      rcsScreenedCount = meta.rcs_screened_count ?? 0;
       handlers.onMeta?.({
         sources,
         used_rag: usedRag,
@@ -125,6 +135,9 @@ export const askReaderQaStream = async (
         byok_used: byokUsed,
         llm_protocol: llmProtocol,
         free_quota_remaining: freeQuotaRemaining,
+        resolved_tier: resolvedTier,
+        resolved_scope: resolvedScope,
+        rcs_screened_count: rcsScreenedCount,
       });
       return;
     }
@@ -186,6 +199,9 @@ export const askReaderQaStream = async (
     byok_used: byokUsed,
     llm_protocol: llmProtocol,
     free_quota_remaining: freeQuotaRemaining,
+    resolved_tier: resolvedTier,
+    resolved_scope: resolvedScope,
+    rcs_screened_count: rcsScreenedCount,
   };
 };
 

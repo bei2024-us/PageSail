@@ -1,4 +1,5 @@
 import type { RagHitSourceValue, RagInlineHit } from './rag';
+import type { ReaderQaScope, ReaderQaTier, ResolvedReaderQaTier } from '../lib/readerTieredQa';
 
 export type ReaderQaAnswerLength = 'brief' | 'standard' | 'detailed';
 export type ReaderQaEvidenceDensity = 'light' | 'standard' | 'dense';
@@ -29,6 +30,9 @@ export type ReaderQaRequest = {
   answer_length?: ReaderQaAnswerLength;
   evidence_density?: ReaderQaEvidenceDensity;
   action_mode?: ReaderQaActionMode;
+  qa_scope?: ReaderQaScope;
+  scope_doc_ids?: string[] | null;
+  qa_tier?: ReaderQaTier;
 };
 
 export type ReaderQaSource = {
@@ -37,6 +41,9 @@ export type ReaderQaSource = {
   title: string;
   snippet: string;
   rag_hit_source?: RagHitSourceValue | null;
+  page_index?: number | null;
+  anchor_id?: string | null;
+  rcs_score?: number | null;
 };
 
 export type ReaderQaResponse = {
@@ -47,6 +54,9 @@ export type ReaderQaResponse = {
   byok_used?: boolean;
   llm_protocol?: string | null;
   free_quota_remaining?: number | null;
+  resolved_tier?: ResolvedReaderQaTier | null;
+  resolved_scope?: ReaderQaScope | null;
+  rcs_screened_count?: number;
 };
 
 export type ReaderQaRagContext = {
@@ -67,4 +77,7 @@ export type ReaderQaHistoryItem = {
   degradedNote?: string | null;
   createdAt: number;
   ragContext?: ReaderQaRagContext;
+  resolvedTier?: ResolvedReaderQaTier | null;
+  resolvedScope?: ReaderQaScope | null;
+  rcsScreenedCount?: number;
 };

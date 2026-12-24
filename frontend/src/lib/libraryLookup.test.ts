@@ -602,3 +602,27 @@ test('仅本机查询不会启动冷模型加载', async () => {
   await assert.rejects(runtime.embedTexts(['本地查询'], { allowRemoteDownload: false }), /尚未载入/);
   assert.equal(runtime.isLocalEmbeddingModelLoading(), false);
 });
+
+test('buildShelfSearchCacheKey 区分标点符号与文档修订版本 (M4)', async () => {
+  const { buildShelfSearchCacheKey } = await import('./libraryLookup');
+  const base = {
+    deviceUuid: DEVICE_UUID,
+    query: '参数高效微调？',
+    mode: 'combined' as const,
+    tab: '全部',
+    scopeKey: 'all',
+    folderMembershipKey: 'all',
+    terminologyVersion: 1,
+    vectorStoreVersion: 'v1',
+    allowCloud: false,
+    docsRevision: 'd1:2026-12-24T00:00:00Z',
+  };
+  assert.notEqual(
+    buildShelfSearchCacheKey(base),
+    buildShelfSearchCacheKey({ ...base, query: '参数高效微调！' }),
+  );
+  assert.notEqual(
+    buildShelfSearchCacheKey(base),
+    buildShelfSearchCacheKey({ ...base, docsRevision: 'd1:2026-12-24T01:00:00Z' }),
+  );
+});

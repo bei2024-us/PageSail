@@ -3,6 +3,20 @@ import { scheduledFor } from '../lib/exploration';
 import { Ellipsis as ReaderMore, ChevronDown as ExpandIdeas } from 'lucide-react';
 import { Fragment } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
+import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
+import { SkyModeWhisperCard } from '../components/SkyModeWhisperCard';
+import { ReaderQaControls, ReaderQaMetaBadges } from '../components/ReaderQaControls';
+import { loadFiling, type Filing } from '../lib/folders';
+import {
+  buildSkyModeCacheKey,
+  loadReadingModePreference,
+  resolveEffectiveReadingMode,
+  resolveReaderFolderScope,
+  saveReadingModePreference,
+  selectSkyWhisperHits,
+  type ReaderQaScope,
+  type ReaderQaTier,
+} from '../lib/readerTieredQa';
 import { buildConnections, type Connection } from '../offline/connections';
 import { getOrCreateDeviceUUID } from '../utils/device';
 import { sharedUrl } from '../lib/sharedUrl';
@@ -1353,6 +1367,26 @@ export default function Reader({
   const [qaLoading, setQaLoading] = useState(false);
   const [qaError, setQaError] = useState<string | null>(null);
   const [qaStreamingItem, setQaStreamingItem] = useState<ReaderQaHistoryItem | null>(null);
+  const [qaScope, setQaScope] = useState<ReaderQaScope>('library');
+  const [qaTier, setQaTier] = useState<ReaderQaTier>('auto');
+  const [readingModePref, setReadingModePref] = useState<ReadingMode>(() =>
+    loadReadingModePreference(getOrCreateDeviceUUID()),
+  );
+  const [dismissedSkyKeys, setDismissedSkyKeys] = useState<Set<string>>(() => new Set());
+  const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
+  const effectiveOpenMode: OpenMode = 'library';
+  const effectiveReadingMode = resolveEffectiveReadingMode(readingModePref, effectiveOpenMode);
+  const readerFiling = useMemo<Filing>(() => {
+    try {
+      return loadFiling(`pagesail.folders.v1:${getOrCreateDeviceUUID()}`, { folders: [], locations: {} });
+    } catch {
+      return { folders: [], locations: {} };
+    }
+  }, [documents.length]);
+  const readerTitleByDocId = useMemo(
+    () => new Map(documents.map((doc) => [doc.id, formatReadableDocumentTitle(doc.title)])),
+    [documents],
+  );
   const [ragFeedbackByParagraphId, setRagFeedbackByParagraphId] = useState<Record<string, RagUserFeedbackValue>>({});
   const [qaFeedbackById, setQaFeedbackById] = useState<Record<string, RagUserFeedbackValue>>({});
   const [webImportFeedback, setWebImportFeedback] = useState<RagUserFeedbackValue | undefined>();
@@ -2461,8 +2495,28 @@ export default function Reader({
         let displayState: ReaderRagDisplayState | null = null;
         try {
           const isOnline = !(typeof navigator !== 'undefined' && navigator.onLine === false);
-          const openMode: OpenMode = 'library';
-          const readingMode: ReadingMode = 'immersive';
+          const openMode: OpenMode = effectiveOpenMode;
+          const readingMode: ReadingMode = effectiveReadingMode;
+          const skyCacheKey =
+            readingMode === 'sky'
+              ? buildSkyModeCacheKey({
+                  deviceUuid: getOrCreateDeviceUUID(),
+                  docId: currentReadingDocumentId || '',
+                  paragraphId,
+                  paragraphText,
+                  libraryRevision: `${documents.length}:${getLocalVectorChunkCount()}`,
+                })
+              : null;
+          if (skyCacheKey && skyRagCacheRef.current.has(skyCacheKey)) {
+            const cachedSkyState = skyRagCacheRef.current.get(skyCacheKey)!;
+            applyReaderRagDisplayState(cachedSkyState, {
+              setRagHits,
+              setRagTrace,
+              setRagError,
+              setRagLoading,
+            });
+            return;
+          }
           const localVectorChunks = getLocalVectorChunkCount();
           // V1.2 P0-4（E17/E15 + 契约 3）：词面检索同步秒出，不等待端侧 MiniLM 编码；
           // 默认沉浸模式被动滚动不自动发云端请求。
@@ -2491,6 +2545,13 @@ export default function Reader({
             explicitRequest: false,
             localConfidenceSufficient: isLocalRagConfidenceSufficient(localHits),
           });
+          if (skyCacheKey && displayState.hits.length > 0 && !displayState.shouldRequestCloud) {
+            if (skyRagCacheRef.current.size >= 40) {
+              const oldest = skyRagCacheRef.current.keys().next().value;
+              if (oldest !== undefined) skyRagCacheRef.current.delete(oldest);
+            }
+            skyRagCacheRef.current.set(skyCacheKey, displayState);
+          }
           applyReaderRagDisplayState(displayState, {
             setRagHits,
             setRagTrace,
@@ -3539,6 +3600,12 @@ export default function Reader({
       ragContext: qaRagContext,
     };
     setQaStreamingItem(initialStreamingItem);
+    const activeFolderScope = resolveReaderFolderScope(
+      currentReadingDocument.id,
+      documents.filter((doc) => doc.device_uuid === getOrCreateDeviceUUID()),
+      readerFiling,
+    );
+    const maxHitsToSend = qaTier === 'tier3_rcs' || (qaTier === 'auto' && qaScope !== 'selection' && qaScope !== 'document') ? 6 : 3;
     try {
       const payload = {
         question,
@@ -3546,7 +3613,7 @@ export default function Reader({
         current_paragraph_id: qaParagraphId,
         current_paragraph_text: qaRagContext.paragraphPreview.slice(0, 900),
         neighbor_paragraphs: neighborParagraphs.map((item) => item.slice(0, 260)),
-        rag_hits: qaRagContext.hits.slice(0, 3).map((hit) => ({
+        rag_hits: qaRagContext.hits.slice(0, maxHitsToSend).map((hit) => ({
           doc_id: hit.doc_id,
           content: hit.content,
           score: hit.score,
@@ -3555,6 +3622,9 @@ export default function Reader({
           section_title: hit.section_title,
           content_type: hit.content_type,
         })),
+        qa_scope: qaScope,
+        scope_doc_ids: qaScope === 'folder' ? activeFolderScope.docIds : undefined,
+        qa_tier: qaTier,
         answer_length: readerQaPreferences.answerLength,
         evidence_density: readerQaPreferences.evidenceDensity,
         action_mode: actionMode,
@@ -3577,6 +3647,9 @@ export default function Reader({
                   sources: meta.sources,
                   usedRag: meta.used_rag,
                   degradedNote: meta.degraded_note,
+                  resolvedTier: meta.resolved_tier,
+                  resolvedScope: meta.resolved_scope,
+                  rcsScreenedCount: meta.rcs_screened_count,
                 }
               : item,
           );
@@ -3602,6 +3675,9 @@ export default function Reader({
         degradedNote: response.degraded_note,
         createdAt: startedAt,
         ragContext: qaRagContext,
+        resolvedTier: response.resolved_tier,
+        resolvedScope: response.resolved_scope,
+        rcsScreenedCount: response.rcs_screened_count,
       };
       appendRagUserEvent({
         kind: 'reader_qa_answer',
@@ -3870,6 +3946,18 @@ export default function Reader({
         <span className={`text-sm font-medium truncate max-w-[200px] ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>{readingTitle}</span>
         
         <div className="relative flex shrink-0 items-center gap-1">
+          <ReaderModeToolbar
+            mode={effectiveReadingMode}
+            lockedImmersive={effectiveOpenMode !== 'library'}
+            isDarkMode={isDarkMode}
+            onChange={(nextMode) => {
+              setReadingModePref(nextMode);
+              saveReadingModePreference(nextMode, getOrCreateDeviceUUID());
+              if (nextMode === 'sky') {
+                setDismissedSkyKeys(new Set());
+              }
+            }}
+          />
           {classic && <button type="button" aria-label="AI 问答" aria-expanded={isReaderQaOpen} data-reader-tool
             className={cn('flex items-center gap-1 rounded-full px-2 py-2.5 text-xs font-semibold', isDarkMode ? 'text-violet-200' : 'text-[#6B46C1]')}
             onClick={() => {
@@ -4466,6 +4554,12 @@ export default function Reader({
                           {qaStreamingItem.answer || '正在组织回答...'}
                         </p>
                         {renderReaderQaSources(qaStreamingItem.id, qaStreamingItem.sources, qaStreamingItem.ragContext)}
+                        <ReaderQaMetaBadges
+                          resolvedTier={qaStreamingItem.resolvedTier}
+                          resolvedScope={qaStreamingItem.resolvedScope}
+                          rcsScreenedCount={qaStreamingItem.rcsScreenedCount}
+                          isDarkMode={isDarkMode}
+                        />
                         {qaStreamingItem.degradedNote && (
                           <p className={cn("text-[11px]", isDarkMode ? "text-[#AAB8D9]" : "text-[#5F7397]")}>
                             {qaStreamingItem.degradedNote}
@@ -4502,6 +4596,12 @@ export default function Reader({
                           })}
                         </div>
                         {renderReaderQaSources(item.id, item.sources, item.ragContext)}
+                        <ReaderQaMetaBadges
+                          resolvedTier={item.resolvedTier}
+                          resolvedScope={item.resolvedScope}
+                          rcsScreenedCount={item.rcsScreenedCount}
+                          isDarkMode={isDarkMode}
+                        />
                         {item.degradedNote && (
                           <p className={cn("text-[11px]", isDarkMode ? "text-[#AAB8D9]" : "text-[#5F7397]")}>
                             {item.degradedNote}
@@ -4514,6 +4614,24 @@ export default function Reader({
               </div>
 
               <div className="space-y-2">
+                <ReaderQaControls
+                  scope={qaScope}
+                  onScopeChange={setQaScope}
+                  tier={qaTier}
+                  onTierChange={setQaTier}
+                  question={qaQuestion}
+                  folderName={resolveReaderFolderScope(
+                    currentReadingDocument?.id,
+                    documents.filter((doc) => doc.device_uuid === getOrCreateDeviceUUID()),
+                    readerFiling,
+                  ).folderName}
+                  folderDocCount={resolveReaderFolderScope(
+                    currentReadingDocument?.id,
+                    documents.filter((doc) => doc.device_uuid === getOrCreateDeviceUUID()),
+                    readerFiling,
+                  ).docIds.length}
+                  isDarkMode={isDarkMode}
+                />
                 <div className="grid grid-cols-3 gap-1.5">
                   {READER_QA_ACTIONS.map(({ mode, label, question, icon: Icon }) => (
                     <button
@@ -4574,6 +4692,23 @@ export default function Reader({
           </motion.div>
         ) : null}
       </AnimatePresence>
+
+      {/* Sky Mode Whisper Card */}
+      {effectiveReadingMode === 'sky' && !isReaderQaOpen && (
+        <SkyModeWhisperCard
+          hits={selectSkyWhisperHits(ragHits, dismissedSkyKeys, 2)}
+          titleByDocId={readerTitleByDocId}
+          isDarkMode={isDarkMode}
+          onOpenHit={(hit) => void handleOpenRagSourceDoc(hit.doc_id, hit.content)}
+          onDismissHit={(key) =>
+            setDismissedSkyKeys((prev) => {
+              const next = new Set(prev);
+              next.add(key);
+              return next;
+            })
+          }
+        />
+      )}
 
       {/* Mini Player Pill */}
       <AnimatePresence>

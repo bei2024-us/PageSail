@@ -94,7 +94,7 @@ export const startLocalFirstRag = (
       return true;
     }
     if (options.openMode && options.openMode !== 'library') {
-      return Boolean(options.allowCloudOverride);
+      return Boolean(options.explicitRequest && options.allowCloudOverride);
     }
     if (
       options.readingMode === 'immersive' &&
