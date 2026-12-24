@@ -122,6 +122,9 @@ X-Device-UUID: test-device-uuid
 | 文档 | `DELETE /api/v1/documents/{doc_id}` | 删除文档、向量和相关云端资源 |
 | 单篇播客 | `GET /api/v1/documents/{doc_id}/podcast/latest` | 获取单篇伴读播客 |
 | 单篇播客 | `POST /api/v1/documents/{doc_id}/podcast/generate` | 生成当前文章伴读音频 |
+| 学习记忆 | `GET /api/v1/memories`、`POST /api/v1/memories` | 按设备筛选、创建或按非空 `client_local_id` 整条更新 |
+| 学习记忆 | `PATCH /api/v1/memories/{memory_id}`、`DELETE /api/v1/memories/{memory_id}` | 局部编辑、撤权或删除；`clear_source_doc_id=true` 解除文档关联 |
+| 记忆关联 | `GET /api/v1/memories/links`、`POST /api/v1/memories/links`、`DELETE /api/v1/memories/links/{link_id}` | 查询、按两端与关系类型更新或创建、删除有向关联 |
 | RAG | `POST /api/v1/rag/inline` | 根据当前阅读段落召回相关片段 |
 | 向量同步 | `GET /api/v1/rag/vector-sync/status` | 查询云端向量版本与数量 |
 | 向量同步 | `POST /api/v1/rag/vector-sync/pull-delta` | 分页拉取本地向量缓存所需 chunk |
@@ -133,6 +136,12 @@ X-Device-UUID: test-device-uuid
 | Insight Tree | `POST /api/v1/insight-tree/evidence` | 查询节点相关证据文档 |
 
 完整请求体可在 Swagger 中查看。
+
+V1.2 P1-9 依赖迁移 019。只有 `status=confirmed` 且 `allow_rag_index=true` 的记忆进入索引。无关联文档时，向量使用 `memory:<记忆 UUID>` 作为 `doc_id`。Inline 命中和增量同步片段新增可空的 `source_origin`，旧向量无需迁移。
+
+遇到 409 请重新读取记忆；索引失败返回 503 时记忆已保存，索引授权已关闭。删除向量失败时，`pending_object_deletions` 记录补偿任务，重试前检查是否重新授权。补偿完成前旧向量可能仍能被召回。
+
+离线验证：在 `backend/` 执行 `SUPABASE_URL=https://offline.invalid SUPABASE_SERVICE_KEY=offline .venv/bin/pytest -q tests/test_learning_memories_and_rag_feedback.py tests/test_tenant_isolation_guard.py`。实际 Supabase 迁移状态、并发写入及持久化 Chroma 删除重试需在隔离环境联调。
 
 ## 常用开发脚本
 

@@ -11,6 +11,7 @@ from app.api.v1.documents import router as documents_router
 from app.api.v1.handwritten_cards import router as handwritten_cards_router
 from app.api.v1.insight_tree import router as insight_tree_router
 from app.api.v1.llm import router as llm_router
+from app.api.v1.memories import router as memories_router
 from app.api.v1.mind_sync import router as mind_sync_router
 from app.api.v1.rag import router as rag_router
 from app.api.v1.reader_qa import router as reader_qa_router
@@ -56,6 +57,7 @@ app.add_middleware(
 app.include_router(documents_router)
 app.include_router(study_guides_router)
 app.include_router(handwritten_cards_router)
+app.include_router(memories_router)
 app.include_router(mind_sync_router)
 app.include_router(rag_router)
 app.include_router(reader_qa_router)

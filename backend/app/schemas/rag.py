@@ -27,6 +27,7 @@ class RagInlineHit(BaseModel):
     rerank_score: float | None = None
     section_title: str | None = None
     content_type: str | None = None
+    source_origin: str | None = None
     chunk_strategy: str | None = None
     parent_chunk_id: str | None = None
     stable_paragraph_id: str | None = None
@@ -95,6 +96,7 @@ class VectorChunkItem(BaseModel):
     source_url: str | None = None
     section_title: str | None = None
     content_type: str | None = None
+    source_origin: str | None = None
     chunk_strategy: str | None = None
     parent_chunk_id: str | None = None
     stable_paragraph_id: str | None = None

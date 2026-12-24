@@ -1,4 +1,4 @@
-"""Persistent compensation for best-effort OSS and card vector deletions."""
+"""Persistent compensation for best-effort OSS and vector deletions."""
 
 from __future__ import annotations
 
@@ -92,6 +92,20 @@ def _retry_card_vector(client, device_uuid: str, card_id: str, key: str) -> bool
     return True
 
 
+def _retry_memory_vector(client, device_uuid: str, memory_id: str, key: str) -> bool:
+    from app.services.memory_rag_service import delete_learning_memory_vector, memory_vector_id
+
+    if not memory_id or key != memory_vector_id(memory_id):
+        return False
+    rows = (client.table("learning_memories").select("status, allow_rag_index")
+            .eq("device_uuid", device_uuid).eq("id", memory_id).limit(1).execute().data)
+    if rows and rows[0]["status"] == "confirmed" and rows[0]["allow_rag_index"]:
+        return False
+    if not delete_learning_memory_vector(device_uuid=device_uuid, memory_id=memory_id):
+        raise RuntimeError("Chroma deletion failed")
+    return True
+
+
 def retry_pending_object_deletions(
     *,
     client,
@@ -125,6 +139,8 @@ def retry_pending_object_deletions(
         try:
             if row.get("source_type") == "handwritten_card_vector":
                 did_delete = _retry_card_vector(client, device_uuid, row.get("source_id"), object_key)
+            elif row.get("source_type") == "learning_memory_vector":
+                did_delete = _retry_memory_vector(client, device_uuid, row.get("source_id"), object_key)
             else:
                 did_delete = delete_file_by_object_key(object_key, allowed_prefix=allowed_prefix or None)
             now = _utc_now_iso()

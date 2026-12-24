@@ -134,6 +134,7 @@ class RagCandidate:
     parent_chunk_id: str | None = None
     stable_paragraph_id: str | None = None
     page_index: int | None = None
+    source_origin: str | None = None
 
 
 def _normalize_vector_metadata(metadata: object) -> dict:
@@ -252,6 +253,7 @@ def _candidate_to_hit(candidate: RagCandidate) -> RagInlineHit:
         rerank_score=candidate.rerank_score,
         section_title=candidate.section_title,
         content_type=candidate.content_type,
+        source_origin=candidate.source_origin,
         chunk_strategy=candidate.chunk_strategy,
         parent_chunk_id=candidate.parent_chunk_id,
         stable_paragraph_id=candidate.stable_paragraph_id,
@@ -424,6 +426,7 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                     embedding_score=score,
                     section_title=str(metadata.get("section_title", "")) or None,
                     content_type=str(metadata.get("content_type", "")) or None,
+                    source_origin=_metadata_text(metadata, "source_origin"),
                     **_anchor_metadata(metadata),
                 )
             )
@@ -591,6 +594,7 @@ def _vector_sync_pull_delta_sync(payload: VectorSyncDeltaRequest, device_uuid: s
                         source_url=_metadata_text(metadata, "source_url"),
                         section_title=_metadata_text(metadata, "section_title"),
                         content_type=_metadata_text(metadata, "content_type"),
+                        source_origin=_metadata_text(metadata, "source_origin"),
                         parse_status=_metadata_text(metadata, "parse_status"),
                         quality_status=_metadata_text(metadata, "quality_status"),
                         quality_reason_code=_metadata_text(metadata, "quality_reason_code"),

@@ -1,6 +1,7 @@
 export type RagHitSource = 'bm25_local' | 'on_device_vector' | 'cloud';
 export type LegacyRagHitSource = 'local';
 export type RagHitSourceValue = RagHitSource | LegacyRagHitSource;
+export type SourceOrigin = 'original_doc' | 'user_note' | 'ai_verified_note';
 
 export type RagInlineHit = {
   doc_id: string;
@@ -10,6 +11,7 @@ export type RagInlineHit = {
   embedding_score?: number | null;
   rerank_score?: number | null;
   rag_hit_source?: RagHitSourceValue | null;
+  source_origin?: SourceOrigin | null;
   section_title?: string | null;
   content_type?: string | null;
   chunk_strategy?: string | null;
@@ -86,6 +88,7 @@ export type VectorChunkItem = {
   quality_status?: string | null;
   quality_reason_code?: string | null;
   rag_status?: string | null;
+  source_origin?: SourceOrigin | null;
 };
 
 export type VectorSyncDeltaResponse = {

@@ -1,5 +1,5 @@
 import type { DocumentItem } from '../types/document';
-import type { RagInlineHit, RagInlineRequest, RagInlineResponse } from '../types/rag';
+import type { RagInlineHit, RagInlineRequest, RagInlineResponse, SourceOrigin } from '../types/rag';
 import type { Filing } from './folders';
 import { fetchInlineRag } from '../api/rag';
 import { resolveDegradedNotice } from './degradedDocument';
@@ -55,6 +55,13 @@ export type UnifiedSearchHit = {
   matchedTerm?: string;
   expandedTerm?: string;
   sourceDocId?: string | null;
+  sourceOrigin?: SourceOrigin;
+};
+
+export const SOURCE_ORIGIN_LABELS: Record<SourceOrigin, string> = {
+  original_doc: '原文',
+  user_note: '人工笔记',
+  ai_verified_note: 'AI 核验笔记',
 };
 
 export type GroupedDocumentSearchResult = {
@@ -250,6 +257,7 @@ export function collectLiteralHits(
             provenance: kind,
             channel: 'local_lexical',
             previewOnly: fieldPreviewOnly && isPreviewOnlyDoc(doc),
+            sourceOrigin: 'original_doc',
           });
           docHits += 1;
         }
@@ -346,6 +354,7 @@ export function collectConfirmedTermHits(
             matchedTerm: match.matchedTerm,
             expandedTerm: match.expandedTerm,
             sourceDocId: match.entry.sourceDocId ?? null,
+            sourceOrigin: 'original_doc',
           });
           foundForPair = true;
           break;
@@ -407,11 +416,19 @@ export function collectRelationHits(
       channel: 'local_lexical',
       previewOnly: isPreviewOnlyDoc(targetDoc),
       sourceDocId: memory.sourceDocId ?? null,
+      sourceOrigin: memory.via?.includes('AI') ? 'ai_verified_note' : 'user_note',
     });
   }
 
   return hits;
 }
+
+const resolveValidSourceOrigin = (value?: SourceOrigin | string | null): SourceOrigin => {
+  if (value === 'user_note' || value === 'ai_verified_note' || value === 'original_doc') {
+    return value;
+  }
+  return 'original_doc';
+};
 
 const mapRagHitsToUnifiedHits = (
   ragHits: RagInlineHit[],
@@ -421,17 +438,18 @@ const mapRagHitsToUnifiedHits = (
 ): UnifiedSearchHit[] => {
   const mapped: UnifiedSearchHit[] = [];
   for (const hit of ragHits) {
+    const isStandaloneMemory = hit.doc_id.startsWith('memory:');
     if (allowedDocIds !== null && !allowedDocIds.has(hit.doc_id)) {
       continue;
     }
     const doc = docsById.get(hit.doc_id);
-    if (!doc) continue;
+    if (!doc && !(allowedDocIds === null && isStandaloneMemory)) continue;
     const evidenceText = hit.content.trim();
     if (!evidenceText) continue;
     const defaultProvenance = channel === 'cloud' ? '云端语义检索' : '本机向量检索';
     mapped.push({
       docId: hit.doc_id,
-      title: doc.title,
+      title: doc?.title || (isStandaloneMemory ? hit.section_title?.trim() || '独立学习记忆' : hit.doc_id),
       chunkId: hit.chunk_id,
       anchorId: hit.stable_paragraph_id ?? null,
       pageIndex:
@@ -444,7 +462,8 @@ const mapRagHitsToUnifiedHits = (
       provenance: hit.section_title?.trim() || defaultProvenance,
       channel,
       score: hit.rerank_score ?? hit.score,
-      previewOnly: isPreviewOnlyDoc(doc),
+      previewOnly: doc ? isPreviewOnlyDoc(doc) : false,
+      sourceOrigin: resolveValidSourceOrigin(hit.source_origin),
     });
   }
   return mapped;
@@ -491,6 +510,16 @@ const buildAnchorDedupKey = (hit: UnifiedSearchHit): string | null =>
 const isHigherPriorityMatch = (candidate: SearchMatchType, current: SearchMatchType): boolean =>
   MATCH_TYPE_PRIORITY_BONUS[candidate] > MATCH_TYPE_PRIORITY_BONUS[current];
 
+const pushTextIndex = (byText: Map<string, number[]>, textKey: string, idx: number): void => {
+  if (!textKey) return;
+  const list = byText.get(textKey);
+  if (!list) {
+    byText.set(textKey, [idx]);
+  } else if (!list.includes(idx)) {
+    list.push(idx);
+  }
+};
+
 export function fuseAndGroupSearchHits(
   channelLists: UnifiedSearchHit[][],
   docsById: ReadonlyMap<string, DocumentItem>,
@@ -499,7 +528,7 @@ export function fuseAndGroupSearchHits(
   type DocBucket = {
     entries: MergedHit[];
     byAnchor: Map<string, number>;
-    byText: Map<string, number>;
+    byText: Map<string, number[]>;
   };
   const byDoc = new Map<string, DocBucket>();
 
@@ -514,15 +543,27 @@ export function fuseAndGroupSearchHits(
       }
       const anchorKey = buildAnchorDedupKey(hit);
       const textKey = buildTextDedupKey(hit);
-      const existingIndex =
-        (anchorKey !== null ? bucket.byAnchor.get(anchorKey) : undefined) ??
-        (textKey ? bucket.byText.get(textKey) : undefined);
+      // M5: text fallback must never merge two hits that carry distinct anchorIds.
+      let existingIndex: number | undefined;
+      if (anchorKey !== null) {
+        existingIndex = bucket.byAnchor.get(anchorKey);
+        if (existingIndex === undefined && textKey) {
+          const candidates = bucket.byText.get(textKey);
+          if (candidates) {
+            existingIndex = candidates.find(
+              (idx) => buildAnchorDedupKey(bucket!.entries[idx]) === null,
+            );
+          }
+        }
+      } else if (textKey) {
+        existingIndex = bucket.byText.get(textKey)?.[0];
+      }
 
       if (existingIndex === undefined) {
         const nextIndex = bucket.entries.length;
         bucket.entries.push({ ...hit, rrfScore: rrfContribution });
         if (anchorKey !== null) bucket.byAnchor.set(anchorKey, nextIndex);
-        if (textKey) bucket.byText.set(textKey, nextIndex);
+        pushTextIndex(bucket.byText, textKey, nextIndex);
         return;
       }
 
@@ -535,6 +576,7 @@ export function fuseAndGroupSearchHits(
             pageIndex: hit.pageIndex ?? existing.pageIndex ?? null,
             chunkId: hit.chunkId ?? existing.chunkId,
             anchorText: hit.anchorText || existing.anchorText,
+            sourceOrigin: hit.sourceOrigin ?? existing.sourceOrigin,
             rrfScore: nextRrf,
           }
         : {
@@ -543,17 +585,18 @@ export function fuseAndGroupSearchHits(
             pageIndex: existing.pageIndex ?? hit.pageIndex ?? null,
             chunkId: existing.chunkId ?? hit.chunkId,
             anchorText: existing.anchorText || hit.anchorText,
+            sourceOrigin: existing.sourceOrigin ?? hit.sourceOrigin,
             previewOnly: existing.previewOnly && hit.previewOnly,
             rrfScore: nextRrf,
           };
 
       bucket.entries[existingIndex] = merged;
       if (anchorKey !== null) bucket.byAnchor.set(anchorKey, existingIndex);
-      if (textKey) bucket.byText.set(textKey, existingIndex);
+      pushTextIndex(bucket.byText, textKey, existingIndex);
       const mergedAnchorKey = buildAnchorDedupKey(merged);
       if (mergedAnchorKey !== null) bucket.byAnchor.set(mergedAnchorKey, existingIndex);
       const mergedTextKey = buildTextDedupKey(merged);
-      if (mergedTextKey) bucket.byText.set(mergedTextKey, existingIndex);
+      pushTextIndex(bucket.byText, mergedTextKey, existingIndex);
     });
   }
 

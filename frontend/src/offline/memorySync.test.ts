@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { LearningMemoryCreatePayload, LearningMemoryItem } from '../api/memories';
+import type { ReaderAnnotation } from './readerAnnotations';
+import {
+  __resetTerminologyStoreForTests,
+  listConfirmedTerms,
+  revokeConfirmedTerm,
+  upsertConfirmedTerm,
+} from './terminologyStore';
+import {
+  isSyncableAnnotation,
+  mapAnnotationToMemoryPayload,
+  mapTermToMemoryPayload,
+  pullConfirmedTermsFromServer,
+  syncPendingMemoriesToServer,
+} from './memorySync';
+
+const DEVICE_UUID = '11111111-1111-4111-8111-111111111111';
+const DOC_UUID = '22222222-2222-4222-8222-222222222222';
+const TEMP_DOC_ID = 'temp-view-doc-123';
+
+const createLocalStorageMock = () => {
+  const store = new Map<string, string>();
+  return {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+};
+
+test.beforeEach(() => {
+  (globalThis as { window?: unknown }).window = { localStorage: createLocalStorageMock() };
+  __resetTerminologyStoreForTests(DEVICE_UUID);
+});
+
+test.afterEach(() => {
+  __resetTerminologyStoreForTests(DEVICE_UUID);
+});
+
+test('isSyncableAnnotation 放行独立摘录与已归档文档，拦截临时未保存文档', () => {
+  const archived = new Set([DOC_UUID]);
+
+  const standalone: ReaderAnnotation = {
+    id: 'a-standalone',
+    docId: '',
+    paragraphId: null,
+    paragraphIndex: 0,
+    paragraphPreview: '',
+    kind: 'qa_excerpt',
+    sourceUnarchived: true,
+    sourceProvenance: { fileName: 'temp.pdf', pageIndex: 2 },
+    selectedText: '',
+    note: '只留这条结论',
+    question: '关键结论',
+    createdAt: '2026-12-24T00:00:00Z',
+  };
+  const archivedAnn: ReaderAnnotation = {
+    ...standalone,
+    id: 'a-archived',
+    docId: DOC_UUID,
+    sourceUnarchived: false,
+  };
+  const tempViewAnn: ReaderAnnotation = {
+    ...standalone,
+    id: 'a-temp',
+    docId: TEMP_DOC_ID,
+    sourceUnarchived: false,
+  };
+
+  assert.equal(isSyncableAnnotation(standalone, archived), true);
+  assert.equal(isSyncableAnnotation(archivedAnn, archived), true);
+  assert.equal(isSyncableAnnotation(tempViewAnn, archived), false);
+});
+
+test('mapTermToMemoryPayload 使用 client_local_id 并在撤销时强制关闭 allow_rag_index', () => {
+  const entry = upsertConfirmedTerm(
+    { left: 'PEFT', right: '参数高效微调', domain: 'ML', sourceDocId: DOC_UUID, sourceAnchor: 'rvp-1' },
+    DEVICE_UUID,
+  );
+  assert.ok(entry);
+
+  const confirmedPayload = mapTermToMemoryPayload(entry, {
+    allowRagIndex: true,
+    archivedDocIds: new Set([DOC_UUID]),
+  });
+  assert.equal(confirmedPayload.client_local_id, `term:${entry.id}`);
+  assert.equal(confirmedPayload.allow_rag_index, true);
+  assert.equal(confirmedPayload.source_doc_id, DOC_UUID);
+  assert.equal(confirmedPayload.source_unarchived, false);
+
+  const revoked = revokeConfirmedTerm(entry.id, DEVICE_UUID);
+  assert.ok(revoked);
+  const revokedPayload = mapTermToMemoryPayload(revoked, {
+    allowRagIndex: true,
+    archivedDocIds: new Set([DOC_UUID]),
+  });
+  assert.equal(revokedPayload.status, 'revoked');
+  assert.equal(revokedPayload.allow_rag_index, false);
+});
+
+test('mapAnnotationToMemoryPayload 保留独立摘录 provenance 且默认不自动开 RAG', () => {
+  const standalone: ReaderAnnotation = {
+    id: 'ann-99',
+    docId: '',
+    paragraphId: null,
+    paragraphIndex: 0,
+    paragraphPreview: '',
+    kind: 'qa_excerpt',
+    sourceUnarchived: true,
+    sourceProvenance: { fileName: 'paper.pdf', pageIndex: 3, section: 'Method' },
+    selectedText: '原文摘录',
+    note: '笔记内容',
+    question: '问题',
+    createdAt: '2026-12-24T00:00:00Z',
+  };
+  const payload = mapAnnotationToMemoryPayload(standalone);
+  assert.equal(payload.client_local_id, 'ann:ann-99');
+  assert.equal(payload.source_doc_id, null);
+  assert.equal(payload.source_unarchived, true);
+  assert.equal(payload.allow_rag_index, false);
+  assert.deepEqual(payload.source_provenance, { fileName: 'paper.pdf', pageIndex: 3, section: 'Method' });
+});
+
+test('syncPendingMemoriesToServer 优雅容错且跳过未归档临时文档', async () => {
+  const entry = upsertConfirmedTerm({ left: 'LoRA', right: '低秩适配' }, DEVICE_UUID)!;
+  const sent: LearningMemoryCreatePayload[] = [];
+  const tempAnn: ReaderAnnotation = {
+    id: 'ann-temp',
+    docId: TEMP_DOC_ID,
+    paragraphId: null,
+    paragraphIndex: 0,
+    paragraphPreview: '',
+    kind: 'note',
+    selectedText: '',
+    note: '临时想法',
+    question: '',
+    createdAt: '2026-12-24T00:00:00Z',
+  };
+
+  const okRes = await syncPendingMemoriesToServer({
+    terms: [entry],
+    annotations: [tempAnn],
+    archivedDocIds: new Set([DOC_UUID]),
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      createMemoryFn: async (payload) => {
+        sent.push(payload);
+        return {
+          id: 'mem-1',
+          device_uuid: DEVICE_UUID,
+          memory_type: payload.memory_type,
+          source_origin: payload.source_origin ?? 'user_note',
+          source_unarchived: Boolean(payload.source_unarchived),
+          source_provenance: payload.source_provenance ?? {},
+          content: payload.content ?? '',
+          status: payload.status ?? 'confirmed',
+          allow_rag_index: Boolean(payload.allow_rag_index),
+        };
+      },
+    },
+  });
+  assert.equal(okRes.attempted, 1);
+  assert.equal(okRes.synced, 1);
+  assert.equal(okRes.skipped, 1);
+  assert.equal(sent.length, 1);
+
+  const failRes = await syncPendingMemoriesToServer({
+    terms: [entry],
+    archivedDocIds: new Set(),
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      createMemoryFn: async () => {
+        throw new Error('offline');
+      },
+    },
+  });
+  assert.equal(failRes.failed, 1);
+  assert.equal(listConfirmedTerms({ status: 'confirmed', deviceUuid: DEVICE_UUID }).length, 1);
+});
+
+test('pullConfirmedTermsFromServer 合并远端词条并同步远端撤销状态', async () => {
+  const local = upsertConfirmedTerm({ left: 'RAG', right: '检索增强生成' }, DEVICE_UUID)!;
+  const remoteItems: LearningMemoryItem[] = [
+    {
+      id: 'm-1',
+      device_uuid: DEVICE_UUID,
+      memory_type: 'confirmed_term',
+      source_origin: 'user_note',
+      source_unarchived: true,
+      source_provenance: {},
+      content: '',
+      term_left: 'RAG',
+      term_right: '检索增强生成',
+      status: 'revoked',
+      allow_rag_index: false,
+      client_local_id: `term:${local.id}`,
+      updated_at: '2099-01-01T00:00:00Z',
+    },
+    {
+      id: 'm-2',
+      device_uuid: DEVICE_UUID,
+      memory_type: 'confirmed_term',
+      source_origin: 'user_note',
+      source_unarchived: true,
+      source_provenance: {},
+      content: '',
+      term_left: 'KV Cache',
+      term_right: '键值缓存',
+      domain: 'LLM',
+      status: 'confirmed',
+      allow_rag_index: false,
+      client_local_id: 'term:remote-only',
+      updated_at: '2026-12-24T01:00:00Z',
+    },
+  ];
+
+  const res = await pullConfirmedTermsFromServer({
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      listMemoriesFn: async () => remoteItems,
+    },
+  });
+  assert.equal(res.pulled, 2);
+  assert.equal(res.merged, 2);
+
+  const all = listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID });
+  assert.equal(all.find((t) => t.id === local.id)?.status, 'revoked');
+  assert.ok(all.some((t) => t.left === 'KV Cache' && t.right === '键值缓存' && t.status === 'confirmed'));
+});

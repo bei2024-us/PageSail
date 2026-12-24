@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { ArrowUpRight, BookMarked, ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import type { DocumentItem } from '../types/document';
+import type { SourceOrigin } from '../types/rag';
 import { getOrCreateDeviceUUID } from '../utils/device';
 import { loadFiling, type Filing } from '../lib/folders';
 import {
@@ -10,8 +11,10 @@ import {
   isUnarchivedAnnotation,
   listReadingMemories,
 } from '../offline/readerAnnotations';
+import { listConfirmedTerms } from '../offline/terminologyStore';
 import {
   SEARCH_MATCH_TYPE_LABELS,
+  SOURCE_ORIGIN_LABELS,
   collectLiteralHits,
   fuseAndGroupSearchHits,
   matchMemories,
@@ -25,6 +28,7 @@ import {
   type UnifiedSearchHit,
 } from '../lib/libraryLookup';
 import { buildConnections } from '../offline/connections';
+import { TerminologyManagerModal } from './TerminologyManagerModal';
 
 type Props = {
   docs: DocumentItem[];
@@ -40,6 +44,12 @@ const MATCH_BADGE_CLASSES: Record<SearchMatchType, string> = {
   confirmed_term: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
   semantic: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   relation: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+};
+
+const ORIGIN_BADGE_CLASSES: Record<SourceOrigin, string> = {
+  original_doc: 'bg-slate-500/12 text-slate-700 dark:text-slate-300',
+  user_note: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
+  ai_verified_note: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
 };
 
 const EMPTY_FILING: Filing = { folders: [], locations: {} };
@@ -75,9 +85,15 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
   const [checking, setChecking] = useState('');
   const [feedback, setFeedback] = useState('');
   const [revision, setRevision] = useState(0);
+  const [terminologyOpen, setTerminologyOpen] = useState(false);
 
   const visible = useMemo(() => docs.filter((d) => d.device_uuid === device), [docs, device]);
   const titles = useMemo(() => new Map(visible.map((d) => [d.id, d.title])), [visible]);
+  const archivedDocIds = useMemo(() => new Set(titles.keys()), [titles]);
+  const confirmedTermCount = useMemo(
+    () => listConfirmedTerms({ status: 'confirmed', deviceUuid: device }).length,
+    [device, revision],
+  );
 
   const folderOptions = useMemo(
     () => [{ id: 'inbox', name: '待整理' }, ...filing.folders],
@@ -193,6 +209,10 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
   };
 
   const handleOpenHit = (hit: UnifiedSearchHit) => {
+    if (hit.docId.startsWith('memory:')) {
+      setFeedback('该条为独立学习记忆，无对应归档原件可打开。');
+      return;
+    }
     const fallbackExcerpt = hit.anchorText || hit.evidenceText;
     void open(hit.docId, fallbackExcerpt, hit.anchorId ?? null);
   };
@@ -223,17 +243,23 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
         : '仅本机'
     : '仅本机';
 
-  const renderHitMeta = (hit: UnifiedSearchHit, docPreviewOnly?: boolean) => (
-    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-      <span className={`rounded-md px-1.5 py-0.5 font-medium ${MATCH_BADGE_CLASSES[hit.matchType]}`}>
-        {SEARCH_MATCH_TYPE_LABELS[hit.matchType]}
-      </span>
-      <span className="opacity-70">{hit.provenance}</span>
-      {(hit.previewOnly || docPreviewOnly) && (
-        <span className="rounded bg-slate-500/15 px-1.5 py-0.5 opacity-80">仅搜摘要</span>
-      )}
-    </div>
-  );
+  const renderHitMeta = (hit: UnifiedSearchHit, docPreviewOnly?: boolean) => {
+    const origin = hit.sourceOrigin ?? 'original_doc';
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span className={`rounded-md px-1.5 py-0.5 font-medium ${MATCH_BADGE_CLASSES[hit.matchType]}`}>
+          {SEARCH_MATCH_TYPE_LABELS[hit.matchType]}
+        </span>
+        <span className={`rounded-md px-1.5 py-0.5 ${ORIGIN_BADGE_CLASSES[origin]}`}>
+          {SOURCE_ORIGIN_LABELS[origin]}
+        </span>
+        <span className="opacity-70">{hit.provenance}</span>
+        {(hit.previewOnly || docPreviewOnly) && (
+          <span className="rounded bg-slate-500/15 px-1.5 py-0.5 opacity-80">仅搜摘要</span>
+        )}
+      </div>
+    );
+  };
 
   return (
     <dialog
@@ -245,12 +271,22 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
         (dark ? 'bg-[#1e2026] text-slate-100' : 'bg-white text-slate-800')
       }
     >
-      <div className="flex max-h-[85dvh] flex-col gap-3.5 p-4 sm:p-6">
-        <div className="flex items-center justify-between">
+      <div className="relative flex max-h-[85dvh] flex-col gap-3.5 p-4 sm:p-6">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">搜索与联想记录</h2>
-          <button aria-label="关闭搜索" onClick={close}>
-            <X size={20} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTerminologyOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-current/15 px-2.5 py-1.5 text-xs font-medium opacity-85 hover:opacity-100"
+            >
+              <BookMarked size={14} />
+              <span>术语词典 · {confirmedTermCount}</span>
+            </button>
+            <button aria-label="关闭搜索" onClick={close}>
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
         <form
@@ -399,10 +435,23 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                 : [];
               return (
                 <article className="space-y-2 rounded-2xl bg-violet-400/10 p-4" key={m.id}>
-                  <p className="text-xs opacity-70">
-                    {m.createdAt.slice(0, 10)} · {sourceLabel || '本机记录'}
-                    {provenanceParts.length > 0 ? ` · ${provenanceParts.join(' / ')}` : ''}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs opacity-75">
+                    <span>
+                      {m.createdAt.slice(0, 10)} · {sourceLabel || '本机记录'}
+                      {provenanceParts.length > 0 ? ` · ${provenanceParts.join(' / ')}` : ''}
+                    </span>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+                        m.kind === 'recall' && m.via?.includes('AI')
+                          ? ORIGIN_BADGE_CLASSES.ai_verified_note
+                          : ORIGIN_BADGE_CLASSES.user_note
+                      }`}
+                    >
+                      {m.kind === 'recall' && m.via?.includes('AI')
+                        ? SOURCE_ORIGIN_LABELS.ai_verified_note
+                        : SOURCE_ORIGIN_LABELS.user_note}
+                    </span>
+                  </div>
                   <b className="block break-words">{m.question}</b>
                   {m.originalIdea && <p>{m.originalIdea}</p>}
                   {m.selectedText && <p className="text-xs opacity-70">「{m.selectedText}」</p>}
@@ -540,6 +589,16 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
             </div>
           )}
         </div>
+
+        {terminologyOpen && (
+          <TerminologyManagerModal
+            dark={dark}
+            deviceUuid={device}
+            archivedDocIds={archivedDocIds}
+            onClose={() => setTerminologyOpen(false)}
+            onChanged={() => setRevision((v) => v + 1)}
+          />
+        )}
       </div>
     </dialog>
   );
