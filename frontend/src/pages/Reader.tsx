@@ -5,6 +5,9 @@ import { Fragment } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
 import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
 import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
+import { IndexabilityGateBanner } from '../components/IndexabilityGateBanner';
+import { HandwrittenCardViewer } from '../components/HandwrittenCardViewer';
+import { isImageOrHandwrittenDocument } from '../lib/indexabilityGate';
 import {
   hasOriginalPdfSource,
   resolvePageNumberForParagraph,
@@ -4210,6 +4213,29 @@ export default function Reader({
             audioUrl={parsedVoiceNote.audioUrl}
             durationSec={parsedVoiceNote.durationSec}
             note={parsedVoiceNote.note}
+            isDarkMode={isDarkMode}
+          />
+        ) : null}
+
+        {currentReadingDocument && !degradedNotice ? (
+          <IndexabilityGateBanner
+            document={currentReadingDocument}
+            openMode="library"
+            isDarkMode={isDarkMode}
+            onOverrideSuccess={(next) => {
+              setCurrentReadingDocument({
+                ...currentReadingDocument,
+                indexability_level: next.indexability_level as 'recommended' | 'caution' | 'blocked',
+                indexability_override: next.indexability_override,
+                rag_status: next.rag_status,
+              });
+            }}
+          />
+        ) : null}
+
+        {currentReadingDocument && isImageOrHandwrittenDocument(currentReadingDocument) ? (
+          <HandwrittenCardViewer
+            document={currentReadingDocument}
             isDarkMode={isDarkMode}
           />
         ) : null}

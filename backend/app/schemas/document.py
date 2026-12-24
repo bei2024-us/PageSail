@@ -28,7 +28,15 @@ class DocumentTitleUpdateResponse(BaseModel):
     vector_error_message: str | None = None
 
 
+class DocumentRevectorizeRequest(BaseModel):
+    force_index: bool = False
+    indexability_override: bool = False
+    confirm_low_confidence: bool = False
+
+
 class DocumentRevectorizeResponse(BaseModel):
+    indexability_level: str | None = None
+    indexability_override: bool | None = None
     doc_id: UUID
     rag_status: str
     rag_error_code: str | None = None
@@ -63,6 +71,9 @@ class DocumentLinkImportResponse(BaseModel):
 
 
 class DocumentItem(BaseModel):
+    indexability_level: Literal["recommended", "caution", "blocked"] | None = None
+    indexability_override: bool = False
+    indexability_reason: str | None = None
     id: UUID
     device_uuid: str
     title: str

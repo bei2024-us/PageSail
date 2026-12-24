@@ -40,6 +40,9 @@ export type DocumentItem = {
   source_sha256?: string | null;
   parser_provider?: string | null;
   structured_blocks_meta?: StructuredBlockMetaItem[] | null;
+  indexability_level?: 'recommended' | 'caution' | 'blocked' | null;
+  indexability_override?: boolean;
+  indexability_reason?: string | null;
 };
 
 export type UploadDocumentResponse = {
