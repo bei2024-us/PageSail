@@ -30,6 +30,11 @@ import { nextHomeArticleLimit, shouldOpenHomeDrawerFromSwipe, shouldShowHomeScro
 import { getHomeGreeting, pickHomeGreetingQuote } from '../lib/homeGreeting';
 import { LibraryLookup } from '../components/LibraryLookup';
 import {
+  OPEN_READ_LATER_INBOX_EVENT,
+  OPEN_TEMP_READING_EVENT,
+  type TempReadingSession,
+} from '../lib/tempReadingBridge';
+import {
   getUserWebUrlIdentity,
   normalizeUserWebUrlInput,
   UserWebUrlInputError,
@@ -243,10 +248,27 @@ const formatRelativeDateTime = (value: string | null | undefined): string => {
 };
 
 const Practice = lazy(() => import('../practice/Practice'));
+const TempReadingWorkbench = lazy(() => import('../components/TempReadingWorkbench'));
+const ReadLaterInbox = lazy(() => import('../components/ReadLaterInbox'));
 
 export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }: { active?: boolean; onNavigate: (view: AppView) => void; isAboutOpen: boolean; setIsAboutOpen: (open: boolean) => void }) {
   const [historyFirst, setHistoryFirst] = useState(false);
   const [searchFolderId, setSearchFolderId] = useState<string | undefined>(undefined);
+  const [tempSession, setTempSession] = useState<TempReadingSession | null>(null);
+  const [isReadLaterOpen, setIsReadLaterOpen] = useState(false);
+  useEffect(() => {
+    const onOpenTemp = (event: Event) => {
+      const detail = (event as CustomEvent<TempReadingSession>).detail;
+      if (detail) setTempSession(detail);
+    };
+    const onOpenInbox = () => setIsReadLaterOpen(true);
+    window.addEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
+    window.addEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
+    return () => {
+      window.removeEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
+      window.removeEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
+    };
+  }, []);
   const [readyImport, setReadyImport] = useState('');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [homeGreeting] = useState(() => ({
@@ -3092,6 +3114,23 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       </AnimatePresence>
 
 
+      <Suspense fallback={null}>
+        {isReadLaterOpen && (
+          <ReadLaterInbox
+            dark={isDarkMode}
+            onClose={() => setIsReadLaterOpen(false)}
+            onOpenSession={(session) => setTempSession(session)}
+          />
+        )}
+        {tempSession && (
+          <TempReadingWorkbench
+            session={tempSession}
+            docs={visibleDocuments}
+            dark={isDarkMode}
+            onClose={() => setTempSession(null)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
