@@ -10,6 +10,9 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (savedInstanceState == null) {
+            PageSailSharePlugin.cleanupTempViewRoot(getApplicationContext());
+        }
         registerPlugin(PageSailSharePlugin.class);
         registerPlugin(LocalPodcastPlugin.class);
         super.onCreate(savedInstanceState);
