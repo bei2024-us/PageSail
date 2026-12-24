@@ -14,6 +14,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
+from app.api.v1.rag import clear_inline_rag_cache
 from app.core.db import get_supabase_client
 from app.utils.oss_client import playback_url
 from app.core.deps import get_device_uuid
@@ -576,6 +577,7 @@ def _refresh_vector_title_context(
                 documents=upd_documents,
                 metadatas=upd_metadatas,
             )
+            clear_inline_rag_cache(device_uuid=device_uuid)
             logger.info(
                 "Refreshed vector title context: doc_id=%s chunks=%s (no re-embed)",
                 doc_id,
@@ -604,6 +606,7 @@ def _delete_document_vectors(*, device_uuid: str, doc_id: str) -> int:
             ids.append(str(raw_id))
     if ids:
         collection.delete(ids=ids)
+    clear_inline_rag_cache(device_uuid=device_uuid)
     return len(ids)
 
 
@@ -793,6 +796,7 @@ def _chunk_and_store_with_retry(
                         device_uuid=device_uuid, doc_id=doc_id,
                         old_title=title_before, new_title=title_after,
                     )
+            clear_inline_rag_cache(device_uuid=device_uuid)
             return result
         except Exception as exc:
             last_error = exc
@@ -2935,6 +2939,7 @@ async def update_document_title(
             old_title=old_title,
             new_title=new_title,
         )
+        clear_inline_rag_cache(device_uuid=device_uuid)
 
         return DocumentTitleUpdateResponse(
             doc_id=doc_id,
