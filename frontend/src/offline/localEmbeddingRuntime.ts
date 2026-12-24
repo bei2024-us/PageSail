@@ -37,6 +37,7 @@ export type LocalEmbeddingLoadProgress = {
 };
 
 type LocalEmbeddingLoadOptions = {
+  allowRemoteDownload?: boolean;
   onProgress?: (progress: LocalEmbeddingLoadProgress) => void;
 };
 
@@ -94,6 +95,10 @@ export const assertLocalEmbeddingCacheAvailable = (): void => {
 
 const loadExtractor = (options?: LocalEmbeddingLoadOptions): Promise<FeatureExtractor> => {
   if (!extractorPromise) {
+    // A partial browser cache can still trigger network requests for weights or WASM.
+    if (options?.allowRemoteDownload === false) {
+      return Promise.reject(new Error('本机语义模型尚未载入，本次仅使用词法检索。'));
+    }
     extractorPromise = (async () => {
       assertLocalEmbeddingCacheAvailable();
       const { env, pipeline } = await import('@huggingface/transformers');
@@ -162,11 +167,11 @@ export const loadLocalEmbeddingModel = async (
 };
 
 /** 对一批文本编码为 384 维向量（mean pooling + normalize），与端侧 chunk 向量同构。 */
-export const embedTexts = async (texts: string[]): Promise<number[][]> => {
+export const embedTexts = async (texts: string[], options?: LocalEmbeddingLoadOptions): Promise<number[][]> => {
   if (texts.length === 0) {
     return [];
   }
-  const extractor = await loadExtractor();
+  const extractor = await loadExtractor(options);
   const output = await extractor(texts, { pooling: 'mean', normalize: true });
   if (output.dims.length !== 2) {
     throw new Error(`Expected 2D pooled embeddings, got ${output.dims.join('x')}`);

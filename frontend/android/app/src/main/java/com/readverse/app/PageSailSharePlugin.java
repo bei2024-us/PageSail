@@ -286,6 +286,9 @@ public class PageSailSharePlugin extends Plugin {
                 fos.getFD().sync();
             }
 
+            if (expectedBytes > 0L && totalBytes != expectedBytes) {
+                throw new StorageError("corrupted");
+            }
             if (totalBytes <= 0L) {
                 throw new StorageError("empty");
             }
@@ -756,7 +759,8 @@ public class PageSailSharePlugin extends Plugin {
     public void readStoredChunk(PluginCall call) {
         String storage = call.getString("storage");
         String id = call.getString("id");
-        Long rawOffset = call.getLong("offset");
+        // JSON integers within 32 bits arrive as Integer, which getLong ignores.
+        Object rawOffset = call.getData().opt("offset");
         Integer rawLength = call.getInt("length");
 
         if (!"temp_view".equals(storage) && !"read_later".equals(storage)) {
@@ -767,7 +771,7 @@ public class PageSailSharePlugin extends Plugin {
             call.reject("invalid_id");
             return;
         }
-        long offset = rawOffset == null ? 0L : Math.max(0L, rawOffset);
+        long offset = rawOffset instanceof Number ? Math.max(0L, ((Number) rawOffset).longValue()) : 0L;
         int length = rawLength == null
             ? DEFAULT_READ_CHUNK_SIZE
             : Math.min(MAX_READ_CHUNK_SIZE, Math.max(1, rawLength));

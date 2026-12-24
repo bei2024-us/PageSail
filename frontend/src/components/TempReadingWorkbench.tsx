@@ -27,7 +27,6 @@ import { describeNativeShareError } from '../lib/shareFile';
 import {
   buildStandaloneExcerptInput,
   buildTempViewLookupOptions,
-  cleanupTempReadingSession,
   exportSessionToFile,
   formatByteSize,
   isImageMime,
@@ -142,11 +141,6 @@ export default function TempReadingWorkbench({
     }
   }, [scopeMode, folderId]);
 
-  const handleClose = useCallback(() => {
-    void cleanupTempReadingSession(session);
-    onClose();
-  }, [onClose, session]);
-
   const handleTextSelect = useCallback(
     (selection: LocalPdfSelectionContext) => {
       setActiveSelection(selection);
@@ -212,7 +206,7 @@ export default function TempReadingWorkbench({
       aria-modal="true"
       aria-label="临时阅读对照工作台"
       className={
-        'fixed inset-0 z-[180] flex flex-col ' +
+        'fixed inset-0 z-[201] flex flex-col ' +
         (dark ? 'bg-[#12141a] text-slate-100' : 'bg-[#F5F4F0] text-slate-800')
       }
     >
@@ -225,7 +219,7 @@ export default function TempReadingWorkbench({
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
-            onClick={handleClose}
+            onClick={onClose}
             aria-label="关闭临时阅读工作台"
             className="rounded-xl p-1.5 hover:bg-slate-500/15"
           >

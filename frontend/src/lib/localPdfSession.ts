@@ -79,8 +79,12 @@ function normalizeBaseUrl(baseUrl?: string): string {
 
 export function buildLocalPdfDocumentOptions(source: LocalPdfSource, baseUrl?: string) {
   const base = normalizeBaseUrl(baseUrl);
+  // PDF.js transfers the buffer to its worker. Keep the source reusable across opens.
+  const input = 'data' in source
+    ? { data: source.data instanceof ArrayBuffer ? source.data.slice(0) : source.data.slice() }
+    : source;
   return {
-    ...source,
+    ...input,
     cMapUrl: `${base}pdfjs/cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${base}pdfjs/standard_fonts/`,
@@ -348,8 +352,8 @@ export async function openLocalPdfDocument(
   },
 ): Promise<OpenLocalPdfResult> {
   const [pdfjs, workerModule] = await Promise.all([
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
+    import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
   ]);
 
   if (!pdfjsWorkerConfigured) {

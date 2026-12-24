@@ -30,9 +30,8 @@ import { nextHomeArticleLimit, shouldOpenHomeDrawerFromSwipe, shouldShowHomeScro
 import { getHomeGreeting, pickHomeGreetingQuote } from '../lib/homeGreeting';
 import { LibraryLookup } from '../components/LibraryLookup';
 import {
-  OPEN_READ_LATER_INBOX_EVENT,
-  OPEN_TEMP_READING_EVENT,
-  type TempReadingSession,
+  isNonLibrarySessionActive,
+  subscribeActiveTempReadingOpenMode,
 } from '../lib/tempReadingBridge';
 import {
   getUserWebUrlIdentity,
@@ -248,27 +247,10 @@ const formatRelativeDateTime = (value: string | null | undefined): string => {
 };
 
 const Practice = lazy(() => import('../practice/Practice'));
-const TempReadingWorkbench = lazy(() => import('../components/TempReadingWorkbench'));
-const ReadLaterInbox = lazy(() => import('../components/ReadLaterInbox'));
 
 export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }: { active?: boolean; onNavigate: (view: AppView) => void; isAboutOpen: boolean; setIsAboutOpen: (open: boolean) => void }) {
   const [historyFirst, setHistoryFirst] = useState(false);
   const [searchFolderId, setSearchFolderId] = useState<string | undefined>(undefined);
-  const [tempSession, setTempSession] = useState<TempReadingSession | null>(null);
-  const [isReadLaterOpen, setIsReadLaterOpen] = useState(false);
-  useEffect(() => {
-    const onOpenTemp = (event: Event) => {
-      const detail = (event as CustomEvent<TempReadingSession>).detail;
-      if (detail) setTempSession(detail);
-    };
-    const onOpenInbox = () => setIsReadLaterOpen(true);
-    window.addEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
-    window.addEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
-    return () => {
-      window.removeEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
-      window.removeEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
-    };
-  }, []);
   const [readyImport, setReadyImport] = useState('');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [homeGreeting] = useState(() => ({
@@ -1088,7 +1070,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     if (replayingQueueRef.current) {
       return;
     }
-    if (!force && !canAttemptAutoNetwork()) {
+    if (!force && (isNonLibrarySessionActive() || !canAttemptAutoNetwork())) {
       return;
     }
 
@@ -1116,6 +1098,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       }
 
       for (const task of pendingTasks) {
+        if (!force && isNonLibrarySessionActive()) break;
         try {
           if (task.kind === 'text') {
             const title = task.payload.title?.trim() || '离线文本速记';
@@ -1198,6 +1181,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           if (task.kind === 'voice') {
             if (task.status === 'pending') {
               const voiceFile = await readPendingFileBlob(task.id);
+              if (!force && isNonLibrarySessionActive()) break;
               if (!voiceFile) {
                 await removePendingUploadById(task.id);
                 failedCount += 1;
@@ -1300,6 +1284,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
           if (task.status === 'pending') {
             const file = await readPendingFileBlob(task.id);
+            if (!force && isNonLibrarySessionActive()) break;
             if (!file) {
               await removePendingUploadById(task.id);
               failedCount += 1;
@@ -1460,8 +1445,17 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   useEffect(() => {
     replayPendingUploads();
 
+    // App also resets the mode on teardown. Let Home cancel that replay on unmount.
+    let resumeTimer: number | undefined;
+    const unsubscribe = subscribeActiveTempReadingOpenMode((mode) => {
+      window.clearTimeout(resumeTimer);
+      if (mode === 'library' && navigator.onLine && readPendingUploadsForReplay().length > 0) {
+        resumeTimer = window.setTimeout(() => void replayPendingUploads(), 0);
+      }
+    });
+
     const triggerReplay = () => {
-      if (!canAttemptAutoNetwork()) {
+      if (isNonLibrarySessionActive() || !canAttemptAutoNetwork()) {
         return;
       }
 
@@ -1499,6 +1493,8 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     }, 8000);
 
     return () => {
+      unsubscribe();
+      window.clearTimeout(resumeTimer);
       window.removeEventListener('online', triggerReplay);
       window.removeEventListener('focus', triggerReplay);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -3112,25 +3108,6 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           </>
         )}
       </AnimatePresence>
-
-
-      <Suspense fallback={null}>
-        {isReadLaterOpen && (
-          <ReadLaterInbox
-            dark={isDarkMode}
-            onClose={() => setIsReadLaterOpen(false)}
-            onOpenSession={(session) => setTempSession(session)}
-          />
-        )}
-        {tempSession && (
-          <TempReadingWorkbench
-            session={tempSession}
-            docs={visibleDocuments}
-            dark={isDarkMode}
-            onClose={() => setTempSession(null)}
-          />
-        )}
-      </Suspense>
     </div>
   );
 }

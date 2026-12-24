@@ -772,6 +772,7 @@ def _chunk_and_store_with_retry(
 ) -> dict[str, int | str]:
     last_error: Exception | None = None
     for attempt in range(1, _DOCUMENT_VECTORIZE_MAX_ATTEMPTS + 1):
+        vectors_written = False
         try:
             if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
                 raise RuntimeError("Document was deleted before vectorization")
@@ -786,6 +787,7 @@ def _chunk_and_store_with_retry(
                 source_url=source_url,
                 image_assets=image_assets,
             )
+            vectors_written = True
             if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
                 _delete_document_vectors(device_uuid=device_uuid, doc_id=doc_id)
                 raise RuntimeError("Document was deleted during vectorization")
@@ -796,7 +798,6 @@ def _chunk_and_store_with_retry(
                         device_uuid=device_uuid, doc_id=doc_id,
                         old_title=title_before, new_title=title_after,
                     )
-            clear_inline_rag_cache(device_uuid=device_uuid)
             return result
         except Exception as exc:
             last_error = exc
@@ -809,6 +810,9 @@ def _chunk_and_store_with_retry(
                 _DOCUMENT_VECTORIZE_MAX_ATTEMPTS,
                 exc,
             )
+        finally:
+            if vectors_written:
+                clear_inline_rag_cache(device_uuid=device_uuid)
     assert last_error is not None
     raise last_error
 

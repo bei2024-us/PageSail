@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { Capacitor } from '@capacitor/core';
+import {
+  __installIndexedDbJsonMemoryStoreForTests,
+  __resetIndexedDbJsonMemoryStoreForTests,
+} from '../offline/indexedDbJsonStore';
 
 import type { DocumentItem } from '../types/document';
 import type { Filing } from './folders';
@@ -20,14 +26,35 @@ import {
   runShelfSemanticSearch,
 } from './libraryLookup';
 import { MAX_SHARE_FILE_BYTES } from './shareFile';
-import {
+
+// Capacitor captures native method headers when the bridge registers its plugin.
+const android = Capacitor as typeof Capacitor & {
+  PluginHeaders?: unknown[];
+  nativePromise?: (plugin: string, method: string, args: { id: string; offset?: number }) => Promise<unknown>;
+};
+android.PluginHeaders = [{
+  name: 'PageSailShare',
+  methods: ['listReadLater', 'openReadLater', 'deleteReadLater', 'readStoredChunk']
+    .map((name) => ({ name, rtype: 'promise' })),
+}];
+const {
   buildStandaloneExcerptInput,
+  getActiveTempReadingOpenMode,
+  isNonLibrarySessionActive,
+  setActiveTempReadingOpenMode,
+  subscribeActiveTempReadingOpenMode,
+  deleteReadLaterEntry,
+  exportSessionToFile,
+  listReadLaterEntries,
+  openReadLaterAsSession,
+  saveTempSessionToReadLater,
   buildTempViewLookupOptions,
   createWebTempReadingSession,
   formatByteSize,
   isImageMime,
   isPdfMime,
-} from './tempReadingBridge';
+} = await import('./tempReadingBridge');
+delete android.PluginHeaders;
 
 const DEVICE_UUID = '22222222-2222-4222-8222-222222222222';
 
@@ -55,6 +82,8 @@ test.beforeEach(() => {
 });
 
 test.afterEach(() => {
+  delete android.nativePromise;
+  __resetIndexedDbJsonMemoryStoreForTests();
   clearShelfSearchCache();
   __resetTerminologyStoreForTests(DEVICE_UUID);
   __resetReaderAnnotationsForTests();
@@ -179,4 +208,95 @@ test('createWebTempReadingSession 拒收空文件、超限与不支持类型', a
     type: 'application/pdf',
   });
   await assert.rejects(createWebTempReadingSession(oversize), /oversize/);
+});
+
+test('Android merges picker and native records and routes marked and legacy IDs', async (t) => {
+  t.mock.method(Capacitor, 'getPlatform', () => 'android');
+  __installIndexedDbJsonMemoryStoreForTests();
+  const file = new File(['picked'], 'picked.pdf', { type: 'application/pdf' });
+  const web = await saveTempSessionToReadLater(await createWebTempReadingSession(file));
+  assert.equal(web.storage, 'web');
+  const native = {
+    id: 'native-id', filePath: '/files/native.pdf', fileName: 'native.pdf', mime: file.type,
+    byteSize: 10, contentHash: 'sha256:native', createdAt: '2000-01-01T00:00:00Z',
+  };
+  let deleted = false;
+  android.nativePromise = async (_, method, args) => {
+    if (method === 'listReadLater') return { items: deleted ? [] : [native] };
+    assert.equal(args.id, native.id);
+    if (method === 'openReadLater') return native;
+    assert.equal(method, 'deleteReadLater');
+    deleted = true;
+    return { deleted };
+  };
+  const { items, totalBytes } = await listReadLaterEntries();
+  assert.deepEqual(items, [web, { ...native, storage: 'native' }]);
+  assert.equal(totalBytes, file.size + native.byteSize);
+  for (const storage of [web.storage, undefined]) {
+    const session = await openReadLaterAsSession(web.id, storage);
+    assert.equal(await session.webFile?.text(), 'picked');
+  }
+  for (const storage of [items[1].storage, undefined]) {
+    assert.equal((await openReadLaterAsSession(native.id, storage)).nativeId, native.id);
+  }
+  await deleteReadLaterEntry(web.id, web.storage);
+  await assert.rejects(openReadLaterAsSession(web.id, 'web'), /not_found/);
+  assert.deepEqual((await listReadLaterEntries()).items, [items[1]]);
+  const again = await saveTempSessionToReadLater(await createWebTempReadingSession(file));
+  await deleteReadLaterEntry(again.id);
+  await deleteReadLaterEntry(native.id, items[1].storage);
+  assert.deepEqual(await listReadLaterEntries(), { items: [], totalBytes: 0 });
+});
+
+test('Android stored export preserves 32-bit offsets across 192 KiB chunks', async (t) => {
+  // The JS mock cannot reproduce PluginCall.getLong dropping Integer values.
+  const java = readFileSync(new URL(
+    '../../android/app/src/main/java/com/readverse/app/PageSailSharePlugin.java', import.meta.url,
+  ), 'utf8');
+  assert.match(java, /call\.getData\(\)\.opt\("offset"\)/);
+  assert.match(java, /rawOffset instanceof Number.*\.longValue\(\)/);
+  t.mock.method(Capacitor, 'getPlatform', () => 'android');
+  const size = 192 * 1024;
+  const bytes = Buffer.alloc(2 * size + 1, 1);
+  bytes.fill(2, size);
+  bytes[2 * size] = 3;
+  const offsets: number[] = [];
+  android.nativePromise = async (_, method, { id, offset }) => {
+    assert.equal(method, 'readStoredChunk');
+    assert.equal(id, 'large');
+    assert.equal(offset, offsets.length * size);
+    offsets.push(offset);
+    const chunk = bytes.subarray(offset, offset + size);
+    const nextOffset = offset + chunk.length;
+    return { chunk: chunk.toString('base64'), nextOffset, done: nextOffset === bytes.length, byteSize: bytes.length };
+  };
+  const file = await exportSessionToFile({
+    sessionId: 'large', nativeId: 'large', nativeStorage: 'read_later', openMode: 'read_later',
+    fileName: 'large.pdf', mime: 'application/pdf', byteSize: bytes.length, source: null,
+    contentHash: 'sha256:large', createdAt: '2026-01-01T00:00:00Z',
+  });
+  assert.deepEqual(offsets, [0, size, 2 * size]);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes);
+});
+
+test('连续替换临时阅读与稍后处理只在退出时恢复一次自动上传', () => {
+  const changes: string[] = [];
+  const unsubscribe = subscribeActiveTempReadingOpenMode(mode => changes.push(mode));
+  try {
+    assert.equal(getActiveTempReadingOpenMode(), 'library');
+    setActiveTempReadingOpenMode('temp_view');
+    assert.equal(isNonLibrarySessionActive(), true);
+    setActiveTempReadingOpenMode('temp_view');
+    setActiveTempReadingOpenMode('read_later');
+    assert.equal(isNonLibrarySessionActive(), true);
+    setActiveTempReadingOpenMode('library');
+    setActiveTempReadingOpenMode('library');
+    assert.equal(isNonLibrarySessionActive(), false);
+    unsubscribe();
+    setActiveTempReadingOpenMode('temp_view');
+    assert.deepEqual(changes, ['temp_view', 'read_later', 'library']);
+  } finally {
+    unsubscribe();
+    setActiveTempReadingOpenMode('library');
+  }
 });
