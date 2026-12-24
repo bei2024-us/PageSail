@@ -111,6 +111,7 @@ import {
   paragraphIdFromIndex,
   paragraphIndexFromId,
   resolveParagraphIndexByContent,
+  splitMarkdownBlockSegments,
 } from '../lib/readerAnchor';
 import {
   addReaderAnnotation,
@@ -925,7 +926,7 @@ const buildReaderBlocks = (
 ): ReaderBlock[] => {
   const normalized = raw.replace(/\r\n/g, '\n').trim();
   const sourceSegments = normalized
-    ? normalized.split(/\n{2,}/).map((segment) => segment.trim()).filter(Boolean)
+    ? splitMarkdownBlockSegments(normalized)
     : fallbackParagraphs;
 
   const parsedBlocks = sourceSegments.map((segment) => {

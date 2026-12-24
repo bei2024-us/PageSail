@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 import json
 import logging
 import re
@@ -104,6 +106,7 @@ class _Block:
     section: str
     kind: str
     depth: int
+    segment_index: int
 
 
 def _line_kind(line: str) -> str:
@@ -123,55 +126,88 @@ def _starts_table(lines: list[str], i: int) -> bool:
     )
 
 
-def _parse_blocks(markdown: str) -> tuple[list[_Block], bool]:
-    lines = markdown.splitlines()
+def split_markdown_block_segments(markdown: str) -> list[str]:
+    """Mirror readerAnchor.ts: only a line starting with the active delimiter can close it."""
+    segments, current = [], []
+    protected = None
+    for line in markdown.replace("\r\n", "\n").split("\n"):
+        stripped = line.strip()
+        if not stripped and not protected:
+            if current:
+                segments.append("\n".join(current).strip())
+                current = []
+            continue
+        current.append(line)
+        if protected:
+            if stripped.startswith(protected):
+                protected = None
+        elif stripped.startswith("```"):
+            protected = "```"
+        elif stripped.startswith("$$") and not stripped[2:].endswith("$$"):
+            protected = "$$"
+    if current:
+        segments.append("\n".join(current).strip())
+    return segments
+
+
+def _parse_blocks(markdown: str, title: str | None = None) -> tuple[list[_Block], bool]:
     headings: list[tuple[int, str]] = []
     blocks = []
-    i = 0
-    while i < len(lines):
-        start = i
-        line = lines[i].strip()
-        i += 1
-        if not line:
-            continue
-        heading = _trim_heading_marker(line)
-        if heading:
-            while headings and headings[-1][0] >= heading[0]:
-                headings.pop()
-            headings.append(heading)
-            continue
+    heading_count = 0
+    leading_h1 = None
+    for segment_index, segment in enumerate(split_markdown_block_segments(markdown)):
+        lines = segment.splitlines()
+        i = 0
+        while i < len(lines):
+            start = i
+            line = lines[i].strip()
+            i += 1
+            if not line:
+                continue
+            heading = _trim_heading_marker(line)
+            if heading:
+                # Ignore a synthetic title for strategy only, keeping its breadcrumb.
+                if not blocks and not headings and heading[0] == 1:
+                    leading_h1 = heading[1]
+                heading_count += 1
+                while headings and headings[-1][0] >= heading[0]:
+                    headings.pop()
+                headings.append(heading)
+                continue
 
-        if line.startswith("```"):
-            kind = "code"
-            while i < len(lines):
-                i += 1
-                if lines[i - 1].strip() == "```":
-                    break
-        elif line.startswith("$$"):
-            kind = "formula"
-            if not line[2:].endswith("$$"):
+            if line.startswith("```"):
+                kind = "code"
                 while i < len(lines):
                     i += 1
-                    if lines[i - 1].rstrip().endswith("$$"):
+                    if lines[i - 1].strip().startswith("```"):
                         break
-        elif _starts_table(lines, start):
-            kind = "table"
-            while i < len(lines) and "|" in lines[i]:
-                i += 1
-        else:
-            kind = _line_kind(line)
-            while i < len(lines):
-                following = lines[i].strip()
-                if (
-                    not following or following.startswith(("```", "$$"))
-                    or _trim_heading_marker(following) or _starts_table(lines, i)
-                    or _line_kind(following) != kind
-                ):
-                    break
-                i += 1
-        section = " > ".join(title for _, title in headings)
-        blocks.append(_Block("\n".join(lines[start:i]).strip(), section, kind, len(headings)))
-    return blocks, bool(headings)
+            elif line.startswith("$$"):
+                kind = "formula"
+                if not line[2:].endswith("$$"):
+                    while i < len(lines):
+                        i += 1
+                        if lines[i - 1].strip().startswith("$$"):
+                            break
+            elif _starts_table(lines, start):
+                kind = "table"
+                while i < len(lines) and "|" in lines[i]:
+                    i += 1
+            else:
+                kind = _line_kind(line)
+                while i < len(lines):
+                    following = lines[i].strip()
+                    if (
+                        not following or following.startswith(("```", "$$"))
+                        or _trim_heading_marker(following) or _starts_table(lines, i)
+                        or _line_kind(following) != kind
+                    ):
+                        break
+                    i += 1
+            section = " > ".join(title for _, title in headings)
+            blocks.append(_Block("\n".join(lines[start:i]).strip(), section, kind, len(headings), segment_index))
+    if leading_h1 and (heading_count == 1 or leading_h1 == (title or "").strip()):
+        heading_count -= 1
+    return blocks, heading_count > 0
 
 
 def _is_glossary_entry(text: str) -> bool:
@@ -270,12 +306,51 @@ def _block_pieces(block: _Block, strategy: str) -> list[str]:
     return [_with_section_context(piece, section) for piece in splitter.split_text(block.text) if piece.strip()]
 
 
-def build_markdown_chunks(markdown_text: str) -> list[MarkdownChunk]:
-    blocks, has_headings = _parse_blocks(markdown_text)
+def _match_text(text: str) -> str:
+    return re.sub(r"\s+", "", _strip_markdown_for_paragraph_anchor(text)).casefold()
+
+
+def _page_candidates(anchors: Sequence[Any] | None) -> list[tuple[str, int]]:
+    candidates = []
+    for anchor in anchors or ():
+        if isinstance(anchor, dict):
+            page, text = anchor.get("page_index"), anchor.get("text_excerpt")
+        else:
+            page, text = getattr(anchor, "page_index", None), getattr(anchor, "text_excerpt", None)
+        if type(page) is int and page >= 0 and isinstance(text, str):
+            normalized = _match_text(text)
+            if len(normalized) >= 8:
+                candidates.append((normalized, page))
+    return candidates
+
+
+def _match_page(text: str, candidates: list[tuple[str, int]]) -> int | None:
+    if not candidates:
+        return None
+    normalized = _match_text(text)
+    if len(normalized) < 8:
+        return None
+    pages = {page for excerpt, page in candidates if excerpt in normalized or normalized in excerpt
+             or (len(normalized) >= 24 and excerpt.startswith(normalized[:24]))}
+    return pages.pop() if len(pages) == 1 else None
+
+
+def build_markdown_chunks(
+    markdown_text: str, title: str | None = None, block_anchors: Sequence[Any] | None = None,
+) -> list[MarkdownChunk]:
+    blocks, has_headings = _parse_blocks(markdown_text, title)
     strategy = _detect_chunk_strategy(blocks, has_headings)
-    anchors = _build_stable_paragraph_ids([block.text for block in blocks])
+    # Adjacent structures may require different embedding chunks but share a reader segment.
+    segments: dict[int, list[str]] = {}
+    for block in blocks:
+        segments.setdefault(block.segment_index, []).append(block.text)
+    ids = _build_stable_paragraph_ids(["\n".join(parts) for parts in segments.values()])
+    anchors = dict(zip(segments, ids))
+    candidates = _page_candidates(block_anchors)
     chunks = []
     for index, block in enumerate(blocks):
+        anchor = anchors[block.segment_index]
+        page = _match_page(block.text, candidates)
         for piece in _block_pieces(block, strategy):
             chunks.append(MarkdownChunk(
                 text=piece,
@@ -283,8 +358,9 @@ def build_markdown_chunks(markdown_text: str) -> list[MarkdownChunk]:
                 content_type=block.kind,
                 section_depth=block.depth,
                 chunk_strategy=strategy,
-                parent_chunk_id=f"parent_{index}_{anchors[index]}",
-                stable_paragraph_id=anchors[index],
+                parent_chunk_id=f"parent_{index}_{anchor}",
+                stable_paragraph_id=anchor,
+                page_index=page,
             ))
     return chunks
 
@@ -467,6 +543,7 @@ def _find_reusable_chunk_ids(
     *,
     expected_ids: list[str],
     expected_chunks: list[str],
+    expected_metadata: list[dict],
     device_uuid: str,
     doc_id: str,
 ) -> dict[int, str]:
@@ -493,6 +570,9 @@ def _find_reusable_chunk_ids(
             continue
         if str(metadata.get("doc_id") or "") != doc_id:
             continue
+        # Chroma merges metadata on update. Re-stage to actually drop a stale page.
+        if "page_index" in metadata and "page_index" not in expected_metadata[expected_index]:
+            continue
         document = str(documents[row_index] if row_index < len(documents) else "")
         if document == expected_chunks[expected_index] and metadata.get("rag_status", "ready") == "ready":
             reusable[expected_index] = chunk_id
@@ -506,11 +586,13 @@ def chunk_and_store(
     doc_id: str | None = None,
     source_url: str = "",
     image_assets: list[dict] | None = None,
+    title: str | None = None,
+    block_anchors: Sequence[Any] | None = None,
 ) -> dict[str, int | str]:
     """Split markdown, embed chunks, and store vectors in ChromaDB."""
     normalized_doc_id = doc_id or str(uuid.uuid4())
 
-    markdown_chunks = build_markdown_chunks(markdown_text)
+    markdown_chunks = build_markdown_chunks(markdown_text, title=title, block_anchors=block_anchors)
     chunks = [chunk.text for chunk in markdown_chunks]
 
     if not chunks:
@@ -558,6 +640,7 @@ def chunk_and_store(
             existing_result,
             expected_ids=legacy_ids,
             expected_chunks=chunks,
+            expected_metadata=ready_metadatas,
             device_uuid=device_uuid,
             doc_id=normalized_doc_id,
         )

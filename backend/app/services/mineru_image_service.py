@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import math
 import re
 import tempfile
 import zipfile
@@ -31,6 +32,15 @@ class MinerUImageAsset:
     bbox: list[float] | None = None
 
 
+@dataclass(frozen=True)
+class MinerUBlockAnchor:
+    index: int
+    block_type: str
+    page_index: int
+    text_excerpt: str
+    bbox: list[float] | None = None
+
+
 @dataclass(slots=True)
 class MinerUImageInspectionResult:
     source: str
@@ -40,6 +50,7 @@ class MinerUImageInspectionResult:
     zip_file_count: int
     image_files: list[str]
     image_assets: list[MinerUImageAsset]
+    block_anchors: list[MinerUBlockAnchor] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -134,6 +145,61 @@ def _flatten_text_nodes(nodes: list | None) -> str | None:
     return " ".join(parts).strip()
 
 
+def _normalize_bbox(raw_bbox: object) -> list[float] | None:
+    if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) != 4:
+        return None
+    if any(type(value) not in (int, float) for value in raw_bbox):
+        return None
+    try:
+        values = list(map(float, raw_bbox))
+    except OverflowError:
+        return None
+    return values if all(map(math.isfinite, values)) else None
+
+
+_BLOCK_TYPES = {
+    "text": "paragraph", "paragraph": "paragraph", "title": "heading", "heading": "heading",
+    "table": "table", "equation": "formula", "interline_equation": "formula",
+    "formula": "formula", "list": "list", "image": "image",
+}
+
+
+def _anchor_text(node: object) -> str:
+    if isinstance(node, str):
+        return node.strip()
+    if isinstance(node, dict):
+        node = [node[key] for key in (
+            "content", "text", "paragraph_content", "title_content", "heading_content",
+            "table_caption", "table_body", "html", "table_footnote", "latex", "equation",
+            "equation_content", "formula", "list_items", "item_content", "list_item_content",
+            "image_caption", "image_footnote", "caption", "footnote",
+        ) if key in node]
+    if isinstance(node, list):
+        return " ".join(filter(None, map(_anchor_text, node)))
+    return ""
+
+
+def extract_block_anchors_from_content_list(content_list: list) -> list[MinerUBlockAnchor]:
+    anchors = []
+    for page_index, page in enumerate(content_list):
+        # v2 groups blocks by page; flat lists require an explicit page.
+        if isinstance(page, dict):
+            page_index = page.get("page_idx", page.get("page_index"))
+            page = [page]
+        if not isinstance(page, list) or type(page_index) is not int or page_index < 0:
+            continue
+        for item in page:
+            if not isinstance(item, dict):
+                continue
+            kind = _BLOCK_TYPES.get(str(item.get("type")))
+            if kind:
+                anchors.append(MinerUBlockAnchor(
+                    index=len(anchors), block_type=kind, page_index=page_index,
+                    text_excerpt=_anchor_text(item)[:256], bbox=_normalize_bbox(item.get("bbox")),
+                ))
+    return anchors
+
+
 def inspect_image_assets(source: str | Path, *, data_id: str | None = None) -> MinerUImageInspectionResult:
     task_result = parse_document(source, data_id=data_id)
     return inspect_image_assets_from_task_result(task_result)
@@ -178,7 +244,7 @@ def inspect_image_assets_from_task_result(task_result: MinerUTaskResult) -> Mine
                             relative_path=relative_path,
                             caption=_flatten_text_nodes(content.get("image_caption")),
                             footnote=_flatten_text_nodes(content.get("image_footnote")),
-                            bbox=item.get("bbox") if isinstance(item.get("bbox"), list) else None,
+                            bbox=_normalize_bbox(item.get("bbox")),
                         )
                     )
 
@@ -203,6 +269,7 @@ def inspect_image_assets_from_task_result(task_result: MinerUTaskResult) -> Mine
                 zip_file_count=len(names),
                 image_files=image_files,
                 image_assets=image_assets,
+                block_anchors=extract_block_anchors_from_content_list(content_list),
             )
     finally:
         zip_path.unlink(missing_ok=True)

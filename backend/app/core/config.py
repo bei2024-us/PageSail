@@ -104,6 +104,24 @@ class Settings(BaseSettings):
     document_upload_max_bytes: int = 25 * 1024 * 1024
     voice_note_upload_max_bytes: int = 25 * 1024 * 1024
 
+    document_parser_provider: Literal["auto", "mineru", "paddleocr"] = "auto"
+    paddleocr_api_key: str = ""
+    paddleocr_job_url: str = ""
+    baidu_api_key: str = ""
+    baidu_job_url: str = ""
+    paddleocr_model: str = "PaddleOCR-VL-1.5"
+    paddleocr_poll_interval_sec: float = 2.0
+    paddleocr_poll_timeout_sec: float = 180.0
+    paddleocr_http_timeout_sec: float = 60.0
+
+    @property
+    def effective_paddleocr_api_key(self) -> str:
+        return (self.paddleocr_api_key or self.baidu_api_key).strip()
+
+    @property
+    def effective_paddleocr_job_url(self) -> str:
+        return (self.paddleocr_job_url or self.baidu_job_url or "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs").strip()
+
     mineru_api_key: str = ""
     mineru_base_url: str = "https://mineru.net/api"
     mineru_model_version: str = "vlm"
@@ -122,6 +140,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",
+        extra="ignore",  # Shared dotenv files can contain unrelated service settings.
     )
 
 
