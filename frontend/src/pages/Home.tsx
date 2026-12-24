@@ -246,6 +246,7 @@ const Practice = lazy(() => import('../practice/Practice'));
 
 export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }: { active?: boolean; onNavigate: (view: AppView) => void; isAboutOpen: boolean; setIsAboutOpen: (open: boolean) => void }) {
   const [historyFirst, setHistoryFirst] = useState(false);
+  const [searchFolderId, setSearchFolderId] = useState<string | undefined>(undefined);
   const [readyImport, setReadyImport] = useState('');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [homeGreeting] = useState(() => ({
@@ -2127,9 +2128,9 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         <QuietLibrary docs={visibleDocuments} active={!!active} dark={isDarkMode} loading={isDocumentsLoading} navigate={onNavigate}
           open={id=>void openDocumentById(id)} manage={(doc, anchor)=>{setManageAnchor(anchor);setManagedDocument(doc);}}
           create={panel=>panel==='voice' ? openVoicePanel() : setFabPanel(panel)}
-          search={history=>{setHistoryFirst(history);setIsSearchExpanded(true);}}
+          search={(history, folderId)=>{setHistoryFirst(history);setSearchFolderId(folderId);setIsSearchExpanded(true);}}
           toggleTheme={toggleTheme} about={()=>setIsAboutOpen(true)} />
-        {isSearchExpanded && <LibraryLookup historyFirst={historyFirst} docs={visibleDocuments} dark={isDarkMode}
+        {isSearchExpanded && <LibraryLookup historyFirst={historyFirst} initialFolderId={searchFolderId} docs={visibleDocuments} dark={isDarkMode}
           close={()=>setIsSearchExpanded(false)} open={async (...args)=>{setIsSearchExpanded(false);await openDocumentById(...args);}} />}
       </> : <>
       {/* Header with Fluid Search */}
@@ -2160,7 +2161,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             key="search-btn"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            onClick={() => {setHistoryFirst(false); setIsSearchExpanded(true);}}
+            onClick={() => {setHistoryFirst(false); setSearchFolderId(undefined); setIsSearchExpanded(true);}}
             aria-label="搜索资料与联想记录"
             className={`library-search-trigger p-2 rounded-full transition-colors z-10 absolute right-0 top-0 ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}
           >

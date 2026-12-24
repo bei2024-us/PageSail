@@ -1,0 +1,556 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { DocumentItem } from '../types/document';
+import type { Filing } from './folders';
+import {
+  SEARCH_MATCH_TYPE_LABELS,
+  buildShelfSearchCacheKey,
+  clearShelfSearchCache,
+  collectConfirmedTermHits,
+  collectLiteralHits,
+  collectRelationHits,
+  evaluateCloudScopeCompatibility,
+  fuseAndGroupSearchHits,
+  matchMemories,
+  resolveFolderScope,
+  runShelfSemanticSearch,
+} from './libraryLookup';
+import {
+  __resetTerminologyStoreForTests,
+  getTerminologyVersion,
+  revokeConfirmedTerm,
+  upsertConfirmedTerm,
+} from '../offline/terminologyStore';
+import {
+  __resetReaderAnnotationsForTests,
+  addReaderAnnotation,
+  listReadingMemories,
+} from '../offline/readerAnnotations';
+
+const DEVICE_UUID = '11111111-1111-4111-8111-111111111111';
+
+const createLocalStorageMock = () => {
+  const store = new Map<string, string>();
+  return {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+};
+
+const makeDoc = (overrides: Partial<DocumentItem> & { id: string; title: string }): DocumentItem => ({
+  device_uuid: DEVICE_UUID,
+  created_at: '2026-12-20T00:00:00Z',
+  raw_content: '',
+  content_preview: '',
+  parse_status: 'ready',
+  quality_status: 'ready',
+  rag_status: 'ready',
+  ...overrides,
+});
+
+const baseDocs: DocumentItem[] = [
+  makeDoc({
+    id: 'doc-peft-no-punct',
+    title: '中文讲义（无标点）',
+    raw_content: '参数高效微调旨在减少训练参数量，同时保持下游效果。\n\n另一个段落讨论显存优化策略。',
+  }),
+  makeDoc({
+    id: 'doc-peft-with-punct',
+    title: '中文讲义（有标点）',
+    raw_content: '参数高效微调，旨在减少训练参数量。\n\n通过冻结主干权重只训练一小部分参数来降低成本。',
+  }),
+  makeDoc({
+    id: 'doc-en-peft',
+    title: 'PEFT Overview',
+    raw_content: 'PEFT freezes most pretrained parameters.\n\nPEFT scales well across vision backbones.',
+  }),
+  makeDoc({
+    id: 'doc-lora-only',
+    title: 'LoRA 笔记',
+    raw_content: 'LoRA injects low-rank matrices into transformer attention projections.',
+  }),
+  makeDoc({
+    id: 'doc-preview-only',
+    title: '仅摘要资料',
+    raw_content: '',
+    content_preview: '这里仅保存了摘要，包含参数高效微调简介。',
+    content_is_preview: true,
+  }),
+];
+
+const baseFiling: Filing = {
+  folders: [
+    { id: 'ml', name: '机器学习' },
+    { id: 'empty', name: '空文件夹' },
+  ],
+  locations: {
+    'doc-peft-no-punct': 'ml',
+    'doc-peft-with-punct': 'ml',
+    'doc-en-peft': 'ml',
+    'doc-lora-only': 'inbox',
+  },
+};
+
+test.beforeEach(() => {
+  (globalThis as { window?: unknown }).window = { localStorage: createLocalStorageMock() };
+  clearShelfSearchCache();
+  __resetTerminologyStoreForTests(DEVICE_UUID);
+  __resetReaderAnnotationsForTests();
+});
+
+test.afterEach(() => {
+  clearShelfSearchCache();
+  __resetTerminologyStoreForTests(DEVICE_UUID);
+  __resetReaderAnnotationsForTests();
+});
+
+test('空文件夹范围直接返回空，绝不退回全库且不调用向量或云端接口', async () => {
+  const scope = resolveFolderScope(baseDocs, baseFiling, 'folder', 'empty');
+  assert.deepEqual(scope.scopeDocIds, []);
+  assert.equal(scope.isEmptyFolder, true);
+  assert.equal(scope.scopeLabel, '空文件夹');
+
+  let localVectorCalled = false;
+  let cloudCalled = false;
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: 'PEFT',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'folder',
+    folderId: 'empty',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => true,
+      embedTexts: async () => {
+        localVectorCalled = true;
+        return [[1, 0]];
+      },
+      retrieveLocalRag: () => {
+        localVectorCalled = true;
+        return [];
+      },
+      fetchCloudRag: async () => {
+        cloudCalled = true;
+        return { hits: [] };
+      },
+    },
+  });
+
+  assert.equal(result.isEmptyFolder, true);
+  assert.deepEqual(result.groups, []);
+  assert.equal(localVectorCalled, false);
+  assert.equal(cloudCalled, false);
+});
+
+test('非空文件夹范围严格过滤，不泄漏文件夹外文档', async () => {
+  let seenScope: string[] | undefined;
+  let seenCloudScope: string[] | null | undefined;
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '参数',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'folder',
+    folderId: 'ml',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => false,
+      retrieveLocalRag: (_text, options) => {
+        seenScope = options?.scopeDocIds;
+        return [
+          { doc_id: 'doc-lora-only', chunk_id: 'c-leak', content: '不应泄漏的文件夹外文档', score: 0.99 },
+          { doc_id: 'doc-peft-with-punct', chunk_id: 'c-ok', content: '通过冻结主干权重只训练一小部分参数来降低成本。', score: 0.7 },
+        ];
+      },
+      fetchCloudRag: async (payload) => {
+        seenCloudScope = payload.scope_doc_ids;
+        return {
+          hits: [
+            { doc_id: 'doc-preview-only', chunk_id: 'c-cloud-leak', content: '文件夹外云端命中', score: 0.95 },
+            { doc_id: 'doc-en-peft', chunk_id: 'c-cloud-ok', content: 'PEFT freezes most pretrained parameters.', score: 0.8 },
+          ],
+          trace: {
+            embedding_provider: 'qwen',
+            embedding_model: 'text-embedding-v4',
+            collection_name: 'v2',
+            requested_top_k: 5,
+            candidate_count: 2,
+            returned_count: 2,
+            rerank_enabled: false,
+            rerank_applied: false,
+            latency_ms: 10,
+            scope_applied: true,
+          },
+        };
+      },
+    },
+  });
+
+  assert.deepEqual(seenScope, ['doc-en-peft', 'doc-peft-no-punct', 'doc-peft-with-punct']);
+  assert.deepEqual(seenCloudScope, ['doc-en-peft', 'doc-peft-no-punct', 'doc-peft-with-punct']);
+  const ids = result.groups.map((g) => g.docId);
+  assert.ok(!ids.includes('doc-lora-only'));
+  assert.ok(!ids.includes('doc-preview-only'));
+  assert.ok(ids.includes('doc-en-peft'));
+  assert.equal(result.cloudQueried, true);
+  assert.equal(result.legacyScopeUnsupported, false);
+});
+
+test('原词命中不被语义结果挤掉，且同文档多命中按锚点去重并可展开', () => {
+  const docsById = new Map(baseDocs.map((d) => [d.id, d]));
+  const literalHits = collectLiteralHits(baseDocs, 'PEFT', '全部');
+  const semanticHits = [
+    {
+      docId: 'doc-lora-only',
+      chunkId: 'c1',
+      anchorId: 'rvp-lora-1',
+      matchType: 'semantic' as const,
+      evidenceText: 'LoRA 高度语义相似但未出现原词。',
+      provenance: '云端语义检索',
+      channel: 'cloud' as const,
+      score: 0.99,
+    },
+    {
+      docId: 'doc-en-peft',
+      chunkId: 'c2',
+      anchorId: 'rvp-en-1',
+      matchType: 'semantic' as const,
+      evidenceText: 'PEFT freezes most pretrained parameters.',
+      provenance: '本机向量检索',
+      channel: 'local_vector' as const,
+      score: 0.85,
+    },
+    {
+      docId: 'doc-en-peft',
+      chunkId: 'c3',
+      anchorId: 'rvp-en-1',
+      matchType: 'semantic' as const,
+      evidenceText: 'PEFT freezes most pretrained parameters.',
+      provenance: '云端语义检索',
+      channel: 'cloud' as const,
+      score: 0.9,
+    },
+  ];
+
+  const groups = fuseAndGroupSearchHits([literalHits, semanticHits], docsById);
+  assert.equal(groups[0].docId, 'doc-en-peft');
+  assert.equal(groups[0].primaryHit.matchType, 'literal');
+  assert.equal(SEARCH_MATCH_TYPE_LABELS[groups[0].primaryHit.matchType], '原词命中');
+  // doc-en-peft 有两行正文 + 标题共 3 处不同原词命中，且语义重复锚点 rvp-en-1 已与第一行正文合并并继承锚点
+  assert.equal(groups[0].totalHits, 3);
+  assert.equal(groups[0].additionalHits.length, 2);
+  assert.equal(groups[0].primaryHit.anchorId, 'rvp-en-1');
+
+  const previewLiteral = collectLiteralHits(baseDocs, '参数高效微调', '全部');
+  const previewGroup = fuseAndGroupSearchHits([previewLiteral], docsById).find(
+    (g) => g.docId === 'doc-preview-only',
+  );
+  assert.ok(previewGroup);
+  assert.equal(previewGroup.previewOnly, true);
+});
+
+test('已确认术语 PEFT = 参数高效微调双向命中，撤销后缓存失效且不再返回已确认词条', async () => {
+  const entry = upsertConfirmedTerm(
+    {
+      left: 'PEFT',
+      right: '参数高效微调',
+      sourceDocId: 'doc-en-peft',
+      sourceAnchor: 'rvp-glossary',
+    },
+    DEVICE_UUID,
+  );
+  assert.ok(entry);
+  const v1 = getTerminologyVersion(DEVICE_UUID);
+
+  const deps = {
+    isLocalEmbeddingAvailable: () => false,
+    retrieveLocalRag: () => [],
+  };
+
+  const first = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: 'PEFT',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: false,
+    deviceUuid: DEVICE_UUID,
+    deps,
+  });
+  const firstTermDocIds = new Set(
+    first.groups
+      .filter((g) => g.primaryHit.matchType === 'confirmed_term')
+      .map((g) => g.docId),
+  );
+  assert.ok(firstTermDocIds.has('doc-peft-no-punct'));
+  assert.ok(firstTermDocIds.has('doc-peft-with-punct'));
+  assert.ok(!firstTermDocIds.has('doc-lora-only'));
+
+  // 相同版本再次查询应命中缓存
+  const cached = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: 'PEFT',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: false,
+    deviceUuid: DEVICE_UUID,
+    deps,
+  });
+  assert.equal(cached.cacheHit, true);
+
+  // 中文反向查询（有无标点）
+  const zhHits = collectConfirmedTermHits(baseDocs, '参数高效微调旨在减少参数', {
+    deviceUuid: DEVICE_UUID,
+  });
+  assert.ok(zhHits.some((h) => h.docId === 'doc-en-peft' && h.matchType === 'confirmed_term'));
+  assert.ok(!zhHits.some((h) => h.docId === 'doc-lora-only'));
+
+  // 撤销词条后版本号递增，搜索缓存自动失效
+  assert.ok(revokeConfirmedTerm(entry.id, DEVICE_UUID));
+  const v2 = getTerminologyVersion(DEVICE_UUID);
+  assert.ok(v2 > v1);
+
+  const keyV1 = buildShelfSearchCacheKey({
+    deviceUuid: DEVICE_UUID,
+    query: 'PEFT',
+    mode: 'combined',
+    tab: '全部',
+    scopeKey: 'all',
+    folderMembershipKey: 'all',
+    terminologyVersion: v1,
+    vectorStoreVersion: 'none',
+    allowCloud: false,
+  });
+  const keyV2 = buildShelfSearchCacheKey({
+    deviceUuid: DEVICE_UUID,
+    query: 'PEFT',
+    mode: 'combined',
+    tab: '全部',
+    scopeKey: 'all',
+    folderMembershipKey: 'all',
+    terminologyVersion: v2,
+    vectorStoreVersion: 'none',
+    allowCloud: false,
+  });
+  assert.notEqual(keyV1, keyV2);
+
+  const afterRevoke = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: 'PEFT',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: false,
+    deviceUuid: DEVICE_UUID,
+    deps,
+  });
+  assert.equal(afterRevoke.cacheHit, false);
+  assert.ok(afterRevoke.groups.every((g) => g.primaryHit.matchType !== 'confirmed_term'));
+});
+
+test('自然语言查询召回语义相关结果并标为 semantic', async () => {
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '只训练一小部分参数',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: false,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => true,
+      embedTexts: async () => [[0.1, 0.9]],
+      retrieveLocalRag: () => [
+        {
+          doc_id: 'doc-peft-with-punct',
+          chunk_id: 'chunk-peft-2',
+          content: '通过冻结主干权重只训练一小部分参数来降低成本。',
+          score: 0.78,
+          stable_paragraph_id: 'rvp-p2',
+          page_index: 2,
+          section_title: '2.1 方法',
+        },
+      ],
+    },
+  });
+
+  const target = result.groups.find((g) => g.docId === 'doc-peft-with-punct');
+  assert.ok(target);
+  assert.equal(result.localVectorUsed, true);
+  assert.equal(target.primaryHit.anchorId, 'rvp-p2');
+  assert.equal(target.primaryHit.pageIndex, 2);
+});
+
+test('无字面命中时语义召回严格标记为 semantic 而非 confirmed_term', async () => {
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '如何用更少显存适配大模型',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: false,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => true,
+      embedTexts: async () => [[0.2, 0.8]],
+      retrieveLocalRag: () => [
+        {
+          doc_id: 'doc-peft-no-punct',
+          chunk_id: 'chunk-peft-1',
+          content: '参数高效微调旨在减少训练参数量，同时保持下游效果。',
+          score: 0.72,
+          stable_paragraph_id: 'rvp-p1',
+        },
+      ],
+    },
+  });
+
+  assert.equal(result.groups.length, 1);
+  assert.equal(result.groups[0].primaryHit.matchType, 'semantic');
+  assert.equal(SEARCH_MATCH_TYPE_LABELS[result.groups[0].primaryHit.matchType], '语义相关');
+});
+
+test('旧后端不支持 scope_doc_ids 时，文件夹范围查询丢弃云端命中并降级提示', async () => {
+  const legacyResponse = {
+    hits: [
+      { doc_id: 'doc-peft-no-punct', chunk_id: 'c-1', content: '云端返回', score: 0.9 },
+    ],
+    trace: {
+      embedding_provider: 'qwen',
+      embedding_model: 'text-embedding-v4',
+      collection_name: 'legacy',
+      requested_top_k: 3,
+      candidate_count: 1,
+      returned_count: 1,
+      rerank_enabled: false,
+      rerank_applied: false,
+      latency_ms: 12,
+      // 缺省或 false 表示旧后端未执行范围过滤
+    },
+  };
+  const compat = evaluateCloudScopeCompatibility(legacyResponse, ['doc-peft-no-punct']);
+  assert.equal(compat.legacyScopeUnsupported, true);
+  assert.deepEqual(compat.acceptedHits, []);
+  assert.match(compat.notice || '', /仅展示本机/);
+
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '适配器成本',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'folder',
+    folderId: 'ml',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => false,
+      retrieveLocalRag: () => [],
+      fetchCloudRag: async () => legacyResponse,
+    },
+  });
+  assert.equal(result.legacyScopeUnsupported, true);
+  assert.equal(result.cloudQueried, false);
+  assert.deepEqual(result.groups, []);
+  assert.match(result.notice || '', /暂不支持文件夹范围筛选/);
+});
+
+test('literal_only 模式不触发词条扩展、本机向量与云端调用', async () => {
+  upsertConfirmedTerm({ left: 'PEFT', right: '参数高效微调' }, DEVICE_UUID);
+  let calledLocal = false;
+  let calledCloud = false;
+
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: 'PEFT',
+    mode: 'literal_only',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => true,
+      embedTexts: async () => {
+        calledLocal = true;
+        return [[1]];
+      },
+      retrieveLocalRag: () => {
+        calledLocal = true;
+        return [];
+      },
+      fetchCloudRag: async () => {
+        calledCloud = true;
+        return { hits: [] };
+      },
+    },
+  });
+
+  assert.equal(calledLocal, false);
+  assert.equal(calledCloud, false);
+  assert.ok(result.groups.length === 1);
+  assert.equal(result.groups[0].docId, 'doc-en-peft');
+  assert.equal(result.groups[0].primaryHit.matchType, 'literal');
+});
+
+test('relation 命中与独立摘录（原件未保存）可被检索', () => {
+  const recall = addReaderAnnotation({
+    docId: 'doc-peft-no-punct',
+    paragraphIndex: 0,
+    paragraphId: 'rvp-rel-1',
+    kind: 'recall',
+    selectedText: '参数高效微调',
+    question: '与 LoRA 有什么关系？',
+    note: 'PEFT freezes most pretrained parameters.',
+    sourceDocId: 'doc-en-peft',
+    sourceTitle: 'PEFT Overview',
+    via: '人工核验 · 2026-12-20',
+  });
+  assert.ok(recall);
+
+  const standalone = addReaderAnnotation({
+    sourceUnarchived: true,
+    paragraphIndex: 0,
+    kind: 'qa_excerpt',
+    question: '未归档论文摘录',
+    note: '只保留这一段关键结论。',
+    sourceProvenance: {
+      fileName: 'wechat-temp-paper.pdf',
+      pageIndex: 4,
+      section: '3.2 Ablation',
+    },
+  });
+  assert.ok(standalone);
+
+  const relationHits = collectRelationHits(baseDocs, [recall], 'LoRA');
+  assert.equal(relationHits.length, 1);
+  assert.equal(relationHits[0].matchType, 'relation');
+  assert.equal(SEARCH_MATCH_TYPE_LABELS[relationHits[0].matchType], '相关应用或分歧');
+  assert.equal(relationHits[0].provenance, '人工核验 · 2026-12-20');
+
+  const memories = listReadingMemories(new Set(['doc-peft-no-punct']));
+  const titles = new Map(baseDocs.map((d) => [d.id, d.title]));
+  assert.equal(matchMemories(memories, titles, 'wechat-temp-paper.pdf').length, 1);
+  assert.equal(matchMemories(memories, titles, '原件未保存').length, 1);
+  assert.equal(matchMemories(memories, titles, '3.2 Ablation').length, 1);
+});

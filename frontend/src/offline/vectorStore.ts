@@ -27,6 +27,8 @@ export type LocalVectorChunk = {
   sourceUrl?: string | null;
   sectionTitle?: string | null;
   contentType?: string | null;
+  stableParagraphId?: string | null;
+  pageIndex?: number | null;
   parseStatus?: string | null;
   qualityStatus?: string | null;
   qualityReasonCode?: string | null;
@@ -244,28 +246,56 @@ const withAdmissionMetadata = (
   };
 };
 
+const withAnchorMetadata = (
+  chunk: LocalVectorChunk,
+  fields: {
+    stableParagraphId?: string | null;
+    pageIndex?: number | null;
+  },
+): LocalVectorChunk => {
+  const stableParagraphId = normalizeOptionalStatus(fields.stableParagraphId);
+  const pageIndex =
+    typeof fields.pageIndex === 'number' && Number.isFinite(fields.pageIndex) && fields.pageIndex >= 0
+      ? Math.floor(fields.pageIndex)
+      : undefined;
+  if (stableParagraphId === undefined && pageIndex === undefined) {
+    return chunk;
+  }
+  return {
+    ...chunk,
+    ...(stableParagraphId !== undefined ? { stableParagraphId } : {}),
+    ...(pageIndex !== undefined ? { pageIndex } : {}),
+  };
+};
+
 const toLocalChunk = (item: VectorChunkItem, cachedDocuments?: CachedDocumentMap): LocalVectorChunk =>
-  withAdmissionMetadata(
+  withAnchorMetadata(
+    withAdmissionMetadata(
+      {
+        chunkId: item.chunk_id,
+        docId: item.doc_id,
+        content: item.content,
+        chunkIndex: item.chunk_index,
+        sourceUrl: item.source_url || null,
+        sectionTitle: item.section_title || null,
+        contentType: item.content_type || null,
+        docTitle: resolveChunkDocTitle(item.doc_id, cachedDocuments),
+        lastAccessedAt: null,
+        embedding: null,
+        embeddingModel: null,
+        embeddingDim: null,
+        embeddingVersion: null,
+      },
+      {
+        parseStatus: item.parse_status,
+        qualityStatus: item.quality_status,
+        qualityReasonCode: item.quality_reason_code,
+        ragStatus: item.rag_status,
+      },
+    ),
     {
-      chunkId: item.chunk_id,
-      docId: item.doc_id,
-      content: item.content,
-      chunkIndex: item.chunk_index,
-      sourceUrl: item.source_url || null,
-      sectionTitle: item.section_title || null,
-      contentType: item.content_type || null,
-      docTitle: resolveChunkDocTitle(item.doc_id, cachedDocuments),
-      lastAccessedAt: null,
-      embedding: null,
-      embeddingModel: null,
-      embeddingDim: null,
-      embeddingVersion: null,
-    },
-    {
-      parseStatus: item.parse_status,
-      qualityStatus: item.quality_status,
-      qualityReasonCode: item.quality_reason_code,
-      ragStatus: item.rag_status,
+      stableParagraphId: item.stable_paragraph_id,
+      pageIndex: item.page_index,
     },
   );
 
@@ -320,24 +350,30 @@ const normalizeChunk = (value: unknown, cachedDocuments?: CachedDocumentMap): Lo
   ) {
     return null;
   }
-  return withAdmissionMetadata(
+  return withAnchorMetadata(
+    withAdmissionMetadata(
+      {
+        chunkId: chunk.chunkId,
+        docId: chunk.docId,
+        content: chunk.content,
+        chunkIndex: chunk.chunkIndex,
+        sourceUrl: chunk.sourceUrl || null,
+        sectionTitle: chunk.sectionTitle || null,
+        contentType: chunk.contentType || null,
+        docTitle: chunk.docTitle || resolveChunkDocTitle(chunk.docId, cachedDocuments),
+        lastAccessedAt: chunk.lastAccessedAt || null,
+        ...normalizeEmbeddingFields(chunk),
+      },
+      {
+        parseStatus: chunk.parseStatus,
+        qualityStatus: chunk.qualityStatus,
+        qualityReasonCode: chunk.qualityReasonCode,
+        ragStatus: chunk.ragStatus,
+      },
+    ),
     {
-      chunkId: chunk.chunkId,
-      docId: chunk.docId,
-      content: chunk.content,
-      chunkIndex: chunk.chunkIndex,
-      sourceUrl: chunk.sourceUrl || null,
-      sectionTitle: chunk.sectionTitle || null,
-      contentType: chunk.contentType || null,
-      docTitle: chunk.docTitle || resolveChunkDocTitle(chunk.docId, cachedDocuments),
-      lastAccessedAt: chunk.lastAccessedAt || null,
-      ...normalizeEmbeddingFields(chunk),
-    },
-    {
-      parseStatus: chunk.parseStatus,
-      qualityStatus: chunk.qualityStatus,
-      qualityReasonCode: chunk.qualityReasonCode,
-      ragStatus: chunk.ragStatus,
+      stableParagraphId: chunk.stableParagraphId,
+      pageIndex: chunk.pageIndex,
     },
   );
 };

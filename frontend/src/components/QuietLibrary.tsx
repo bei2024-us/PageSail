@@ -15,7 +15,7 @@ type Props = {
   active:boolean; dark:boolean; loading:boolean; docs:DocumentItem[];
   open:(id:string)=>void; manage:(doc:DocumentItem, anchor:DOMRect)=>void;
   create:(panel:'file'|'text'|'link'|'voice')=>void;
-  search:(history:boolean)=>void; navigate:(view:AppView)=>void;
+  search:(history:boolean, folderId?:string)=>void; navigate:(view:AppView)=>void;
   about:()=>void; toggleTheme:()=>void;
 };
 type Panel = '收藏资料'|'更多'|'新建文件夹'|'重命名'|'删除文件夹'|'移至文件夹'|'体验资料'|'整理文件夹';
@@ -138,7 +138,7 @@ export function QuietLibrary({active,docs,loading,dark,open,manage,create,search
         <svg width="33" height="33" viewBox="0 0 36 36" fill="currentColor"><path d="M17 2 4 25l13-3Z"/><path opacity=".58" d="M20 8v14l11 3Z"/><path d="M3 28q13-5 30 0l-6 4H9Z"/></svg>页航
       </button>
       <div className="q-actions">
-        <button className="q-search" aria-label="搜索资料与联想记录" onClick={()=>search(false)}><Search size={18}/><span>搜索资料和记录</span></button>
+        <button className="q-search" aria-label="搜索资料与联想记录" onClick={()=>search(false, view !== 'home' && view !== 'all' ? view : undefined)}><Search size={18}/><span>搜索资料和记录</span></button>
         <button className="q-primary" onClick={add}><Plus size={18}/>收藏</button>
         <button aria-label="更多" onClick={()=>show('更多')}><Ellipsis/></button>
       </div>
