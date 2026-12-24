@@ -7,13 +7,14 @@ import logging
 from pathlib import Path
 import re
 import threading
+from typing import Annotated
 from urllib.parse import urlparse
 from uuid import UUID
 import uuid as uuid_lib
 
 import anyio
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.api.v1.rag import clear_inline_rag_cache
@@ -43,6 +44,7 @@ from app.schemas.document import (
     DocumentLinkImportResponse,
     DocumentItem,
     DocumentParseTaskItem,
+    DocumentRevectorizeRequest,
     DocumentRevectorizeResponse,
     DocumentTitleUpdateRequest,
     DocumentTitleUpdateResponse,
@@ -83,6 +85,7 @@ from app.utils.oss_client import (
     delete_file_by_object_key, delete_file_by_public_url, is_oss_configured,
     is_valid_source_object_key_for_device, playback_url, sign_source_url, upload_file, upload_source_original,
 )
+from app.services.indexability_gate_service import evaluate_indexability, should_skip_vectorization
 from app.services.vectorizer_service import chunk_and_store
 from app.utils.chroma_client import get_or_create_collection
 from app.services.web_content_cleaner_service import clean_web_markdown, normalize_web_document_title
@@ -291,7 +294,22 @@ _DOCUMENT_FIELDS = (
     "id, device_uuid, title, {content}, source_url, created_at, updated_at, "
     "document_type, parse_status, quality_status, quality_reason, quality_reason_code, source_file_name, image_assets"
 )
-_SOURCE_COLUMNS = ("source_object_key", "source_mime_type", "source_sha256", "parser_provider", "structured_blocks_meta")
+_INDEX_COLUMNS = ("indexability_level", "indexability_override")
+_SOURCE_COLUMNS = (
+    "source_object_key", "source_mime_type", "source_sha256", "parser_provider", "structured_blocks_meta",
+    *_INDEX_COLUMNS,
+)
+_LEVELS = ("recommended", "caution", "blocked")
+
+
+def _persist_indexability(client, doc_id, level: str, override: bool = False) -> None:
+    try:
+        client.table("documents").update({
+            "indexability_level": level, "indexability_override": override,
+        }).eq("id", str(doc_id)).execute()
+    except Exception as exc:
+        if not _missing_source_columns(exc):
+            logger.warning("Could not persist indexability: doc_id=%s", doc_id)
 
 
 def _missing_source_columns(exc: Exception) -> bool:
@@ -396,6 +414,9 @@ def _utc_now() -> datetime:
 
 def _with_document_content_meta(item: dict, *, preview: bool) -> dict:
     data = dict(item)
+    if data.get("indexability_level") not in _LEVELS:
+        data["indexability_level"] = None
+    data["indexability_override"] = bool(data.get("indexability_override"))
     data["has_source_original"] = bool(data.pop("source_object_key", None))
     blocks = data.get("structured_blocks_meta")
     if not isinstance(blocks, list) or not all(isinstance(block, dict) for block in blocks):
@@ -591,6 +612,8 @@ def _refresh_vector_title_context(
             if idx >= len(embeddings):
                 break  # cannot safely update content without its embedding; skip refresh
             metadata = metadatas[idx] if idx < len(metadatas) and isinstance(metadatas[idx], dict) else {}
+            if metadata.get("content_type") == "handwritten_index_card":
+                continue
             old_section = str(metadata.get("section_title", "") or "")
             new_section = _rename_section_title(old_section, old_title, new_title)
             if new_section == old_section:
@@ -999,6 +1022,7 @@ def _run_voice_note_task(
             document_type="voice_note",
             parse_status="ready",
             source_file_name=original_name,
+            indexability_level="caution",
         )
         if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
             _delete_document_source_objects(
@@ -1312,6 +1336,8 @@ def _update_document_after_parse(
     parse_status: str,
     source_file_name: str | None,
     image_assets: list[dict] | None = None,
+    indexability_level: str,
+    indexability_override: bool = False,
 ) -> None:
     payload = {
         "title": title,
@@ -1323,15 +1349,24 @@ def _update_document_after_parse(
         "image_assets": image_assets or [],
         "updated_at": _utc_now_iso(),
     }
-    try:
+
+    def persist(values):
         (
             client.table("documents")
-            .update(payload)
+            .update(values)
             .eq("id", doc_id)
             .eq("device_uuid", device_uuid)
             .neq("parse_status", "deleting")
             .execute()
         )
+
+    try:
+        try:
+            persist({**payload, "indexability_level": indexability_level, "indexability_override": indexability_override})
+        except Exception as exc:
+            if not _missing_source_columns(exc):
+                raise
+            persist(payload)
     except Exception as exc:
         if not _has_missing_document_parse_columns(exc):
             raise
@@ -1423,6 +1458,7 @@ def _run_document_parse_task(
     local_path: str,
     background_job_id: str | None = None,
     hosts: list[str] | None = None,
+    force_index: bool = False,
 ) -> None:
     path = Path(local_path)
     _update_upload_task(task_id, status="processing")
@@ -1477,17 +1513,25 @@ def _run_document_parse_task(
             normalized_markdown,
             fallback_title=_normalize_uploaded_title(str(source_file_name)),
         )
+        client = scoped_client(get_supabase_client(), device_uuid)
+        document_type = _infer_document_type(str(source_file_name))
+        assessment = evaluate_indexability(
+            document_type=document_type, parse_status="ready", raw_content=normalized_markdown,
+            source_file_name=str(source_file_name), image_assets=image_assets_metadata,
+        )
         _update_document_after_parse(
-            client=scoped_client(get_supabase_client(), device_uuid),
+            client=client,
             doc_id=doc_id,
             device_uuid=device_uuid,
             title=title,
             raw_content=normalized_markdown,
             source_url=f"local://uploaded/{source_file_name}",
-            document_type=_infer_document_type(str(source_file_name)),
+            document_type=document_type,
             parse_status="ready",
             source_file_name=str(source_file_name),
             image_assets=image_assets_metadata,
+            indexability_level=assessment.level,
+            indexability_override=force_index and assessment.level == "blocked",
         )
         if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
             _delete_document_source_objects(
@@ -1496,6 +1540,19 @@ def _run_document_parse_task(
                 document={"id": doc_id, "image_assets": image_assets_metadata},
             )
             raise RuntimeError("Document was deleted during parsing")
+        if should_skip_vectorization(assessment, indexability_override=force_index):
+            provider_ids = {"provider_task_id": result.task_id, "provider_batch_id": result.batch_id}
+            _update_upload_task(task_id, status="ready", rag_status="skipped", error_message=None, **provider_ids)
+            mark_background_job_ready(
+                client=client, device_uuid=device_uuid, job_id=background_job_id,
+                job_type=_BACKGROUND_JOB_DOCUMENT_PARSE, resource_id=doc_id,
+                metadata={
+                    **provider_ids, "source_file_name": source_file_name, "provider": _DOCUMENT_UPLOAD_PROVIDER,
+                    "rag_status": "skipped", "indexability_level": assessment.level,
+                    "indexability_reason_code": assessment.reason_code,
+                },
+            )
+            return
         _update_upload_task(task_id, rag_status="processing")
         try:
             vector_result = _chunk_and_store_with_retry(
@@ -1634,8 +1691,9 @@ def _run_markdown_upload_task(
             normalized_markdown,
             fallback_title=_normalize_uploaded_title(source_file_name),
         )
+        client = scoped_client(get_supabase_client(), device_uuid)
         _update_document_after_parse(
-            client=scoped_client(get_supabase_client(), device_uuid),
+            client=client,
             doc_id=doc_id,
             device_uuid=device_uuid,
             title=title,
@@ -1645,6 +1703,7 @@ def _run_markdown_upload_task(
             parse_status="ready",
             source_file_name=source_file_name,
             image_assets=[],
+            indexability_level="recommended",
         )
         vector_result = _vectorize_document_content(
             markdown_text=normalized_markdown,
@@ -2264,6 +2323,7 @@ def _create_document_sync(
         )
         doc_id = str(created["id"])
         if not created.get("_idempotent_replay"):
+            _persist_indexability(client, doc_id, "recommended")
             background_tasks.add_task(
                 _vectorize_document_content,
                 markdown_text=_build_vector_markdown(payload.title, payload.raw_content),
@@ -2433,6 +2493,10 @@ def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteRespo
             .eq("device_uuid", device_uuid)
             .execute()
         )
+        try:
+            client.table("handwritten_index_cards").delete().eq("doc_id", str(doc_id)).execute()
+        except Exception:
+            logger.warning("Could not clean up handwritten cards: doc_id=%s", doc_id)
         deleted_vector_count = _delete_document_vectors(device_uuid=device_uuid, doc_id=str(doc_id))
         _delete_document_source_objects(client=client, device_uuid=device_uuid, document=existing.data[0])
         podcast_rows_result = (
@@ -2635,6 +2699,7 @@ def _import_link_document_sync(
                 document_type=created.get("document_type") or "link",
                 source_url=created.get("source_url") or url,
             )
+        _persist_indexability(client, created["id"], "blocked" if quality.is_degraded else "recommended")
         vector_result = None
         rag_status = "skipped"
         rag_error_code = "quality_degraded_skipped"
@@ -2774,6 +2839,7 @@ async def upload_document_for_parse(
     device_uuid: str = Depends(get_device_uuid),
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
     retain_source: bool = Form(default=True),
+    force_index: Annotated[bool, Form()] = False,
 ) -> DocumentUploadResponse:
     """Create a parse task for a local PDF / DOC / DOCX style document."""
     original_name = (file.filename or "").strip()
@@ -2802,7 +2868,7 @@ async def upload_document_for_parse(
         # Once the file exists, ensure the scheduler either transfers ownership or unlinks it.
         with anyio.CancelScope(shield=True):
             return await anyio.to_thread.run_sync(
-                _schedule_upload, background_tasks, upload.path, device_uuid, original_name, suffix, key, retain_source,
+                _schedule_upload, background_tasks, upload.path, device_uuid, original_name, suffix, key, retain_source, force_index,
             )
     except HTTPException:
         raise
@@ -2856,7 +2922,7 @@ def _process_uploaded_document(
 
 def _schedule_upload(
     background_tasks: BackgroundTasks, tmp_path: Path, device_uuid: str,
-    original_name: str, suffix: str, key: str | None, retain_source: bool = True,
+    original_name: str, suffix: str, key: str | None, retain_source: bool = True, force_index: bool = False,
 ) -> DocumentUploadResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
@@ -2927,6 +2993,7 @@ def _schedule_upload(
             device_uuid=device_uuid,
             local_path=str(tmp_path),
             background_job_id=background_job_id,
+            **({} if is_markdown_upload else {"force_index": force_index}),
         )
         tmp_path = None
 
@@ -3005,10 +3072,11 @@ def _get_document_sync(doc_id: UUID, device_uuid: str) -> DocumentItem:
 async def revectorize_document(
     doc_id: UUID,
     device_uuid: str = Depends(get_device_uuid),
+    payload: Annotated[DocumentRevectorizeRequest | None, Body()] = None,
 ) -> DocumentRevectorizeResponse:
     """Retry vectorization for one readable document without bypassing quality gates."""
     return await anyio.to_thread.run_sync(
-        _revectorize_document_sync, doc_id, device_uuid, settings.background_worker_mode == "pg_worker",
+        _revectorize_document_sync, doc_id, device_uuid, settings.background_worker_mode == "pg_worker", None, payload,
     )
 
 
@@ -3017,17 +3085,15 @@ def _revectorize_document_sync(
     device_uuid: str,
     enqueue: bool,
     client=None,
+    payload: DocumentRevectorizeRequest | None = None,
 ) -> DocumentRevectorizeResponse:
     try:
         if client is None:
             client = scoped_client(get_supabase_client(), device_uuid)
-        result = (
-            client.table("documents")
-            .select("id, title, raw_content, source_url, document_type, parse_status, image_assets")
-            .eq("id", str(doc_id))
-            .eq("device_uuid", device_uuid)
-            .limit(1)
-            .execute()
+        result = _select_with_source_columns(
+            lambda fields: _fetch_document(client, device_uuid, doc_id, fields),
+            "id, title, raw_content, source_url, document_type, parse_status, image_assets, source_file_name, quality_status",
+            extra=", ".join((*_INDEX_COLUMNS, "parser_provider")),
         )
         docs = result.data or []
         if not docs:
@@ -3035,12 +3101,9 @@ def _revectorize_document_sync(
 
         doc = docs[0]
         parse_status = str(doc.get("parse_status") or "").strip()
+        if parse_status == "degraded" or doc.get("quality_status") == "degraded":
+            raise HTTPException(status_code=409, detail="Degraded web documents cannot be revectorized")
         if parse_status != "ready":
-            if parse_status == "degraded":
-                raise HTTPException(
-                    status_code=409,
-                    detail="Degraded web documents cannot be revectorized",
-                )
             raise HTTPException(
                 status_code=409,
                 detail="Only ready documents can be revectorized",
@@ -3064,6 +3127,25 @@ def _revectorize_document_sync(
         else:
             markdown_text = _build_vector_markdown(title, raw_content)
 
+        assessment = evaluate_indexability(
+            document_type=document_type, parse_status=parse_status, quality_status=doc.get("quality_status"),
+            raw_content=raw_content, source_file_name=doc.get("source_file_name"),
+            parser_provider=doc.get("parser_provider"), image_assets=doc.get("image_assets"),
+        )
+        persisted = doc.get("indexability_level")
+        level = persisted if persisted in _LEVELS else assessment.level
+        overridden = bool(doc.get("indexability_override"))
+        if level == "blocked" and not overridden:
+            req = payload or DocumentRevectorizeRequest()
+            if not ((req.force_index or req.indexability_override) and req.confirm_low_confidence):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Blocked document requires secondary confirmation (force_index + confirm_low_confidence) "
+                           "because low-confidence OCR may pollute RAG",
+                )
+            overridden = True
+            _persist_indexability(client, doc_id, level, overridden)
+        response_fields = {"doc_id": doc_id, "indexability_level": level, "indexability_override": overridden}
         if enqueue:
             job_id = create_background_job(
                 client=client, device_uuid=device_uuid, job_type="document_vectorize",
@@ -3071,7 +3153,7 @@ def _revectorize_document_sync(
             )
             if not job_id:
                 raise HTTPException(status_code=503, detail="Unable to queue vectorization")
-            return DocumentRevectorizeResponse(doc_id=doc_id, rag_status="pending")
+            return DocumentRevectorizeResponse(**response_fields, rag_status="pending")
 
         vector_result = _vectorize_document_content(
             markdown_text=markdown_text,
@@ -3082,13 +3164,13 @@ def _revectorize_document_sync(
         )
         if not vector_result:
             return DocumentRevectorizeResponse(
-                doc_id=doc_id,
+                **response_fields,
                 rag_status="failed",
                 rag_error_code="unknown",
                 rag_error_message="文档可读，但重新向量化失败",
             )
         return DocumentRevectorizeResponse(
-            doc_id=doc_id,
+            **response_fields,
             rag_status="ready",
             vector_chunk_count=int(vector_result["chunk_count"]),
             vector_collection_count=int(vector_result["collection_count"]),
