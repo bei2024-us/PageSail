@@ -1,7 +1,8 @@
-"""Evaluate ReadVerse inline RAG retrieval against a small fixture set.
+"""Evaluate PageSail inline retrieval with legacy or golden fixtures.
 
 Usage examples:
   .venv/bin/python scripts/eval_rag.py --dry-run
+  .venv/bin/python scripts/eval_rag.py --cases tests/fixtures/golden_eval_cases.json --dry-run
   .venv/bin/python scripts/eval_rag.py --device-uuid wangshanchong
   .venv/bin/python scripts/eval_rag.py --api-base-url http://127.0.0.1:8000
 """
@@ -9,10 +10,12 @@ Usage examples:
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import statistics
 import sys
 import time
@@ -25,6 +28,8 @@ DEFAULT_CASES_PATH = Path(__file__).resolve().parents[1] / "tests" / "fixtures" 
 DEFAULT_REPORT_PATH = Path(__file__).resolve().parents[1] / "reports" / "rag_eval_report.md"
 DEFAULT_COMPARISON_REPORT_PATH = Path(__file__).resolve().parents[1] / "reports" / "rag_rerank_comparison.md"
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
+ENTRY_MODES = ("shelf_term", "shelf_natural", "reader_context")
+TERMS_MODES = ("without_terms", "with_terms")
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,31 @@ class RagEvalCase:
     evidence_keywords: tuple[str, ...]
     exclude_doc_id: str | None = None
     notes: str = ""
+    category: str = ""
+    expected_anchors: tuple[str, ...] = ()
+    required_fact_phrases: tuple[str, ...] = ()
+    should_abstain: bool = False
+    entry_queries: tuple[tuple[str, str], ...] | dict[str, str] = ()
+    forbidden_doc_ids: tuple[str, ...] = ()
+    scope_doc_ids: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class ConfirmedTerm:
+    left: str
+    right: str
+    domain: str = ""
+    source_doc_id: str = ""
+
+
+@dataclass(frozen=True)
+class RagEvalFixture:
+    cases: tuple[RagEvalCase, ...]
+    version: int = 1
+    description: str = ""
+    docs_dir: str | None = None
+    default_top_k: int = 3
+    confirmed_terms: tuple[ConfirmedTerm, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -63,6 +93,17 @@ class RagEvalResult:
     latency_ms: int | None
     trace: dict[str, Any] | None
     trace_warnings: tuple[str, ...]
+    entry_mode: str = "default"
+    terms_mode: str = "without_terms"
+    effective_query: str = ""
+    applied_terms: tuple[str, ...] = ()
+    anchor_hit: bool | None = None
+    fact_hit: bool | None = None
+    matched_fact_phrases: tuple[str, ...] = ()
+    forbidden_hit: bool = False
+    abstention_pass: bool | None = None
+    strict_pass: bool | None = None
+    top_hit_rank: int | None = None
 
 
 def _as_str_list(value: Any) -> tuple[str, ...]:
@@ -72,6 +113,10 @@ def _as_str_list(value: Any) -> tuple[str, ...]:
 
 
 def load_cases(path: Path) -> tuple[RagEvalCase, ...]:
+    return load_fixture(path).cases
+
+
+def load_fixture(path: Path) -> RagEvalFixture:
     payload = json.loads(path.read_text(encoding="utf-8"))
     default_top_k = int(payload.get("default_top_k") or 3)
     raw_cases = payload.get("cases")
@@ -105,9 +150,86 @@ def load_cases(path: Path) -> tuple[RagEvalCase, ...]:
                 if raw.get("exclude_doc_id")
                 else None,
                 notes=str(raw.get("notes", "")).strip(),
+                category=raw.get("category", ""),
+                expected_anchors=_as_str_list(raw.get("expected_anchors")),
+                required_fact_phrases=_as_str_list(raw.get("required_fact_phrases")),
+                should_abstain=raw.get("should_abstain", False),
+                entry_queries=tuple(raw.get("entry_queries", {}).items()),
+                forbidden_doc_ids=_as_str_list(raw.get("forbidden_doc_ids")),
+                scope_doc_ids=_as_str_list(raw["scope_doc_ids"]) if raw.get("scope_doc_ids") is not None else None,
             )
         )
-    return tuple(cases)
+    return RagEvalFixture(
+        cases=tuple(cases), version=payload.get("version", 1),
+        description=payload.get("description", ""), docs_dir=payload.get("docs_dir"),
+        default_top_k=default_top_k,
+        confirmed_terms=tuple(ConfirmedTerm(**term) for term in payload.get("confirmed_terms", [])),
+    )
+
+
+def validate_fixture_docs(fixture: RagEvalFixture, fixture_path: Path) -> dict[str, int]:
+    texts: dict[str, str] = {}
+    total_bytes = 0
+    if fixture.docs_dir is None:
+        return {"docs_verified": 0, "total_corpus_bytes": 0}
+    directory = fixture_path.parent / fixture.docs_dir
+    try:
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        docs = manifest.get("docs") if isinstance(manifest, dict) else manifest
+        if not isinstance(docs, list) or not docs:
+            raise ValueError("Expected non-empty manifest docs list")
+        for doc in docs:
+            doc_id = doc["doc_id"]
+            data = (directory / doc["filename"]).read_bytes()
+            text = data.decode().casefold()
+            if not doc_id or doc_id in texts or not text.strip():
+                raise ValueError(f"Duplicate id or empty document: {doc_id}")
+            for anchor in doc["anchors"]:
+                if not anchor.strip() or anchor.casefold() not in text:
+                    raise ValueError(f"{doc_id}: missing manifest anchor {anchor!r}")
+            texts[doc_id] = text
+            total_bytes += len(data)
+    except (OSError, KeyError, TypeError) as exc:
+        raise ValueError(f"Invalid corpus in {directory}: {exc}") from exc
+
+    for case in fixture.cases:
+        for doc_id in (*case.expected_doc_ids, *case.forbidden_doc_ids, *(case.scope_doc_ids or ())):
+            if doc_id not in texts:
+                raise ValueError(f"{case.id}: unknown document {doc_id}")
+        for phrase in (*case.expected_anchors, *case.required_fact_phrases):
+            if not any(phrase.casefold() in texts[key] for key in case.expected_doc_ids):
+                raise ValueError(f"{case.id}: missing target anchor or fact {phrase!r}")
+        for phrase in case.required_fact_phrases:
+            if any(phrase.casefold() in texts[key] for key in case.forbidden_doc_ids):
+                raise ValueError(f"{case.id}: fact leaked into forbidden document: {phrase!r}")
+    for term in fixture.confirmed_terms:
+        if term.source_doc_id and term.source_doc_id not in texts:
+            raise ValueError(f"Unknown term source: {term.source_doc_id}")
+    return {"docs_verified": len(texts), "total_corpus_bytes": total_bytes}
+
+
+def _contains_term(query: str, term: str) -> bool:
+    if term.isascii():
+        return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", query, re.I | re.ASCII))
+    return term.casefold() in query.casefold()
+
+
+def resolve_case_query(
+    case: RagEvalCase, *, entry_mode: str = "default", terms_mode: str = "without_terms",
+    confirmed_terms: tuple[ConfirmedTerm, ...] = (),
+) -> tuple[str, tuple[str, ...]]:
+    query = case.query if entry_mode == "default" else dict(case.entry_queries).get(entry_mode, case.query)
+    if terms_mode == "without_terms":
+        return query, ()
+    if terms_mode != "with_terms":
+        raise ValueError(f"Unknown terms mode: {terms_mode}")
+    additions: list[str] = []
+    for term in confirmed_terms:
+        for source, target in ((term.left, term.right), (term.right, term.left)):
+            if source and target and _contains_term(query, source) and not _contains_term(query, target):
+                if target not in additions:
+                    additions.append(target)
+    return " ".join([query, *additions]), tuple(additions)
 
 
 def summarize_cases(cases: tuple[RagEvalCase, ...]) -> dict[str, Any]:
@@ -128,6 +250,10 @@ def summarize_cases(cases: tuple[RagEvalCase, ...]) -> dict[str, Any]:
         "by_difficulty": dict(sorted(by_difficulty.items())),
         "recall_evaluable": recall_evaluable,
         "evidence_evaluable": evidence_evaluable,
+        "by_category": dict(Counter(case.category for case in cases if case.category)),
+        "positive_cases": sum(not case.should_abstain for case in cases),
+        "negative_cases": sum(case.should_abstain for case in cases),
+        "entry_modes": sorted({mode for case in cases for mode in dict(case.entry_queries)}),
     }
 
 
@@ -158,6 +284,7 @@ def collect_trace_warnings(
     trace: dict[str, Any] | None,
     returned_count: int,
     thresholds: TraceThresholds | None,
+    should_abstain: bool = False,
 ) -> tuple[str, ...]:
     if thresholds is None:
         return ()
@@ -171,10 +298,11 @@ def collect_trace_warnings(
 
     if thresholds.max_latency_ms is not None and latency_ms is not None and latency_ms > thresholds.max_latency_ms:
         warnings.append(f"latency_ms {latency_ms} > {thresholds.max_latency_ms}")
-    if candidate_count is not None and candidate_count < thresholds.min_candidate_count:
-        warnings.append(f"candidate_count {candidate_count} < {thresholds.min_candidate_count}")
-    if returned_count < thresholds.min_returned_count:
-        warnings.append(f"returned_count {returned_count} < {thresholds.min_returned_count}")
+    if not (should_abstain and returned_count == 0):
+        if candidate_count is not None and candidate_count < thresholds.min_candidate_count:
+            warnings.append(f"candidate_count {candidate_count} < {thresholds.min_candidate_count}")
+        if returned_count < thresholds.min_returned_count:
+            warnings.append(f"returned_count {returned_count} < {thresholds.min_returned_count}")
     if trace_returned_count is not None and trace_returned_count != returned_count:
         warnings.append(f"trace returned_count {trace_returned_count} != hits {returned_count}")
     if trace.get("rerank_error"):
@@ -189,11 +317,24 @@ def collect_trace_warnings(
     return tuple(warnings)
 
 
+def _matches_anchor(hit: dict[str, Any], anchor: str) -> bool:
+    needle = anchor.casefold()
+    ids = ("stable_paragraph_id", "anchor_id", "parent_chunk_id", "chunk_id")
+    return any(needle == str(hit.get(key) or "").casefold() for key in ids) or any(
+        needle in str(hit.get(key) or "").casefold() for key in ("section_title", "heading", "content")
+    )
+
+
 def evaluate_response(
     case: RagEvalCase,
     response_payload: dict[str, Any],
     fallback_latency_ms: int | None = None,
     thresholds: TraceThresholds | None = None,
+    *,
+    entry_mode: str = "default",
+    terms_mode: str = "without_terms",
+    effective_query: str | None = None,
+    applied_terms: tuple[str, ...] = (),
 ) -> RagEvalResult:
     hits = _extract_hits(response_payload)
     returned_doc_ids = tuple(str(hit.get("doc_id", "")).strip() for hit in hits if str(hit.get("doc_id", "")).strip())
@@ -202,7 +343,25 @@ def evaluate_response(
     )
     returned_previews = tuple(_preview_text(str(hit.get("content", ""))) for hit in hits)
     expected_doc_ids = set(case.expected_doc_ids)
-    recall_hit = bool(expected_doc_ids.intersection(returned_doc_ids)) if expected_doc_ids else None
+    targets = [
+        (rank, hit) for rank, hit in enumerate(hits, 1)
+        if str(hit.get("doc_id", "")).strip() in expected_doc_ids
+    ]
+    recall_hit = bool(targets) if expected_doc_ids else None
+    anchor_hit = None
+    if case.expected_anchors:
+        anchor_hit = any(_matches_anchor(hit, anchor) for _, hit in targets for anchor in case.expected_anchors)
+    contents = [str(hit.get("content") or "").casefold() for _, hit in targets]
+    matched_facts = tuple(
+        phrase for phrase in case.required_fact_phrases if any(phrase.casefold() in text for text in contents)
+    )
+    fact_hit = matched_facts == case.required_fact_phrases if case.required_fact_phrases else None
+    forbidden_hit = bool(set(case.forbidden_doc_ids).intersection(returned_doc_ids))
+    abstention_pass = not hits if case.should_abstain else None
+    strict_pass = abstention_pass
+    checks = (recall_hit, anchor_hit, fact_hit)
+    if not case.should_abstain and (case.forbidden_doc_ids or any(check is not None for check in checks)):
+        strict_pass = False not in checks and not forbidden_hit
 
     combined_content = "\n".join(str(hit.get("content", "")) for hit in hits)
     normalized_content = _normalize_text(combined_content)
@@ -218,6 +377,7 @@ def evaluate_response(
         trace=trace,
         returned_count=len(hits),
         thresholds=thresholds,
+        should_abstain=case.should_abstain,
     )
     return RagEvalResult(
         case=case,
@@ -233,6 +393,17 @@ def evaluate_response(
         latency_ms=latency_ms,
         trace=trace,
         trace_warnings=trace_warnings,
+        entry_mode=entry_mode,
+        terms_mode=terms_mode,
+        effective_query=effective_query if effective_query is not None else case.query,
+        applied_terms=applied_terms,
+        top_hit_rank=targets[0][0] if targets else None,
+        anchor_hit=anchor_hit,
+        fact_hit=fact_hit,
+        matched_fact_phrases=matched_facts,
+        forbidden_hit=forbidden_hit,
+        abstention_pass=abstention_pass,
+        strict_pass=strict_pass,
     )
 
 
@@ -255,6 +426,14 @@ def build_error_result(case: RagEvalCase, error: str) -> RagEvalResult:
 
 
 def compute_metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
+    groups = defaultdict(list)
+    for result in results:
+        if result.case.category:
+            groups[result.case.category].append(result)
+    return {**_metrics(results), "by_category": {key: _metrics(tuple(rows)) for key, rows in groups.items()}}
+
+
+def _metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
     completed = [result for result in results if result.ok]
     recall_results = [result for result in completed if result.recall_hit is not None]
     evidence_results = [result for result in completed if result.evidence_hit is not None]
@@ -265,7 +444,23 @@ def compute_metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
     rerank_applied_cases = sum(
         1 for result in completed if result.trace and bool(result.trace.get("rerank_applied"))
     )
+    metrics = {}
+    for name, field, count, rate in (
+        ("anchor", "anchor_hit", "anchor_hits", "anchor_hit_at_k"),
+        ("fact", "fact_hit", "fact_hits", "fact_hit_at_k"),
+        ("abstention", "abstention_pass", "abstention_passes", "abstention_rate"),
+        ("strict", "strict_pass", "strict_passes", "strict_pass_rate"),
+    ):
+        values = [getattr(result, field) for result in completed if getattr(result, field) is not None]
+        metrics[f"{name}_evaluable"] = len(values)
+        metrics[count] = sum(values)
+        metrics[rate] = _safe_ratio(sum(values), len(values))
+    false_positives = metrics["abstention_evaluable"] - metrics["abstention_passes"]
     return {
+        **metrics,
+        "false_positive_count": false_positives,
+        "false_positive_rate": _safe_ratio(false_positives, metrics["abstention_evaluable"]),
+        "mrr": _safe_ratio(sum(1 / r.top_hit_rank for r in recall_results if r.top_hit_rank), len(recall_results)),
         "total_cases": len(results),
         "completed_cases": len(completed),
         "failed_requests": len(results) - len(completed),
@@ -286,7 +481,7 @@ def compute_metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
     }
 
 
-def _safe_ratio(numerator: int, denominator: int) -> float | None:
+def _safe_ratio(numerator: float, denominator: int) -> float | None:
     if denominator == 0:
         return None
     return round(numerator / denominator, 4)
@@ -300,19 +495,34 @@ def _format_metric(value: Any) -> str:
     return str(value)
 
 
+def _request_payload(
+    case: RagEvalCase, effective_query: str | None, entry_mode: str, terms_mode: str,
+    confirmed_terms: tuple[ConfirmedTerm, ...],
+) -> dict[str, Any]:
+    if effective_query is None:
+        effective_query, _ = resolve_case_query(
+            case, entry_mode=entry_mode, terms_mode=terms_mode, confirmed_terms=confirmed_terms,
+        )
+    payload: dict[str, Any] = {"current_text": effective_query, "top_k": case.top_k}
+    if case.exclude_doc_id:
+        payload["exclude_doc_id"] = case.exclude_doc_id
+    if case.scope_doc_ids is not None:
+        payload["scope_doc_ids"] = list(case.scope_doc_ids)
+    return payload
+
+
 def call_inline_rag_with_httpx(
     *,
     api_base_url: str,
     case: RagEvalCase,
     device_uuid: str,
     timeout: float,
+    entry_mode: str = "default",
+    terms_mode: str = "without_terms",
+    confirmed_terms: tuple[ConfirmedTerm, ...] = (),
+    effective_query: str | None = None,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "current_text": case.query,
-        "top_k": case.top_k,
-    }
-    if case.exclude_doc_id:
-        payload["exclude_doc_id"] = case.exclude_doc_id
+    payload = _request_payload(case, effective_query, entry_mode, terms_mode, confirmed_terms)
     with httpx.Client(base_url=api_base_url.rstrip("/"), timeout=timeout) as client:
         response = client.post(
             "/api/v1/rag/inline",
@@ -328,6 +538,10 @@ def call_inline_rag_with_testclient(
     case: RagEvalCase,
     device_uuid: str,
     rerank_enabled: bool | None = None,
+    entry_mode: str = "default",
+    terms_mode: str = "without_terms",
+    confirmed_terms: tuple[ConfirmedTerm, ...] = (),
+    effective_query: str | None = None,
 ) -> dict[str, Any]:
     if str(BACKEND_ROOT) not in sys.path:
         sys.path.insert(0, str(BACKEND_ROOT))
@@ -336,12 +550,7 @@ def call_inline_rag_with_testclient(
     from app.api.v1 import rag as rag_api
     from main import app
 
-    payload: dict[str, Any] = {
-        "current_text": case.query,
-        "top_k": case.top_k,
-    }
-    if case.exclude_doc_id:
-        payload["exclude_doc_id"] = case.exclude_doc_id
+    payload = _request_payload(case, effective_query, entry_mode, terms_mode, confirmed_terms)
     original_rerank_enabled = rag_api.settings.rag_rerank_enabled
     if rerank_enabled is not None:
         rag_api.settings.rag_rerank_enabled = rerank_enabled
@@ -367,37 +576,43 @@ def run_evaluation(
     limit: int | None = None,
     thresholds: TraceThresholds | None = None,
     rerank_enabled: bool | None = None,
+    entry_mode: str = "default",
+    terms_mode: str = "without_terms",
+    confirmed_terms: tuple[ConfirmedTerm, ...] = (),
 ) -> tuple[RagEvalResult, ...]:
     selected_cases = cases[:limit] if limit else cases
     results: list[RagEvalResult] = []
     for case in selected_cases:
+        query, additions = resolve_case_query(
+            case, entry_mode=entry_mode, terms_mode=terms_mode, confirmed_terms=confirmed_terms,
+        )
         started_at = time.perf_counter()
         try:
             payload = (
                 call_inline_rag_with_httpx(
                     api_base_url=api_base_url,
                     case=case,
+                    effective_query=query,
                     device_uuid=device_uuid,
                     timeout=timeout,
                 )
                 if api_base_url
                 else call_inline_rag_with_testclient(
                     case=case,
+                    effective_query=query,
                     device_uuid=device_uuid,
                     rerank_enabled=rerank_enabled,
                 )
             )
             elapsed_ms = max(0, round((time.perf_counter() - started_at) * 1000))
-            results.append(
-                evaluate_response(
-                    case,
-                    payload,
-                    fallback_latency_ms=elapsed_ms,
-                    thresholds=thresholds,
-                )
-            )
+            if case.should_abstain and not isinstance(payload.get("hits"), list):
+                raise ValueError("Missing or invalid hits list; cannot verify abstention")
+            result = evaluate_response(case, payload, fallback_latency_ms=elapsed_ms, thresholds=thresholds)
         except Exception as exc:
-            results.append(build_error_result(case, str(exc)))
+            result = build_error_result(case, str(exc))
+        results.append(replace(
+            result, entry_mode=entry_mode, terms_mode=terms_mode, effective_query=query, applied_terms=additions,
+        ))
     return tuple(results)
 
 
@@ -414,6 +629,12 @@ def build_markdown_report(results: tuple[RagEvalResult, ...], *, device_uuid: st
         f"- Failed requests: {metrics['failed_requests']}",
         f"- Recall@K: {_format_metric(metrics['recall_at_k'])} ({metrics['recall_hits']}/{metrics['recall_evaluable']})",
         f"- EvidenceHit@K: {_format_metric(metrics['evidence_hit_at_k'])} ({metrics['evidence_hits']}/{metrics['evidence_evaluable']})",
+        f"- Anchor@K: {_format_metric(metrics['anchor_hit_at_k'])}",
+        f"- Fact@K: {_format_metric(metrics['fact_hit_at_k'])}",
+        f"- Abstention: {_format_metric(metrics['abstention_rate'])}",
+        f"- False positives: {metrics['false_positive_count']}/{metrics['abstention_evaluable']}",
+        f"- Strict pass: {_format_metric(metrics['strict_pass_rate'])}",
+        f"- MRR: {metrics['mrr']}",
         f"- Average latency ms: {_format_metric(metrics['avg_latency_ms'])}",
         f"- Average returned count: {_format_metric(metrics['avg_returned_count'])}",
         f"- Rerank applied cases: {metrics['rerank_applied_cases']}/{metrics['completed_cases']}",
@@ -443,10 +664,20 @@ def build_markdown_report(results: tuple[RagEvalResult, ...], *, device_uuid: st
             )
         )
 
+    if results:
+        lines.extend(["", f"## Judgments: {results[0].entry_mode} / {results[0].terms_mode}", "",
+                      "| Case | Effective query | Added terms | Rank | Anchor | Fact | Forbidden | Abstention | Strict |",
+                      "|---|---|---|---:|---|---|---|---|---|"])
+        for row in results:
+            cells = (row.case.id, row.effective_query or row.case.query, ", ".join(row.applied_terms),
+                     row.top_hit_rank, row.anchor_hit, row.fact_hit, row.forbidden_hit,
+                     row.abstention_pass, row.strict_pass)
+            lines.append("| " + " | ".join(_escape_table(_format_metric(value)) for value in cells) + " |")
+
     misses = [
         result
         for result in results
-        if result.error or result.recall_hit is False or result.evidence_hit is False
+        if result.error or result.recall_hit is False or result.evidence_hit is False or result.strict_pass is False
     ]
     lines.extend(["", "## Failed Or Missed Cases", ""])
     if not misses:
@@ -455,7 +686,7 @@ def build_markdown_report(results: tuple[RagEvalResult, ...], *, device_uuid: st
         for result in misses:
             lines.append(f"### {result.case.id}")
             lines.append("")
-            lines.append(f"- Query: {result.case.query}")
+            lines.append(f"- Query: {result.effective_query or result.case.query}")
             if result.error:
                 lines.append(f"- Error: {result.error}")
             lines.append(f"- Expected doc ids: {', '.join(result.case.expected_doc_ids) or 'N/A'}")
@@ -475,6 +706,24 @@ def build_markdown_report(results: tuple[RagEvalResult, ...], *, device_uuid: st
         for result in warning_results:
             lines.append(f"- `{result.case.id}`: {'; '.join(result.trace_warnings)}")
     lines.append("")
+    return "\n".join(lines)
+
+
+def build_matrix_markdown_report(results: tuple[RagEvalResult, ...], *, device_uuid: str) -> str:
+    groups = defaultdict(list)
+    for row in results:
+        groups[row.entry_mode, row.terms_mode].append(row)
+    lines = ["# RAG Evaluation Matrix", "",
+             "| Entry | Terms | Completed | Recall@K | Anchor@K | Fact@K | False positives | Strict | MRR |",
+             "|---|---|---:|---|---|---|---|---|---:|"]
+    for (entry, terms), rows in groups.items():
+        metrics = compute_metrics(tuple(rows))
+        rates = " | ".join(_format_metric(metrics[key]) for key in (
+            "recall_at_k", "anchor_hit_at_k", "fact_hit_at_k", "false_positive_rate", "strict_pass_rate",
+        ))
+        lines.append(f"| {entry} | {terms} | {metrics['completed_cases']}/{len(rows)} | {rates} | {metrics['mrr']} |")
+    for (entry, terms), rows in groups.items():
+        lines.extend(["", f"## {entry} / {terms}", "", build_markdown_report(tuple(rows), device_uuid=device_uuid)])
     return "\n".join(lines)
 
 
@@ -504,9 +753,14 @@ def _doc_ids_for_table(result: RagEvalResult) -> str:
 
 
 def _result_state(result: RagEvalResult) -> str:
+    if not result.ok:
+        return f"error={result.error}"
     recall = "N/A" if result.recall_hit is None else ("pass" if result.recall_hit else "miss")
     evidence = "N/A" if result.evidence_hit is None else ("pass" if result.evidence_hit else "miss")
-    return f"recall={recall}, evidence={evidence}"
+    state = f"recall={recall}, evidence={evidence}"
+    if result.strict_pass is not None:
+        state += f", strict={result.strict_pass}, rank={result.top_hit_rank}"
+    return state
 
 
 def _latency_delta_pct(disabled_latency: Any, enabled_latency: Any) -> float | None:
@@ -566,13 +820,21 @@ def build_rerank_comparison_report(
 ) -> str:
     disabled_metrics = compute_metrics(disabled_results)
     enabled_metrics = compute_metrics(enabled_results)
+    strict_fixture = any(
+        row.case.expected_anchors or row.case.required_fact_phrases or row.case.should_abstain
+        or row.case.forbidden_doc_ids for row in disabled_results
+    )
+    recommendation = (
+        "按严格通过率、负例误报和延迟联合复核；请求失败不计为拒答。"
+        if strict_fixture else _rerank_recommendation(disabled_metrics, enabled_metrics)
+    )
     generated_at = datetime.now(timezone.utc).isoformat()
     lines = [
         "# RAG Rerank Comparison Report",
         "",
         f"- Generated at: `{generated_at}`",
         f"- Device UUID: `{device_uuid}`",
-        f"- Recommendation: {_rerank_recommendation(disabled_metrics, enabled_metrics)}",
+        f"- Recommendation: {recommendation}",
         "",
         "## Summary",
         "",
@@ -593,6 +855,15 @@ def build_rerank_comparison_report(
                 warnings=metrics["trace_warning_count"],
             )
         )
+    if strict_fixture:
+        lines.extend(["", "| Mode | Anchor@K | Fact@K | Strict | False positives | MRR |",
+                      "|---|---|---|---|---|---:|"])
+        for label, metrics in (("rerank off", disabled_metrics), ("rerank on", enabled_metrics)):
+            lines.append(
+                f"| {label} | {_format_metric(metrics['anchor_hit_at_k'])} | {_format_metric(metrics['fact_hit_at_k'])} "
+                f"| {_format_metric(metrics['strict_pass_rate'])} | {_format_metric(metrics['false_positive_rate'])} "
+                f"| {_format_metric(metrics['mrr'])} |"
+            )
     lines.extend(
         [
             "",
@@ -632,13 +903,21 @@ def build_rerank_comparison_report(
     return "\n".join(lines)
 
 
-def print_dry_run(cases: tuple[RagEvalCase, ...]) -> None:
+def print_dry_run(
+    cases: tuple[RagEvalCase, ...], *, confirmed_terms: int = 0, docs_verified: int = 0, total_corpus_bytes: int = 0,
+) -> None:
     summary = summarize_cases(cases)
     print(f"[DRY_RUN] total={summary['total']}")
     print(f"[DRY_RUN] by_type={json.dumps(summary['by_type'], ensure_ascii=False, sort_keys=True)}")
     print(f"[DRY_RUN] by_difficulty={json.dumps(summary['by_difficulty'], ensure_ascii=False, sort_keys=True)}")
     print(f"[DRY_RUN] recall_evaluable={summary['recall_evaluable']}")
     print(f"[DRY_RUN] evidence_evaluable={summary['evidence_evaluable']}")
+
+    for key in ("by_category", "positive_cases", "negative_cases", "entry_modes"):
+        print(f"[DRY_RUN] {key}={json.dumps(summary[key], ensure_ascii=False, sort_keys=True)}")
+    print(f"[DRY_RUN] confirmed_terms={confirmed_terms}")
+    print(f"[DRY_RUN] docs_verified={docs_verified}")
+    print(f"[DRY_RUN] total_corpus_bytes={total_corpus_bytes}")
 
 
 def print_metrics(metrics: dict[str, Any]) -> None:
@@ -659,6 +938,8 @@ def print_metrics(metrics: dict[str, Any]) -> None:
             total=metrics["evidence_evaluable"],
         )
     )
+    for key in ("anchor_hit_at_k", "fact_hit_at_k", "abstention_rate", "false_positive_rate", "strict_pass_rate", "mrr"):
+        print(f"[RAG_EVAL] {key}={metrics[key]}")
     print(f"[RAG_EVAL] avg_latency_ms={_format_metric(metrics['avg_latency_ms'])}")
     print(f"[RAG_EVAL] avg_returned_count={_format_metric(metrics['avg_returned_count'])}")
     print(f"[RAG_EVAL] rerank_applied_cases={metrics['rerank_applied_cases']}/{metrics['completed_cases']}")
@@ -718,6 +999,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Warn when rerank is enabled with multiple candidates but was not applied.",
     )
+    parser.add_argument("--entry-mode", choices=("default", *ENTRY_MODES, "all"), default="default")
+    parser.add_argument("--terms-mode", choices=(*TERMS_MODES, "both"), default="without_terms")
     parser.add_argument("--dry-run", action="store_true", help="Only validate and summarize the fixture.")
     return parser.parse_args(argv)
 
@@ -741,67 +1024,50 @@ def _thresholds_from_args(args: argparse.Namespace) -> TraceThresholds:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
-    cases = load_cases(args.cases)
+    fixture = load_fixture(args.cases)
+    verified = validate_fixture_docs(fixture, args.cases)
     if args.dry_run:
-        print_dry_run(cases)
+        print_dry_run(fixture.cases, confirmed_terms=len(fixture.confirmed_terms), **verified)
         return 0
     thresholds = _thresholds_from_args(args)
     if args.api_base_url and args.rerank_mode != "current":
         print("[RAG_EVAL] --rerank-mode on/off requires local TestClient mode; omit --api-base-url.")
         return 2
 
-    if args.compare_rerank:
-        if args.api_base_url:
-            print("[RAG_EVAL] --compare-rerank requires local TestClient mode; omit --api-base-url.")
-            return 2
-        disabled_results = run_evaluation(
-            cases,
-            device_uuid=args.device_uuid,
-            api_base_url=None,
-            timeout=args.timeout,
-            limit=args.limit,
-            thresholds=thresholds,
-            rerank_enabled=False,
-        )
-        enabled_results = run_evaluation(
-            cases,
-            device_uuid=args.device_uuid,
-            api_base_url=None,
-            timeout=args.timeout,
-            limit=args.limit,
-            thresholds=thresholds,
-            rerank_enabled=True,
-        )
-        print("[RAG_EVAL] rerank=off")
-        print_metrics(compute_metrics(disabled_results))
-        print("[RAG_EVAL] rerank=on")
-        print_metrics(compute_metrics(enabled_results))
-        args.comparison_report.parent.mkdir(parents=True, exist_ok=True)
-        args.comparison_report.write_text(
-            build_rerank_comparison_report(
-                disabled_results,
-                enabled_results,
-                device_uuid=args.device_uuid,
-            ),
-            encoding="utf-8",
-        )
-        print(f"[RAG_EVAL] comparison_report={args.comparison_report}")
-        return 0
+    if args.compare_rerank and args.api_base_url:
+        print("[RAG_EVAL] --compare-rerank requires local TestClient mode; omit --api-base-url.")
+        return 2
 
-    results = run_evaluation(
-        cases,
-        device_uuid=args.device_uuid,
-        api_base_url=args.api_base_url,
-        timeout=args.timeout,
-        limit=args.limit,
-        thresholds=thresholds,
-        rerank_enabled=_rerank_override_from_mode(args.rerank_mode),
-    )
-    metrics = compute_metrics(results)
-    print_metrics(metrics)
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(build_markdown_report(results, device_uuid=args.device_uuid), encoding="utf-8")
-    print(f"[RAG_EVAL] report={args.report}")
+    entries = ENTRY_MODES if args.entry_mode == "all" else (args.entry_mode,)
+    modes = TERMS_MODES if args.terms_mode == "both" else (args.terms_mode,)
+    reranks = (False, True) if args.compare_rerank else (_rerank_override_from_mode(args.rerank_mode),)
+    reports = []
+    results = []
+    for entry in entries:
+        for mode in modes:
+            runs = []
+            for enabled in reranks:
+                rows = run_evaluation(
+                    fixture.cases, device_uuid=args.device_uuid, api_base_url=args.api_base_url,
+                    timeout=args.timeout, limit=args.limit, thresholds=thresholds, rerank_enabled=enabled,
+                    entry_mode=entry, terms_mode=mode, confirmed_terms=fixture.confirmed_terms,
+                )
+                print(f"[RAG_EVAL] entry={entry} terms={mode} rerank={enabled}")
+                print_metrics(compute_metrics(rows))
+                runs.append(rows)
+            if args.compare_rerank:
+                reports.append(f"## {entry} / {mode}")
+                reports.append(build_rerank_comparison_report(*runs, device_uuid=args.device_uuid))
+            else:
+                results.extend(runs[0])
+    if not args.compare_rerank:
+        builder = build_matrix_markdown_report if len(entries) * len(modes) > 1 else build_markdown_report
+        reports.append(builder(tuple(results), device_uuid=args.device_uuid))
+    label = "comparison_report" if args.compare_rerank else "report"
+    path = getattr(args, label)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n\n".join(reports), encoding="utf-8")
+    print(f"[RAG_EVAL] {label}={path}")
     return 0
 
 

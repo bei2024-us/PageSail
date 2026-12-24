@@ -1,0 +1,806 @@
+{
+  "version": 2,
+  "description": "原创 L1 检索集；裸查询与已确认词条展开独立计分。source_url 为 null 表示本地原创。",
+  "docs_dir": "golden_eval_docs",
+  "default_top_k": 3,
+  "confirmed_terms": [
+    {
+      "left": "PEFT",
+      "right": "参数高效微调",
+      "domain": "模型适配",
+      "source_doc_id": "golden-notes-bilingual-terms"
+    },
+    {
+      "left": "KV Cache",
+      "right": "键值缓存",
+      "domain": "自回归推理",
+      "source_doc_id": "golden-notes-bilingual-terms"
+    },
+    {
+      "left": "WAL",
+      "right": "预写式日志",
+      "domain": "存储引擎",
+      "source_doc_id": "golden-notes-bilingual-terms"
+    },
+    {
+      "left": "RRF",
+      "right": "倒数排名融合",
+      "domain": "信息检索",
+      "source_doc_id": "golden-notes-bilingual-terms"
+    },
+    {
+      "left": "GQA",
+      "right": "分组查询注意力",
+      "domain": "注意力结构",
+      "source_doc_id": "golden-notes-bilingual-terms"
+    },
+    {
+      "left": "MVCC",
+      "right": "多版本并发控制",
+      "domain": "事务处理",
+      "source_doc_id": "golden-notes-bilingual-terms"
+    }
+  ],
+  "cases": [
+    {
+      "id": "golden-b01-peft-en-to-zh",
+      "category": "cross_lingual",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "PEFT",
+      "entry_queries": {
+        "shelf_term": "PEFT",
+        "shelf_natural": "PEFT 在中文课上是怎样限制更新范围的？",
+        "reader_context": "PEFT｜用 PEFT 适配视觉基础模型时，哪些部分保持原样？"
+      },
+      "expected_doc_ids": [
+        "golden-zh-peft-lecture"
+      ],
+      "expected_anchors": [
+        "二、参数高效微调的核心原理"
+      ],
+      "required_fact_phrases": [
+        "参数高效微调旨在冻结预训练主干权重",
+        "仅训练少量新增或低秩参数"
+      ],
+      "evidence_keywords": [
+        "参数高效微调"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-peft-zh-to-en",
+      "category": "cross_lingual",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "参数高效微调",
+      "entry_queries": {
+        "shelf_term": "参数高效微调",
+        "shelf_natural": "英文文章怎样界定参数高效微调？",
+        "reader_context": "参数高效微调｜我们打算对每个部门分别做参数高效微调。"
+      },
+      "expected_doc_ids": [
+        "golden-en-peft-lora"
+      ],
+      "expected_anchors": [
+        "1.1 Parameter-efficient fine-tuning"
+      ],
+      "required_fact_phrases": [
+        "training a small subset of parameters",
+        "adding compact trainable components"
+      ],
+      "evidence_keywords": [
+        "PEFT"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-kv-cache",
+      "category": "cross_lingual",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "键值缓存",
+      "entry_queries": {
+        "shelf_term": "键值缓存",
+        "shelf_natural": "键值缓存在生成下一词时复用什么？",
+        "reader_context": "键值缓存｜解码时键值缓存越积越大，查询也要一直保存吗？"
+      },
+      "expected_doc_ids": [
+        "golden-en-transformer-attention"
+      ],
+      "expected_anchors": [
+        "3. KV Cache memory accounting"
+      ],
+      "required_fact_phrases": [
+        "stores past keys and values",
+        "Queries need not persist"
+      ],
+      "evidence_keywords": [
+        "KV Cache"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-wal",
+      "category": "cross_lingual",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "WAL",
+      "entry_queries": {
+        "shelf_term": "WAL",
+        "shelf_natural": "WAL 对页面落盘次序有什么要求？",
+        "reader_context": "WAL｜突然断电后，WAL 如何避免页面先写出去？"
+      },
+      "expected_doc_ids": [
+        "golden-zh-distributed-kv"
+      ],
+      "expected_anchors": [
+        "三、预写式日志与崩溃恢复"
+      ],
+      "required_fact_phrases": [
+        "相关日志先于脏数据页持久化"
+      ],
+      "evidence_keywords": [
+        "预写式日志"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-gqa",
+      "category": "cross_lingual",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "分组查询注意力",
+      "entry_queries": {
+        "shelf_term": "分组查询注意力",
+        "shelf_natural": "分组查询注意力的组内成员共用什么？",
+        "reader_context": "分组查询注意力｜改用分组查询注意力后，每个提问还独立打分吗？"
+      },
+      "expected_doc_ids": [
+        "golden-en-transformer-attention"
+      ],
+      "expected_anchors": [
+        "2.1 Grouped query attention"
+      ],
+      "required_fact_phrases": [
+        "several query heads share one key-value head"
+      ],
+      "evidence_keywords": [
+        "GQA"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-rrf",
+      "category": "cross_lingual",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "RRF",
+      "entry_queries": {
+        "shelf_term": "RRF",
+        "shelf_natural": "RRF 怎么综合不同检索器的结果？",
+        "reader_context": "RRF｜两路分值范围不同，所以打算用 RRF 合并。"
+      },
+      "expected_doc_ids": [
+        "golden-zh-rag-lecture"
+      ],
+      "expected_anchors": [
+        "四、倒数排名融合"
+      ],
+      "required_fact_phrases": [
+        "只使用候选在各路列表中的名次"
+      ],
+      "evidence_keywords": [
+        "倒数排名融合"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-mvcc",
+      "category": "cross_lingual",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "MVCC",
+      "entry_queries": {
+        "shelf_term": "MVCC",
+        "shelf_natural": "MVCC 怎样让不同读者看到不同的值？",
+        "reader_context": "MVCC｜长事务运行时，MVCC 为什么还得保留旧数据？"
+      },
+      "expected_doc_ids": [
+        "golden-zh-distributed-kv"
+      ],
+      "expected_anchors": [
+        "四、多版本并发控制与隔离级别"
+      ],
+      "required_fact_phrases": [
+        "为同一个键保留多个历史版本",
+        "根据快照选择可见版本"
+      ],
+      "evidence_keywords": [
+        "多版本并发控制"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-generalization",
+      "category": "synonym_paraphrase",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "训练时表现很好，换一批新题就不行，怎么看曲线？",
+      "entry_queries": {
+        "shelf_term": "熟题满分新题失手",
+        "shelf_natural": "训练时表现很好，换一批新题就不行，怎么看曲线？",
+        "reader_context": "熟题满分新题失手｜背熟了练习册，碰到陌生考卷成绩反倒越来越差。"
+      },
+      "expected_doc_ids": [
+        "golden-zh-peft-lecture"
+      ],
+      "expected_anchors": [
+        "三、过拟合机制与泛化误差诊断"
+      ],
+      "required_fact_phrases": [
+        "训练损失持续下降而留出集误差回升"
+      ],
+      "evidence_keywords": [
+        "过拟合"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-checkpoint",
+      "category": "synonym_paraphrase",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "宁可把正着走的过程再跑一遍，也不把沿途结果全存在卡上，这叫什么？",
+      "entry_queries": {
+        "shelf_term": "用算力省空间",
+        "shelf_natural": "宁可把正着走的过程再跑一遍，也不把沿途结果全存在卡上，这叫什么？",
+        "reader_context": "用算力省空间｜卡上装不下，能不能只记住几处入口，回头再跑一遍？"
+      },
+      "expected_doc_ids": [
+        "golden-transcript-lecture"
+      ],
+      "expected_anchors": [
+        "梯度检查点的做法"
+      ],
+      "required_fact_phrases": [
+        "在反向阶段重计算中间激活",
+        "以时间换显存"
+      ],
+      "evidence_keywords": [
+        "梯度检查点"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-schedule",
+      "category": "synonym_paraphrase",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "步子从小迈大，随后两头慢中间快地缩回去，课堂上怎么安排？",
+      "entry_queries": {
+        "shelf_term": "先爬坡再缓降",
+        "shelf_natural": "步子从小迈大，随后两头慢中间快地缩回去，课堂上怎么安排？",
+        "reader_context": "先爬坡再缓降｜开头担心走太猛，收尾希望平滑地靠近下限。"
+      },
+      "expected_doc_ids": [
+        "golden-transcript-lecture"
+      ],
+      "expected_anchors": [
+        "预热结束以后"
+      ],
+      "required_fact_phrases": [
+        "余弦退火学习率调度",
+        "刚离开峰值时降得慢"
+      ],
+      "evidence_keywords": [
+        "余弦退火"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-accumulate",
+      "category": "synonym_paraphrase",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "一次装不下三十二条，能分几轮读完再一起改模型吗？",
+      "entry_queries": {
+        "shelf_term": "分批看完再动手",
+        "shelf_natural": "一次装不下三十二条，能分几轮读完再一起改模型吗？",
+        "reader_context": "分批看完再动手｜四条四条地喂，想凑够整组才动一次。"
+      },
+      "expected_doc_ids": [
+        "golden-transcript-lecture"
+      ],
+      "expected_anchors": [
+        "这个办法叫梯度累积"
+      ],
+      "required_fact_phrases": [
+        "每个微批次完成反向计算后保留梯度",
+        "窗口结束才执行一次优化器更新"
+      ],
+      "evidence_keywords": [
+        "梯度累积"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-skew",
+      "category": "synonym_paraphrase",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "两人各订了一台，明明都先看到有空余，怎么最后没人值班？",
+      "entry_queries": {
+        "shelf_term": "各改各的却违规",
+        "shelf_natural": "两人各订了一台，明明都先看到有空余，怎么最后没人值班？",
+        "reader_context": "各改各的却违规｜两个人下手的不是同一行，合起来却破坏了规定。"
+      },
+      "expected_doc_ids": [
+        "golden-zh-distributed-kv"
+      ],
+      "expected_anchors": [
+        "4.1 两位值班员的写偏斜"
+      ],
+      "required_fact_phrases": [
+        "读取共同约束后分别修改不同记录"
+      ],
+      "evidence_keywords": [
+        "写偏斜"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-scope",
+      "category": "synonym_paraphrase",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "为什么先从所有书里挑三条再删掉圈外的会漏掉好答案？",
+      "entry_queries": {
+        "shelf_term": "圈内找前三",
+        "shelf_natural": "为什么先从所有书里挑三条再删掉圈外的会漏掉好答案？",
+        "reader_context": "圈内找前三｜我要看的那本在大书架上只排第四，缩小范围后却应该排第一。"
+      },
+      "expected_doc_ids": [
+        "golden-zh-rag-lecture"
+      ],
+      "expected_anchors": [
+        "3.3 版本和作用域"
+      ],
+      "required_fact_phrases": [
+        "先限定设备有权访问且用户选中的文档",
+        "再在其中生成候选"
+      ],
+      "evidence_keywords": [
+        "作用域"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-attention-scale",
+      "category": "formula_table_code",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "点积为什么除以维度的平方根？",
+      "entry_queries": {
+        "shelf_term": "1/\\sqrt{d_k}",
+        "shelf_natural": "点积为什么除以维度的平方根？",
+        "reader_context": "1/\\sqrt{d_k}｜独立单位方差的坐标相乘再求和，缩放前后方差各是多少？"
+      },
+      "expected_doc_ids": [
+        "golden-en-transformer-attention"
+      ],
+      "expected_anchors": [
+        "1.1 Scaled dot-product attention"
+      ],
+      "required_fact_phrases": [
+        "\\frac{QK^\\top}{\\sqrt{d_k}}",
+        "unscaled dot product has variance d_k",
+        "gives unit variance"
+      ],
+      "evidence_keywords": [
+        "variance"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-kv-heads",
+      "category": "formula_table_code",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "中型配置表里 MHA 和 GQA 各有几个 KV 头？",
+      "entry_queries": {
+        "shelf_term": "MHA / GQA",
+        "shelf_natural": "中型配置表里 MHA 和 GQA 各有几个 KV 头？",
+        "reader_context": "MHA / GQA｜请核对 Medium 行的头数和缓存预算。"
+      },
+      "expected_doc_ids": [
+        "golden-en-transformer-attention"
+      ],
+      "expected_anchors": [
+        "3.1 Architecture ledger"
+      ],
+      "required_fact_phrases": [
+        "Medium | MHA | 32 | 32 | 32",
+        "Medium | GQA | 32 | 32 | 8"
+      ],
+      "evidence_keywords": [
+        "GQA"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-lora-budget",
+      "category": "formula_table_code",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "LoRA 的增量怎样缩放，QV 秩为 8 时训练状态是多少？",
+      "entry_queries": {
+        "shelf_term": "W_0 + BA",
+        "shelf_natural": "LoRA 的增量怎样缩放，QV 秩为 8 时训练状态是多少？",
+        "reader_context": "W_0 + BA｜对照权重更新公式与预算表，核对 QV 的 rank 8 一行。"
+      },
+      "expected_doc_ids": [
+        "golden-en-peft-lora"
+      ],
+      "expected_anchors": [
+        "3. Low-rank geometry"
+      ],
+      "required_fact_phrases": [
+        "W_0 + \\frac{\\alpha}{r}BA",
+        "QV | 8 | 4194304 | 64 | 8"
+      ],
+      "evidence_keywords": [
+        "QV"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-rrf-code",
+      "category": "formula_table_code",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "倒数排名融合公式在 Python 循环里如何累加？",
+      "entry_queries": {
+        "shelf_term": "RRF Python",
+        "shelf_natural": "倒数排名融合公式在 Python 循环里如何累加？",
+        "reader_context": "RRF Python｜名次从几开始，分母中的平滑量怎么写？"
+      },
+      "expected_doc_ids": [
+        "golden-zh-rag-lecture"
+      ],
+      "expected_anchors": [
+        "4.1 Python 实现与去重约定"
+      ],
+      "required_fact_phrases": [
+        "\\frac{1}{k + \\text{rank}_r(d)}",
+        "enumerate(stream, start=1)",
+        "scores[item] += 1 / (k + rank)"
+      ],
+      "evidence_keywords": [
+        "rank"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-isolation",
+      "category": "formula_table_code",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "只检查同键冲突时，快照隔离能挡住哪几种异常？",
+      "entry_queries": {
+        "shelf_term": "MVCC 隔离表",
+        "shelf_natural": "只检查同键冲突时，快照隔离能挡住哪几种异常？",
+        "reader_context": "MVCC 隔离表｜对照脏读、不可重复读、幻读和写偏斜四列。"
+      },
+      "expected_doc_ids": [
+        "golden-zh-distributed-kv"
+      ],
+      "expected_anchors": [
+        "4.2 隔离语义对照表"
+      ],
+      "required_fact_phrases": [
+        "快照隔离，提交时检查同键冲突 | 防 | 防 | 防 | 可"
+      ],
+      "evidence_keywords": [
+        "快照隔离"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-exponents",
+      "category": "formula_table_code",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "两种 16 位格式的指数位数和动态范围有什么区别？",
+      "entry_queries": {
+        "shelf_term": "BF16 vs FP16",
+        "shelf_natural": "两种 16 位格式的指数位数和动态范围有什么区别？",
+        "reader_context": "BF16 vs FP16｜同样十六位，哪一种能保留更小的量？"
+      },
+      "expected_doc_ids": [
+        "golden-transcript-lecture"
+      ],
+      "expected_anchors": [
+        "另外各有一位符号"
+      ],
+      "required_fact_phrases": [
+        "BF16 有八位指数",
+        "FP16 有五位指数",
+        "前者能覆盖更宽的动态范围"
+      ],
+      "evidence_keywords": [
+        "指数"
+      ],
+      "forbidden_doc_ids": [],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-peft-definition",
+      "category": "distractor_discrimination",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "找讲义中的微调原理，不要代码助手的交付复盘。",
+      "entry_queries": {
+        "shelf_term": "微调主干",
+        "shelf_natural": "找讲义中的微调原理，不要代码助手的交付复盘。",
+        "reader_context": "微调主干｜想知道预训练权重里哪些不动，哪些参与学习。"
+      },
+      "expected_doc_ids": [
+        "golden-zh-peft-lecture"
+      ],
+      "expected_anchors": [
+        "二、参数高效微调的核心原理"
+      ],
+      "required_fact_phrases": [
+        "冻结预训练主干权重",
+        "仅训练少量新增或低秩参数"
+      ],
+      "evidence_keywords": [
+        "微调"
+      ],
+      "forbidden_doc_ids": [
+        "golden-zh-peft-distractor"
+      ],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-lora-taxonomy",
+      "category": "distractor_discrimination",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "LoRA 和 PEFT 是严格同义词吗？",
+      "entry_queries": {
+        "shelf_term": "LoRA 与 PEFT",
+        "shelf_natural": "LoRA 和 PEFT 是严格同义词吗？",
+        "reader_context": "LoRA 与 PEFT｜一篇工程复盘只用了 LoRA，这足以代表整个类别吗？"
+      },
+      "expected_doc_ids": [
+        "golden-en-peft-lora"
+      ],
+      "expected_anchors": [
+        "2.3 A boundary in terminology"
+      ],
+      "required_fact_phrases": [
+        "LoRA is a specific PEFT method",
+        "not a synonym for PEFT"
+      ],
+      "evidence_keywords": [
+        "LoRA"
+      ],
+      "forbidden_doc_ids": [
+        "golden-zh-peft-distractor"
+      ],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-retrieval-threshold",
+      "category": "distractor_discrimination",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "分块检索后所有材料都不相关，什么时候应该拒答？",
+      "entry_queries": {
+        "shelf_term": "检索拒答",
+        "shelf_natural": "分块检索后所有材料都不相关，什么时候应该拒答？",
+        "reader_context": "检索拒答｜工程综述讲的是输入截断，我要找排序后的最低分规则。"
+      },
+      "expected_doc_ids": [
+        "golden-zh-rag-lecture"
+      ],
+      "expected_anchors": [
+        "五、重排门控与最低分拒答阈值"
+      ],
+      "required_fact_phrases": [
+        "最高相关分低于最低分阈值时返回空列表"
+      ],
+      "evidence_keywords": [
+        "最低分阈值"
+      ],
+      "forbidden_doc_ids": [
+        "golden-zh-peft-distractor"
+      ],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-apple",
+      "category": "distractor_discrimination",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "苹果公司的平板草稿怎样接到电脑上？",
+      "entry_queries": {
+        "shelf_term": "苹果公司",
+        "shelf_natural": "苹果公司的平板草稿怎样接到电脑上？",
+        "reader_context": "苹果公司｜我问苹果生态里继续写文档的功能，跟食物营养无关。"
+      },
+      "expected_doc_ids": [
+        "golden-notes-bilingual-terms"
+      ],
+      "expected_anchors": [
+        "苹果公司生态这张卡"
+      ],
+      "required_fact_phrases": [
+        "同一账户下的跨设备接力"
+      ],
+      "evidence_keywords": [
+        "苹果"
+      ],
+      "forbidden_doc_ids": [
+        "golden-zh-peft-distractor"
+      ],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-revocable",
+      "category": "distractor_discrimination",
+      "source_type": "markdown",
+      "difficulty": "hard",
+      "query": "新版演示的访问资格可以提前撤回吗？",
+      "entry_queries": {
+        "shelf_term": "临时访问授权",
+        "shelf_natural": "新版演示的访问资格可以提前撤回吗？",
+        "reader_context": "临时访问授权｜旧合同写着不可撤销，我要确认新版管理员的权限。"
+      },
+      "expected_doc_ids": [
+        "golden-notes-bilingual-terms"
+      ],
+      "expected_anchors": [
+        "新版演示环境"
+      ],
+      "required_fact_phrases": [
+        "管理员可在到期前主动收回访问权"
+      ],
+      "evidence_keywords": [
+        "可撤销"
+      ],
+      "forbidden_doc_ids": [
+        "golden-zh-peft-distractor"
+      ],
+      "should_abstain": false
+    },
+    {
+      "id": "golden-ingress",
+      "category": "negative_abstention",
+      "source_type": "markdown",
+      "difficulty": "medium",
+      "query": "Kubernetes Ingress 如何配置 TLS 证书？",
+      "entry_queries": {
+        "shelf_term": "Kubernetes Ingress TLS",
+        "shelf_natural": "Kubernetes Ingress 如何配置 TLS 证书？",
+        "reader_context": "Kubernetes Ingress TLS｜集群入口要为多个域名绑定 TLS 证书。"
+      },
+      "expected_doc_ids": [],
+      "expected_anchors": [],
+      "required_fact_phrases": [],
+      "evidence_keywords": [],
+      "forbidden_doc_ids": [],
+      "should_abstain": true
+    },
+    {
+      "id": "golden-cas9",
+      "category": "negative_abstention",
+      "source_type": "markdown",
+      "difficulty": "medium",
+      "query": "哪份材料介绍了 CRISPR-Cas9 的发现史？",
+      "entry_queries": {
+        "shelf_term": "CRISPR-Cas9",
+        "shelf_natural": "哪份材料介绍了 CRISPR-Cas9 的发现史？",
+        "reader_context": "CRISPR-Cas9｜课程年表里缺了这项发现的年份。"
+      },
+      "expected_doc_ids": [],
+      "expected_anchors": [],
+      "required_fact_phrases": [],
+      "evidence_keywords": [],
+      "forbidden_doc_ids": [],
+      "should_abstain": true
+    },
+    {
+      "id": "golden-vacuum",
+      "category": "negative_abstention",
+      "source_type": "markdown",
+      "difficulty": "medium",
+      "query": "PostgreSQL 的 VACUUM freeze 怎样处理事务编号回卷？",
+      "entry_queries": {
+        "shelf_term": "PostgreSQL VACUUM freeze",
+        "shelf_natural": "PostgreSQL 的 VACUUM freeze 怎样处理事务编号回卷？",
+        "reader_context": "PostgreSQL VACUUM freeze｜数据库维护窗口要复核 freeze 相关参数。"
+      },
+      "expected_doc_ids": [],
+      "expected_anchors": [],
+      "required_fact_phrases": [],
+      "evidence_keywords": [],
+      "forbidden_doc_ids": [],
+      "should_abstain": true
+    },
+    {
+      "id": "golden-shor",
+      "category": "negative_abstention",
+      "source_type": "markdown",
+      "difficulty": "medium",
+      "query": "哪篇笔记记载了 Shor 量子算法首次发表的年份？",
+      "entry_queries": {
+        "shelf_term": "Shor 量子算法",
+        "shelf_natural": "哪篇笔记记载了 Shor 量子算法首次发表的年份？",
+        "reader_context": "Shor 量子算法｜我想补齐量子计算史的时间线。"
+      },
+      "expected_doc_ids": [],
+      "expected_anchors": [],
+      "required_fact_phrases": [],
+      "evidence_keywords": [],
+      "forbidden_doc_ids": [],
+      "should_abstain": true
+    },
+    {
+      "id": "golden-rust",
+      "category": "negative_abstention",
+      "source_type": "markdown",
+      "difficulty": "medium",
+      "query": "Rust 函数签名里什么时候能省略生命周期标记？",
+      "entry_queries": {
+        "shelf_term": "Rust lifetime elision",
+        "shelf_natural": "Rust 函数签名里什么时候能省略生命周期标记？",
+        "reader_context": "Rust lifetime elision｜这一段借用检查器的报错涉及输出引用。"
+      },
+      "expected_doc_ids": [],
+      "expected_anchors": [],
+      "required_fact_phrases": [],
+      "evidence_keywords": [],
+      "forbidden_doc_ids": [],
+      "should_abstain": true
+    },
+    {
+      "id": "golden-swiftui",
+      "category": "negative_abstention",
+      "source_type": "markdown",
+      "difficulty": "medium",
+      "query": "SwiftUI NavigationStack 如何恢复导航路径？",
+      "entry_queries": {
+        "shelf_term": "SwiftUI NavigationStack",
+        "shelf_natural": "SwiftUI NavigationStack 如何恢复导航路径？",
+        "reader_context": "SwiftUI NavigationStack｜应用再次启动后希望回到上次的详情页。"
+      },
+      "expected_doc_ids": [],
+      "expected_anchors": [],
+      "required_fact_phrases": [],
+      "evidence_keywords": [],
+      "forbidden_doc_ids": [],
+      "should_abstain": true
+    }
+  ]
+}

@@ -1,0 +1,184 @@
+{
+  "docs": [
+    {
+      "doc_id": "golden-en-transformer-attention",
+      "filename": "01_en_transformer_attention.md",
+      "title": "Attention at the memory boundary: accounting for an autoregressive decoder",
+      "language": "en",
+      "doc_category": "paper",
+      "source_url": null,
+      "anchors": [
+        "Abstract",
+        "1. A retrieval view of the layer",
+        "1.1 Scaled dot-product attention",
+        "1.2 Causality and empty rows",
+        "2. Heads, groups and position",
+        "2.1 Grouped query attention",
+        "2.2 Rotary position embeddings",
+        "3. KV Cache memory accounting",
+        "3.1 Architecture ledger",
+        "4. Long-context bottlenecks",
+        "5. Limitations and a falsifiable measurement protocol"
+      ]
+    },
+    {
+      "doc_id": "golden-en-peft-lora",
+      "filename": "02_en_peft_lora_qlora.md",
+      "title": "Where adaptation lives: a resource model for domain transfer",
+      "language": "en",
+      "doc_category": "paper",
+      "source_url": null,
+      "anchors": [
+        "Abstract",
+        "1. Defining the adaptation problem",
+        "1.1 Parameter-efficient fine-tuning",
+        "2. A taxonomy by intervention point",
+        "2.1 Adapters in the residual stream",
+        "2.2 Prompt-Tuning and Prefix-Tuning",
+        "2.3 A boundary in terminology",
+        "3. Low-rank geometry",
+        "3.1 Initialization and gradient flow",
+        "3.2 Choosing target projections",
+        "4. Quantization as a separate ledger",
+        "4.1 NF4 representation",
+        "4.2 Double quantization",
+        "5. Parameter and memory benchmark",
+        "5.1 Why a small export can still run out of memory",
+        "6. LoRA limitations and failure analysis",
+        "7. Evaluation design"
+      ]
+    },
+    {
+      "doc_id": "golden-zh-peft-lecture",
+      "filename": "03_zh_peft_lecture.md",
+      "title": "研究生机器学习专题：从预训练表示到任务适配",
+      "language": "zh",
+      "doc_category": "lecture",
+      "source_url": null,
+      "anchors": [
+        "一、为什么模型还需要微调",
+        "1.1 样本与监督信号",
+        "二、参数高效微调的核心原理",
+        "2.1 限制变化的方向",
+        "2.1.1 从单个样本看第一步更新",
+        "2.1.2 不同插入点的归纳偏置",
+        "2.2 PyTorch 中的 LoRA 线性层",
+        "三、过拟合机制与泛化误差诊断",
+        "3.1 先排除测量口径差异",
+        "3.1.1 两种分母导致的错觉",
+        "3.2 用干预定位捷径",
+        "四、超参数与显存预算",
+        "4.1 峰值的来源",
+        "五、课堂实验与提交要求"
+      ]
+    },
+    {
+      "doc_id": "golden-zh-rag-lecture",
+      "filename": "04_zh_rag_hybrid_lecture.md",
+      "title": "检索增强生成工程课：从向量距离到可核查的证据",
+      "language": "zh",
+      "doc_category": "lecture",
+      "source_url": null,
+      "anchors": [
+        "一、把一次失败拆成可观察的步骤",
+        "二、向量空间与距离度量",
+        "2.1 单位向量上的等价关系",
+        "2.2 一个可以手算的排序翻转",
+        "三、多策略父子切块与标题面包屑",
+        "3.1 标题不是正文的替代品",
+        "3.2 不同结构的切分边界",
+        "3.3 版本和作用域",
+        "四、倒数排名融合",
+        "4.1 Python 实现与去重约定",
+        "五、重排门控与最低分拒答阈值",
+        "六、评测指标体系"
+      ]
+    },
+    {
+      "doc_id": "golden-zh-distributed-kv",
+      "filename": "05_zh_distributed_kv_lecture.md",
+      "title": "分布式键值存储：一笔预约在故障之后还算数吗",
+      "language": "zh",
+      "doc_category": "lecture",
+      "source_url": null,
+      "anchors": [
+        "一、先定义客户看到的承诺",
+        "1.1 请求号必须进入状态机",
+        "二、Raft 领导人选举与日志复制",
+        "2.1 任期、投票和日志新旧",
+        "2.2 复制、提交与应用",
+        "三、预写式日志与崩溃恢复",
+        "3.1 两种日志解决不同问题",
+        "3.2 从检查点开始重放",
+        "3.3 切换快照的故障窗口",
+        "四、多版本并发控制与隔离级别",
+        "4.1 两位值班员的写偏斜",
+        "4.2 隔离语义对照表",
+        "4.3 长快照与历史回收",
+        "五、CAP 与工程权衡"
+      ]
+    },
+    {
+      "doc_id": "golden-zh-peft-distractor",
+      "filename": "06_zh_peft_distractor.md",
+      "title": "大模型训练与微调工程综述：代码助手的交付记录",
+      "language": "zh",
+      "doc_category": "review",
+      "source_url": null,
+      "anchors": [
+        "一、从工单倒推训练目标",
+        "1.1 短补全和完整修复",
+        "二、预训练材料与微调样本之间的边界",
+        "2.1 按项目谱系分组",
+        "2.2 分块影响答案是否可执行",
+        "三、参数规模、显存占用与作业调度",
+        "3.1 预算从最重的一批开始",
+        "3.2 排队时间也是成本",
+        "四、LoRA 试验中的负面观察",
+        "4.1 追踪一个跨目录错误",
+        "4.2 留下不确定性",
+        "五、量化交付与回归",
+        "5.1 把转换误差和采样波动分开",
+        "5.2 回滚不是只换一个文件",
+        "六、下一轮工作的优先级"
+      ]
+    },
+    {
+      "doc_id": "golden-notes-bilingual-terms",
+      "filename": "07_study_notes_bilingual_terms.md",
+      "title": "周四自习本：哪些等号可以收进词表",
+      "language": "bilingual",
+      "doc_category": "notes",
+      "source_url": null,
+      "anchors": [
+        "整理规则",
+        "确认卡一：适配方法",
+        "确认卡二：解码状态",
+        "确认卡三：恢复顺序",
+        "确认卡四：合并候选",
+        "确认卡五：共享关系",
+        "确认卡六：快照可见性",
+        "推导页：保留等号，不建立别名",
+        "同名词：两个苹果",
+        "否定词：授权条款摘记",
+        "睡前自测",
+        "苹果公司生态这张卡",
+        "新版演示环境"
+      ]
+    },
+    {
+      "doc_id": "golden-transcript-lecture",
+      "filename": "08_zh_transcript_unstructured.md",
+      "title": "训练现场答疑：从显存峰值到有效批大小",
+      "language": "zh",
+      "doc_category": "transcript",
+      "source_url": null,
+      "anchors": [
+        "梯度检查点的做法",
+        "预热结束以后",
+        "这个办法叫梯度累积",
+        "另外各有一位符号"
+      ]
+    }
+  ]
+}
