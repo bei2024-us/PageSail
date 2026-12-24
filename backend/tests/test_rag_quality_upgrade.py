@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from pydantic import ValidationError
 
-from app.api.v1 import rag
+from app.api.v1 import documents, rag
 from app.api.v1.rag import RagCandidate, _select_eligible_candidates
 from app.core.config import settings
 from app.schemas.rag import RagInlineRequest
@@ -547,6 +547,76 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(field=field), patch.object(settings, field, value):
                 self.assertFalse((await self.retrieve()).trace.cache_hit)
+
+    async def _prime_device_caches(self):
+        await self.retrieve()
+        await self.retrieve(device="other")
+        self.assertTrue((await self.retrieve()).trace.cache_hit)
+
+    async def _assert_device_caches(self, *, target_hit=False):
+        self.assertEqual((await self.retrieve()).trace.cache_hit, target_hit)
+        self.assertTrue((await self.retrieve(device="other")).trace.cache_hit)
+
+    async def test_delete_document_vectors_invalidates_device_cache_even_when_empty(self):
+        with patch.object(documents, "get_or_create_collection", return_value=self.collection):
+            for ids in (["chunk"], []):
+                with self.subTest(ids=ids):
+                    await self._prime_device_caches()
+                    self.collection.get.return_value = {
+                        "ids": ids,
+                        "metadatas": [{"device_uuid": "dev", "doc_id": "0"} for _ in ids],
+                    }
+                    count = documents._delete_document_vectors(device_uuid="dev", doc_id="0")
+                    self.assertEqual(count, len(ids))
+                    await self._assert_device_caches()
+
+    async def test_refresh_vector_title_context_invalidates_device_cache_after_update(self):
+        await self._prime_device_caches()
+        self.collection.get.return_value = {
+            "ids": ["chunk"], "embeddings": [[1.0, 0.0]],
+            "documents": ["Old\nBody"], "metadatas": [{"section_title": "Old"}],
+        }
+        with patch.object(documents, "get_or_create_collection", return_value=self.collection):
+            documents._refresh_vector_title_context(
+                device_uuid="dev", doc_id="0", old_title="Old", new_title="New",
+            )
+        self.collection.update.assert_called_once()
+        await self._assert_device_caches()
+
+    async def test_update_document_title_invalidates_device_cache_only_when_changed(self):
+        doc_id = uuid.uuid4()
+        with (
+            patch.object(documents, "get_supabase_client"),
+            patch.object(documents, "scoped_client") as scoped,
+            patch.object(documents, "_refresh_vector_title_context", return_value=None) as refresh,
+        ):
+            table = scoped.return_value.table.return_value
+            query = table.select.return_value.eq.return_value.eq.return_value.limit.return_value
+            query.execute.return_value = SimpleNamespace(data=[{"id": str(doc_id), "title": "Old"}])
+            for title, followup in (("Old", "skipped_unchanged"), ("New", "title_synced")):
+                with self.subTest(title=title):
+                    await self._prime_device_caches()
+                    response = await documents.update_document_title(
+                        doc_id, documents.DocumentTitleUpdateRequest(title=title), device_uuid="dev",
+                    )
+                    self.assertEqual(response.vector_followup, followup)
+                    await self._assert_device_caches(target_hit=title == "Old")
+            refresh.assert_called_once_with(
+                device_uuid="dev", doc_id=str(doc_id), old_title="Old", new_title="New",
+            )
+
+    async def test_chunk_and_store_with_retry_invalidates_device_cache_on_success(self):
+        await self._prime_device_caches()
+        with (
+            patch.object(documents, "_document_accepts_vectors", return_value=True),
+            patch.object(documents, "_current_document_title", return_value="Title"),
+            patch.object(documents, "chunk_and_store", return_value={"chunks": 1}) as store,
+        ):
+            result = documents._chunk_and_store_with_retry(
+                markdown_text="Body", device_uuid="dev", doc_id="0",
+            )
+        self.assertEqual(result, store.return_value)
+        await self._assert_device_caches()
 
     async def test_cache_fixed_ttl(self):
         settings.rag_query_cache_ttl_sec = 10
