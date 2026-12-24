@@ -59,6 +59,7 @@ venv/
 !/backend/reports/rag_persona_simulated_label_suggestions.json
 !/backend/reports/rag_persona_simulated_blind_set.v1.json
 !/backend/reports/organic_rag_local_cases.json
+!/backend/reports/v1.2_p0_eval_report.md
 /docs/qa/android-rag-webview-performance.md
 /docs/qa/browser-rag-performance.md
 /docs/qa/local-hybrid-runtime.md

@@ -11,6 +11,7 @@
 | 部署 | [06 客户端联调与团队交付说明](deployment/06_客户端联调与团队交付说明.md) |
 | 业务后端播客 | [部署、接口兼容与平板验收](../deploy/podcast-service/README.md) |
 | 候选设计 | [改造方向](design/改造方向.md) · [补充版](design/改造方向_补充版.md) · [V1.2 任务拆解](design/改造任务拆解_V1.2.md) |
+| 评测与验收 | [V1.2 P0 量化评测报告](../backend/reports/v1.2_p0_eval_report.md) · [V1.2 P0 联合验收报告](qa/v1.2_p0_acceptance_report.md) |
 
 | 角色或任务 | 推荐阅读顺序 |
 | --- | --- |
