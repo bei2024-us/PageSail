@@ -319,3 +319,18 @@ def test_alternate_stream_terminators():
     assert list(gateway._deltas(sse(delta(RESPONSES, 'ok'), '[DONE]'), RESPONSES)) == ['ok']
     with pytest.raises(gateway.ByokUpstreamError):
         list(gateway._deltas(sse('[DONE]'), ANTHROPIC))
+
+
+def test_non_stream_size_limit_stops_reading(upstream):
+    class Oversized(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b" " * (2 * 1024 * 1024)
+            yield b"x"
+            pytest.fail("read beyond the byte limit")
+
+    upstream.return_value = httpx.Response(200, stream=Oversized())
+    config = byok.ByokLlmConfig(CHAT, URLS[CHAT], SECRET, "offline-model")
+    with pytest.raises(gateway.ByokUpstreamError) as exc:
+        gateway.complete_text(config, system_prompt="a", user_prompt="b")
+    assert exc.value.error_code == "byok_response_too_large" and SECRET not in str(exc.value)
+    assert upstream.return_value.is_closed

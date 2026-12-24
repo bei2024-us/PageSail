@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Compass, Layers, Loader2, Sparkles } from 'lucide-react';
 import { cn } from '../lib/utils';
 import {
@@ -78,23 +78,32 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
   const [guide, setGuide] = useState<StudyGuideItem | null>(null);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const loadedDocIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    setGuide(null);
-    setError(null);
-    if (!docId || level !== 'l1_map') return () => { active = false; };
+    // P2-09: preserve fetched guide across L1 <-> L2 switches; only reset when docId changes.
+    if (loadedDocIdRef.current !== docId) {
+      loadedDocIdRef.current = docId;
+      setGuide(null);
+      setError(null);
+      setGenerating(false);
+      requestSeqRef.current += 1;
+    }
+    if (!docId || guide?.doc_id === docId) {
+      return;
+    }
+    const seq = ++requestSeqRef.current;
     fetchStudyGuide(docId)
       .then((res) => {
-        if (active) setGuide(res);
+        if (requestSeqRef.current === seq) {
+          setGuide(res);
+        }
       })
       .catch(() => {
         // 404 simply means no persisted guide yet — fall back smoothly to local map.
       });
-    return () => {
-      active = false;
-    };
-  }, [docId, level]);
+  }, [docId, guide?.doc_id]);
 
   const localMap = useMemo(() => buildLocalFallbackStudyMap(title, blocks), [title, blocks]);
   const l2Blocks = useMemo(
@@ -103,15 +112,23 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
   );
 
   const handleGenerate = async (useAi: boolean) => {
+    const seq = ++requestSeqRef.current;
+    const requestedDocId = docId;
     setGenerating(true);
     setError(null);
     try {
-      const created = await generateStudyGuide(docId, { useAi, forceRegenerate: true });
-      setGuide(created);
+      const created = await generateStudyGuide(requestedDocId, { useAi, forceRegenerate: true });
+      if (requestSeqRef.current === seq && loadedDocIdRef.current === requestedDocId) {
+        setGuide(created);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '生成导读失败，已保留本地骨架');
+      if (requestSeqRef.current === seq && loadedDocIdRef.current === requestedDocId) {
+        setError(err instanceof Error ? err.message : '生成导读失败，已保留本地骨架');
+      }
     } finally {
-      setGenerating(false);
+      if (requestSeqRef.current === seq) {
+        setGenerating(false);
+      }
     }
   };
 

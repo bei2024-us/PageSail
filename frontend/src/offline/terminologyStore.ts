@@ -18,7 +18,19 @@ export type ConfirmedTermEntry = {
   sourceDocId?: string | null;
   sourceAnchor?: string | null;
   status: ConfirmedTermStatus;
+  allowRagIndex?: boolean;
+  remoteId?: string | null;
+  remoteUpdatedAt?: string | null;
   updatedAt: string;
+};
+
+export type TerminologyTombstone = {
+  localId: string;
+  remoteId?: string | null;
+  left: string;
+  right: string;
+  domain?: string;
+  deletedAt: string;
 };
 
 export type ConfirmedTermMatch = {
@@ -32,6 +44,7 @@ type TerminologyStoreState = {
   deviceUuid: string;
   version: number;
   entries: ConfirmedTermEntry[];
+  tombstones?: TerminologyTombstone[];
 };
 
 const clampChars = (value: unknown, maxChars: number): string =>
@@ -99,12 +112,50 @@ const normalizeEntry = (value: unknown): ConfirmedTermEntry | null => {
       ? { sourceAnchor: normalizeOptionalField(candidate.sourceAnchor, MAX_ANCHOR_CHARS) }
       : {}),
     status,
+    ...(candidate.allowRagIndex !== undefined
+      ? { allowRagIndex: Boolean(candidate.allowRagIndex) && status === 'confirmed' }
+      : {}),
+    ...(candidate.remoteId !== undefined
+      ? { remoteId: normalizeOptionalField(candidate.remoteId, MAX_DOC_ID_CHARS) }
+      : {}),
+    ...(candidate.remoteUpdatedAt !== undefined
+      ? { remoteUpdatedAt: normalizeOptionalField(candidate.remoteUpdatedAt, MAX_DOC_ID_CHARS) }
+      : {}),
     updatedAt:
       typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim()
         ? candidate.updatedAt
         : new Date(0).toISOString(),
   };
   return entry;
+};
+
+const normalizeTombstone = (value: unknown): TerminologyTombstone | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const candidate = value as Partial<TerminologyTombstone>;
+  if (typeof candidate.localId !== 'string' || !candidate.localId.trim()) {
+    return null;
+  }
+  const left = clampChars(candidate.left, MAX_TERM_CHARS);
+  const right = clampChars(candidate.right, MAX_TERM_CHARS);
+  if (!left || !right) {
+    return null;
+  }
+  const domain = normalizeDomain(candidate.domain);
+  return {
+    localId: candidate.localId.trim(),
+    ...(candidate.remoteId !== undefined
+      ? { remoteId: normalizeOptionalField(candidate.remoteId, MAX_DOC_ID_CHARS) }
+      : {}),
+    left,
+    right,
+    ...(domain ? { domain } : {}),
+    deletedAt:
+      typeof candidate.deletedAt === 'string' && candidate.deletedAt.trim()
+        ? candidate.deletedAt
+        : new Date(0).toISOString(),
+  };
 };
 
 let terminologyParseCache: { key: string; raw: string; state: TerminologyStoreState } | null = null;
@@ -133,12 +184,18 @@ const readState = (deviceUuid?: string): TerminologyStoreState => {
           .filter((item): item is ConfirmedTermEntry => Boolean(item))
       : [];
     const parsedVersion = Number(parsed.version);
+    const tombstones = Array.isArray(parsed.tombstones)
+      ? parsed.tombstones
+          .map(normalizeTombstone)
+          .filter((item): item is TerminologyTombstone => Boolean(item))
+      : [];
     const state: TerminologyStoreState = {
       deviceUuid: typeof parsed.deviceUuid === 'string' && parsed.deviceUuid.trim()
         ? parsed.deviceUuid
         : resolvedDeviceUuid,
       version: Number.isFinite(parsedVersion) && parsedVersion >= 0 ? Math.floor(parsedVersion) : 0,
       entries,
+      tombstones,
     };
     terminologyParseCache = { key, raw, state };
     return state;
@@ -161,6 +218,7 @@ const writeState = (state: TerminologyStoreState, deviceUuid?: string): boolean 
       deviceUuid: resolvedDeviceUuid,
       version: state.version,
       entries: state.entries,
+      tombstones: state.tombstones ?? [],
     };
     const raw = JSON.stringify(nextState);
     window.localStorage.setItem(key, raw);
@@ -221,11 +279,15 @@ export const listConfirmedTerms = (options?: {
 
 export const upsertConfirmedTerm = (
   input: {
+    id?: string;
     left: string;
     right: string;
     domain?: string;
     sourceDocId?: string | null;
     sourceAnchor?: string | null;
+    allowRagIndex?: boolean;
+    remoteId?: string | null;
+    remoteUpdatedAt?: string | null;
   },
   deviceUuid?: string,
 ): ConfirmedTermEntry | null => {
@@ -237,8 +299,11 @@ export const upsertConfirmedTerm = (
   const domain = normalizeDomain(input.domain);
   const state = readState(deviceUuid);
   const dedupKey = pairDedupKey(left, right, domain);
+  const requestedId = input.id?.trim();
   const existingIndex = state.entries.findIndex(
-    (entry) => pairDedupKey(entry.left, entry.right, entry.domain) === dedupKey,
+    (entry) =>
+      (requestedId && entry.id === requestedId) ||
+      pairDedupKey(entry.left, entry.right, entry.domain) === dedupKey,
   );
   const now = new Date().toISOString();
 
@@ -261,28 +326,51 @@ export const upsertConfirmedTerm = (
           ? normalizeOptionalField(input.sourceAnchor, MAX_ANCHOR_CHARS)
           : (existing.sourceAnchor ?? null),
       status: 'confirmed',
+      allowRagIndex:
+        input.allowRagIndex !== undefined ? Boolean(input.allowRagIndex) : Boolean(existing.allowRagIndex),
+      remoteId:
+        input.remoteId !== undefined
+          ? normalizeOptionalField(input.remoteId, MAX_DOC_ID_CHARS)
+          : (existing.remoteId ?? null),
+      remoteUpdatedAt:
+        input.remoteUpdatedAt !== undefined
+          ? normalizeOptionalField(input.remoteUpdatedAt, MAX_DOC_ID_CHARS)
+          : (existing.remoteUpdatedAt ?? null),
       updatedAt: now,
     };
     nextEntries = state.entries.map((entry, idx) => (idx === existingIndex ? saved : entry));
   } else {
     saved = {
-      id: generateTermId(),
+      id: requestedId || generateTermId(),
       left,
       right,
       ...(domain ? { domain } : {}),
       sourceDocId: normalizeOptionalField(input.sourceDocId, MAX_DOC_ID_CHARS),
       sourceAnchor: normalizeOptionalField(input.sourceAnchor, MAX_ANCHOR_CHARS),
       status: 'confirmed',
+      allowRagIndex: Boolean(input.allowRagIndex),
+      ...(input.remoteId !== undefined
+        ? { remoteId: normalizeOptionalField(input.remoteId, MAX_DOC_ID_CHARS) }
+        : {}),
+      ...(input.remoteUpdatedAt !== undefined
+        ? { remoteUpdatedAt: normalizeOptionalField(input.remoteUpdatedAt, MAX_DOC_ID_CHARS) }
+        : {}),
       updatedAt: now,
     };
     nextEntries = [saved, ...state.entries];
   }
+
+  // Re-adding the same pair clears any prior tombstone for that pair.
+  const nextTombstones = (state.tombstones ?? []).filter(
+    (t) => t.localId !== saved.id && pairDedupKey(t.left, t.right, t.domain) !== dedupKey,
+  );
 
   const persisted = writeState(
     {
       deviceUuid: state.deviceUuid,
       version: state.version + 1,
       entries: nextEntries,
+      tombstones: nextTombstones,
     },
     deviceUuid,
   );
@@ -292,7 +380,18 @@ export const upsertConfirmedTerm = (
 export const updateConfirmedTerm = (
   id: string,
   patch: Partial<
-    Pick<ConfirmedTermEntry, 'left' | 'right' | 'domain' | 'sourceDocId' | 'sourceAnchor' | 'status'>
+    Pick<
+      ConfirmedTermEntry,
+      | 'left'
+      | 'right'
+      | 'domain'
+      | 'sourceDocId'
+      | 'sourceAnchor'
+      | 'status'
+      | 'allowRagIndex'
+      | 'remoteId'
+      | 'remoteUpdatedAt'
+    >
   >,
   deviceUuid?: string,
 ): ConfirmedTermEntry | null => {
@@ -316,6 +415,12 @@ export const updateConfirmedTerm = (
     : patch.status === 'confirmed'
       ? 'confirmed'
       : existing.status;
+  const allowRagIndex =
+    status === 'revoked'
+      ? false
+      : patch.allowRagIndex !== undefined
+        ? Boolean(patch.allowRagIndex)
+        : Boolean(existing.allowRagIndex);
 
   const updated: ConfirmedTermEntry = {
     id: existing.id,
@@ -331,6 +436,15 @@ export const updateConfirmedTerm = (
         ? normalizeOptionalField(patch.sourceAnchor, MAX_ANCHOR_CHARS)
         : (existing.sourceAnchor ?? null),
     status,
+    allowRagIndex,
+    remoteId:
+      patch.remoteId !== undefined
+        ? normalizeOptionalField(patch.remoteId, MAX_DOC_ID_CHARS)
+        : (existing.remoteId ?? null),
+    remoteUpdatedAt:
+      patch.remoteUpdatedAt !== undefined
+        ? normalizeOptionalField(patch.remoteUpdatedAt, MAX_DOC_ID_CHARS)
+        : (existing.remoteUpdatedAt ?? null),
     updatedAt: new Date().toISOString(),
   };
 
@@ -339,10 +453,40 @@ export const updateConfirmedTerm = (
       deviceUuid: state.deviceUuid,
       version: state.version + 1,
       entries: state.entries.map((entry) => (entry.id === targetId ? updated : entry)),
+      tombstones: state.tombstones ?? [],
     },
     deviceUuid,
   );
   return persisted ? updated : null;
+};
+
+export const setConfirmedTermSyncMeta = (
+  id: string,
+  meta: { remoteId?: string | null; remoteUpdatedAt?: string | null; allowRagIndex?: boolean },
+  deviceUuid?: string,
+): boolean => {
+  const targetId = id.trim();
+  if (!targetId) return false;
+  const state = readState(deviceUuid);
+  const idx = state.entries.findIndex((entry) => entry.id === targetId);
+  if (idx < 0) return false;
+  const existing = state.entries[idx];
+  const updated: ConfirmedTermEntry = {
+    ...existing,
+    remoteId: meta.remoteId !== undefined ? meta.remoteId : (existing.remoteId ?? null),
+    remoteUpdatedAt:
+      meta.remoteUpdatedAt !== undefined ? meta.remoteUpdatedAt : (existing.remoteUpdatedAt ?? null),
+    ...(meta.allowRagIndex !== undefined
+      ? { allowRagIndex: Boolean(meta.allowRagIndex) && existing.status === 'confirmed' }
+      : {}),
+  };
+  return writeState(
+    {
+      ...state,
+      entries: state.entries.map((entry, i) => (i === idx ? updated : entry)),
+    },
+    deviceUuid,
+  );
 };
 
 export const revokeConfirmedTerm = (
@@ -361,6 +505,7 @@ export const revokeConfirmedTerm = (
   const revoked: ConfirmedTermEntry = {
     ...existing,
     status: 'revoked',
+    allowRagIndex: false,
     updatedAt: new Date().toISOString(),
   };
   const persisted = writeState(
@@ -368,30 +513,66 @@ export const revokeConfirmedTerm = (
       deviceUuid: state.deviceUuid,
       version: state.version + 1,
       entries: state.entries.map((entry) => (entry.id === targetId ? revoked : entry)),
+      tombstones: state.tombstones ?? [],
     },
     deviceUuid,
   );
   return persisted ? revoked : null;
 };
 
-export const deleteConfirmedTerm = (id: string, deviceUuid?: string): boolean => {
+export const deleteConfirmedTerm = (
+  id: string,
+  deviceUuid?: string,
+  options?: { recordTombstone?: boolean },
+): boolean => {
   const targetId = id.trim();
   if (!targetId) {
     return false;
   }
   const state = readState(deviceUuid);
-  const nextEntries = state.entries.filter((entry) => entry.id !== targetId);
-  if (nextEntries.length === state.entries.length) {
+  const removed = state.entries.find((entry) => entry.id === targetId);
+  if (!removed) {
     return false;
   }
+  const nextEntries = state.entries.filter((entry) => entry.id !== targetId);
+  const existingTombstones = state.tombstones ?? [];
+  const nextTombstones =
+    options?.recordTombstone === false
+      ? existingTombstones
+      : [
+          {
+            localId: removed.id,
+            ...(removed.remoteId ? { remoteId: removed.remoteId } : {}),
+            left: removed.left,
+            right: removed.right,
+            ...(removed.domain ? { domain: removed.domain } : {}),
+            deletedAt: new Date().toISOString(),
+          },
+          ...existingTombstones.filter((t) => t.localId !== removed.id),
+        ];
   return writeState(
     {
       deviceUuid: state.deviceUuid,
       version: state.version + 1,
       entries: nextEntries,
+      tombstones: nextTombstones,
     },
     deviceUuid,
   );
+};
+
+export const listTerminologyTombstones = (deviceUuid?: string): TerminologyTombstone[] => [
+  ...(readState(deviceUuid).tombstones ?? []),
+];
+
+export const clearTerminologyTombstone = (localId: string, deviceUuid?: string): boolean => {
+  const targetId = localId.trim();
+  if (!targetId) return false;
+  const state = readState(deviceUuid);
+  const existing = state.tombstones ?? [];
+  const next = existing.filter((t) => t.localId !== targetId);
+  if (next.length === existing.length) return false;
+  return writeState({ ...state, tombstones: next }, deviceUuid);
 };
 
 export const expandQueryWithConfirmedTerms = (

@@ -114,6 +114,13 @@ export const retrieveLocalRagHits = (
         rag_hit_source: item.vectorRank > 0 ? 'on_device_vector' : 'bm25_local',
         section_title: item.chunk.sectionTitle || null,
         content_type: item.chunk.contentType || null,
+        source_origin:
+          item.chunk.sourceOrigin ??
+          (item.chunk.contentType === 'learning_memory' ||
+          item.chunk.contentType === 'handwritten_index_card' ||
+          item.chunk.docId.startsWith('memory:')
+            ? 'user_note'
+            : 'original_doc'),
         ...(item.chunk.stableParagraphId ? { stable_paragraph_id: item.chunk.stableParagraphId } : {}),
         ...(typeof item.chunk.pageIndex === 'number' && Number.isFinite(item.chunk.pageIndex)
           ? { page_index: item.chunk.pageIndex }

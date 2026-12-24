@@ -1,4 +1,4 @@
-import type { VectorChunkItem, VectorSyncDeltaResponse } from '../types/rag';
+import type { SourceOrigin, VectorChunkItem, VectorSyncDeltaResponse } from '../types/rag';
 import type { DocumentItem } from '../types/document';
 import { getOrCreateDeviceUUID } from '../utils/device';
 import { DOCUMENT_CACHE_KEY, findCachedDocumentById, readCachedDocuments } from './documentRepository';
@@ -27,6 +27,7 @@ export type LocalVectorChunk = {
   sourceUrl?: string | null;
   sectionTitle?: string | null;
   contentType?: string | null;
+  sourceOrigin?: SourceOrigin | null;
   stableParagraphId?: string | null;
   pageIndex?: number | null;
   parseStatus?: string | null;
@@ -268,6 +269,13 @@ const withAnchorMetadata = (
   };
 };
 
+const normalizeSourceOrigin = (value: unknown): SourceOrigin | null => {
+  if (value === 'original_doc' || value === 'user_note' || value === 'ai_verified_note') {
+    return value;
+  }
+  return null;
+};
+
 const toLocalChunk = (item: VectorChunkItem, cachedDocuments?: CachedDocumentMap): LocalVectorChunk =>
   withAnchorMetadata(
     withAdmissionMetadata(
@@ -279,6 +287,7 @@ const toLocalChunk = (item: VectorChunkItem, cachedDocuments?: CachedDocumentMap
         sourceUrl: item.source_url || null,
         sectionTitle: item.section_title || null,
         contentType: item.content_type || null,
+        sourceOrigin: normalizeSourceOrigin(item.source_origin),
         docTitle: resolveChunkDocTitle(item.doc_id, cachedDocuments),
         lastAccessedAt: null,
         embedding: null,
@@ -360,6 +369,7 @@ const normalizeChunk = (value: unknown, cachedDocuments?: CachedDocumentMap): Lo
         sourceUrl: chunk.sourceUrl || null,
         sectionTitle: chunk.sectionTitle || null,
         contentType: chunk.contentType || null,
+        sourceOrigin: normalizeSourceOrigin(chunk.sourceOrigin),
         docTitle: chunk.docTitle || resolveChunkDocTitle(chunk.docId, cachedDocuments),
         lastAccessedAt: chunk.lastAccessedAt || null,
         ...normalizeEmbeddingFields(chunk),
@@ -381,7 +391,8 @@ const normalizeChunk = (value: unknown, cachedDocuments?: CachedDocumentMap): Lo
 const canReuseLocalEmbedding = (previous: LocalVectorChunk, next: LocalVectorChunk): boolean =>
   previous.content === next.content &&
   (previous.sectionTitle || null) === (next.sectionTitle || null) &&
-  (previous.contentType || null) === (next.contentType || null);
+  (previous.contentType || null) === (next.contentType || null) &&
+  (previous.sourceOrigin || null) === (next.sourceOrigin || null);
 
 const getReusableEmbeddingFields = (
   previous: LocalVectorChunk,

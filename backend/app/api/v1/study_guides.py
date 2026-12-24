@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app.api.v1.memories import _ensure_document_owned
 from app.api.v1.documents import _fetch_document, _select_with_source_columns
 from app.core.byok import ByokLlmConfig, parse_byok_headers, resolve_generative_llm_access, sanitize_secret_text
 from app.core.config import settings
@@ -48,6 +49,16 @@ def get_study_guide(doc_id: UUID, device_uuid: str = Depends(get_device_uuid)):
     return StudyGuideItem(**rows[0], l2_brief=_brief(doc))
 
 
+def _sanitize_decoded(value, secret: str):
+    if isinstance(value, str):
+        return sanitize_secret_text(value, secret)
+    if isinstance(value, list):
+        return [_sanitize_decoded(item, secret) for item in value]
+    if isinstance(value, dict):
+        return {key: _sanitize_decoded(item, secret) for key, item in value.items()}
+    return value
+
+
 def _generate_ai(request, device_uuid, brief, fallback):
     if parse_byok_headers(request) is None and not settings.qwen_api_key.strip():
         raise HTTPException(503, "Platform AI model is not configured; provide BYOK credentials")
@@ -67,6 +78,7 @@ def _generate_ai(request, device_uuid, brief, fallback):
     except ByokUpstreamError:
         raise HTTPException(502, "Study guide AI request failed") from None
     guide = parse_ai_study_guide_json(sanitize_secret_text(raw, config.api_key), fallback=fallback)
+    guide = tuple(_sanitize_decoded(group, config.api_key) for group in guide)
     pages = {row["anchor_id"]: row["page_index"] for row in brief}
     for group in guide[:2]:
         for item in group:
@@ -95,6 +107,7 @@ def generate_study_guide(doc_id: UUID, payload: StudyGuideGenerateRequest, reque
     model_name = "rule-v1"
     if payload.use_ai:
         guide, model_name = _generate_ai(request, device_uuid, brief, guide)
+    _ensure_document_owned(client, str(doc_id))
     result = client.table(_TABLE).upsert({
         "device_uuid": device_uuid, "doc_id": str(doc_id), "guide_version": payload.guide_version,
         "model_name": model_name, "skeleton": guide[0], "difficulty_items": guide[1],

@@ -5,6 +5,7 @@ import type { DocumentItem } from '../types/document';
 import type { Filing } from './folders';
 import {
   SEARCH_MATCH_TYPE_LABELS,
+  SOURCE_ORIGIN_LABELS,
   buildShelfSearchCacheKey,
   clearShelfSearchCache,
   collectConfirmedTermHits,
@@ -625,4 +626,205 @@ test('buildShelfSearchCacheKey 区分标点符号与文档修订版本 (M4)', as
     buildShelfSearchCacheKey(base),
     buildShelfSearchCacheKey({ ...base, docsRevision: 'd1:2026-12-24T01:00:00Z' }),
   );
+});
+
+test('fuseAndGroupSearchHits 不合并同一文档中文本相同但 anchorId 不同的命中 (M5)', () => {
+  const docsById = new Map(baseDocs.map((d) => [d.id, d]));
+  const sharedText = '参数高效微调旨在减少训练参数量，同时保持下游效果。';
+
+  // 1) 先出现无锚点字面命中，再出现 rvp-p1（允许合并到无锚点条目），最后出现 rvp-p2（必须独立保留）
+  const literal = [
+    {
+      docId: 'doc-peft-no-punct',
+      matchType: 'literal' as const,
+      evidenceText: sharedText,
+      provenance: '正文',
+      channel: 'local_lexical' as const,
+      sourceOrigin: 'original_doc' as const,
+    },
+  ];
+  const semantic = [
+    {
+      docId: 'doc-peft-no-punct',
+      chunkId: 'c-p1',
+      anchorId: 'rvp-p1',
+      matchType: 'semantic' as const,
+      evidenceText: sharedText,
+      provenance: '本机向量检索',
+      channel: 'local_vector' as const,
+      score: 0.9,
+      sourceOrigin: 'original_doc' as const,
+    },
+    {
+      docId: 'doc-peft-no-punct',
+      chunkId: 'c-p2',
+      anchorId: 'rvp-p2',
+      matchType: 'semantic' as const,
+      evidenceText: sharedText,
+      provenance: '云端语义检索',
+      channel: 'cloud' as const,
+      score: 0.85,
+      sourceOrigin: 'user_note' as const,
+    },
+  ];
+
+  const groups = fuseAndGroupSearchHits([literal, semantic], docsById);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].totalHits, 2);
+  const anchors = [groups[0].primaryHit.anchorId, ...groups[0].additionalHits.map((h) => h.anchorId)];
+  assert.deepEqual(new Set(anchors), new Set(['rvp-p1', 'rvp-p2']));
+
+  // 2) 直接比较两条带不同 anchorId 的同文本命中
+  const direct = fuseAndGroupSearchHits([semantic], docsById);
+  assert.equal(direct[0].totalHits, 2);
+});
+
+test('runShelfSemanticSearch 透传 sourceOrigin 并保留全库下的独立 memory: 命中', async () => {
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '参数高效微调笔记',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => false,
+      retrieveLocalRag: () => [],
+      fetchCloudRag: async () => ({
+        hits: [
+          {
+            doc_id: 'doc-peft-no-punct',
+            chunk_id: 'c-doc',
+            content: '经过核验的云端补充说明。',
+            score: 0.88,
+            source_origin: 'ai_verified_note',
+            stable_paragraph_id: 'rvp-ai',
+          },
+          {
+            doc_id: 'memory:mem-123',
+            chunk_id: 'learning_memory_mem-123',
+            content: '独立摘录里的参数高效微调结论。',
+            score: 0.84,
+            source_origin: 'user_note',
+            section_title: '未归档论文摘录',
+            stable_paragraph_id: 'mem-123',
+          },
+        ],
+        trace: {
+          embedding_provider: 'qwen',
+          embedding_model: 'text-embedding-v4',
+          collection_name: 'v2',
+          requested_top_k: 5,
+          candidate_count: 2,
+          returned_count: 2,
+          rerank_enabled: false,
+          rerank_applied: false,
+          latency_ms: 8,
+          scope_applied: false,
+        },
+      }),
+    },
+  });
+
+  const docGroup = result.groups.find((g) => g.docId === 'doc-peft-no-punct');
+  assert.ok(docGroup);
+  assert.equal(docGroup.primaryHit.sourceOrigin, 'ai_verified_note');
+  assert.equal(SOURCE_ORIGIN_LABELS[docGroup.primaryHit.sourceOrigin!], 'AI 核验笔记');
+
+  const memGroup = result.groups.find((g) => g.docId === 'memory:mem-123');
+  assert.ok(memGroup);
+  assert.equal(memGroup.title, '未归档论文摘录');
+  assert.equal(memGroup.primaryHit.sourceOrigin, 'user_note');
+  assert.equal(SOURCE_ORIGIN_LABELS[memGroup.primaryHit.sourceOrigin!], '人工笔记');
+});
+
+test('M5 边界：空白或纯空格 anchorId 不会导致不同锚点 A 与 B 被合并 (P2-11)', () => {
+  const docsById = new Map(baseDocs.map((d) => [d.id, d]));
+  const sharedText = '同一段重复文本用于验证空白锚点合并边界。';
+
+  for (const blank of ['', '   ', null, undefined]) {
+    const groups = fuseAndGroupSearchHits(
+      [
+        [
+          {
+            docId: 'doc-peft-no-punct',
+            anchorId: blank,
+            matchType: 'literal',
+            evidenceText: sharedText,
+            provenance: '正文',
+            channel: 'local_lexical',
+          },
+        ],
+        [
+          {
+            docId: 'doc-peft-no-punct',
+            anchorId: 'rvp-a',
+            matchType: 'semantic',
+            evidenceText: sharedText,
+            provenance: '本机向量检索',
+            channel: 'local_vector',
+          },
+          {
+            docId: 'doc-peft-no-punct',
+            anchorId: 'rvp-b',
+            matchType: 'semantic',
+            evidenceText: sharedText,
+            provenance: '云端语义检索',
+            channel: 'cloud',
+          },
+        ],
+      ],
+      docsById,
+    );
+
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].totalHits, 2);
+    const anchors = new Set([
+      groups[0].primaryHit.anchorId,
+      ...groups[0].additionalHits.map((h) => h.anchorId),
+    ]);
+    assert.deepEqual(anchors, new Set(['rvp-a', 'rvp-b']));
+  }
+});
+
+test('离线向量缺少 source_origin 时，learning_memory 与 memory: 绝不误标为原文 (P1-06)', async () => {
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '未带来源的学习记忆',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: false,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => true,
+      embedTexts: async () => [[0.1, 0.9]],
+      retrieveLocalRag: () => [
+        {
+          doc_id: 'doc-peft-no-punct',
+          chunk_id: 'lm-1',
+          content: '参数高效微调附着笔记。',
+          score: 0.9,
+          rag_hit_source: 'on_device_vector',
+          content_type: 'learning_memory',
+          // 刻意省略 source_origin
+        },
+        {
+          doc_id: 'memory:mem-local',
+          chunk_id: 'lm-2',
+          content: '独立记忆摘录。',
+          score: 0.85,
+          rag_hit_source: 'on_device_vector',
+        },
+      ],
+    },
+  });
+
+  const attached = result.groups.find((g) => g.docId === 'doc-peft-no-punct');
+  const standalone = result.groups.find((g) => g.docId === 'memory:mem-local');
+  assert.equal(attached?.primaryHit.sourceOrigin, 'user_note');
+  assert.equal(standalone?.primaryHit.sourceOrigin, 'user_note');
 });
