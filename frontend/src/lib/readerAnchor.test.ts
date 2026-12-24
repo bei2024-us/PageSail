@@ -9,6 +9,8 @@ import {
   paragraphIndexFromId,
   parseChunkIndexFromChunkId,
   resolveParagraphIndexByContent,
+  splitMarkdownBlockSegments,
+  stripMarkdownSyntax,
 } from './readerAnchor';
 
 test('paragraphId 与 paragraph_index 双向换算稳定', () => {
@@ -103,4 +105,31 @@ test('resolveParagraphIndexByContent 不被靠前的短小标题误命中（WD-Q
   // 旧逻辑 probe.includes('概述') 会误命中 index 0；新逻辑反向需段落 ≥8 字且为探针前缀，
   // 故正向在 index 1 命中正确段。
   assert.equal(resolveParagraphIndexByContent(paras, chunk), 1);
+});
+
+test('splitMarkdownBlockSegments 与后端 M-04 稳定段落 ID 严格一致', () => {
+  const markdown = [
+    '开场 😀',
+    '',
+    '```python',
+    'x = 1',
+    '',
+    'print(x)',
+    '```',
+    '',
+    '$$',
+    'a + b',
+    '',
+    '= c',
+    '$$',
+    '',
+    '开场 😀',
+  ].join('\n');
+
+  const segments = splitMarkdownBlockSegments(markdown);
+  assert.equal(segments.length, 4);
+  assert.deepEqual(
+    buildStableParagraphIds(segments.map(stripMarkdownSyntax)),
+    ['rvp-016p6na', 'rvp-03jhkbz', 'rvp-0ywmzi9', 'rvp-016p6na-2'],
+  );
 });

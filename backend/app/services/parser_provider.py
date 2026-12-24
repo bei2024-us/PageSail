@@ -1,0 +1,102 @@
+"""Provider-neutral document parsing and configuration-based routing."""
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from app.core.config import settings
+from app.services import mineru_image_service, mineru_parser_service, paddleocr_parser_service
+
+
+@dataclass(frozen=True)
+class ParsedBlockAnchor:
+    block_id: str
+    block_type: str
+    page_index: int | None
+    bbox: list[float] | None
+    text_excerpt: str
+    heading_path: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class ParsedDocumentResult:
+    provider: str
+    requested_provider: str
+    fallback_reason: str | None
+    markdown_text: str
+    block_anchors: list[ParsedBlockAnchor]
+    image_assets: list[dict] = field(default_factory=list)
+
+
+class DocumentParserProvider(Protocol):
+    name: str
+
+    def is_available(self) -> bool: ...
+
+    def parse(self, source: str | Path, *, data_id: str | None = None) -> ParsedDocumentResult: ...
+
+
+def _anchor(provider: str, block: mineru_image_service.MinerUBlockAnchor | paddleocr_parser_service.PaddleOCRBlockAnchor) -> ParsedBlockAnchor:
+    return ParsedBlockAnchor(f"{provider}_{block.index}", block.block_type, block.page_index,
+                             block.bbox, block.text_excerpt)
+
+
+class MinerUParserProvider:
+    name = "mineru"
+
+    def is_available(self) -> bool:
+        return bool(settings.mineru_api_key.strip())
+
+    def parse(self, source: str | Path, *, data_id: str | None = None) -> ParsedDocumentResult:
+        task = mineru_parser_service.parse_document(source, data_id=data_id)
+        result = ParsedDocumentResult(self.name, self.name, None, task.markdown, [])
+        if task.full_zip_url:
+            try:
+                inspection = mineru_image_service.inspect_image_assets_from_task_result(task)
+            except Exception:
+                # Optional layout metadata must not invalidate already parsed Markdown.
+                return result
+            result.block_anchors = [_anchor(self.name, block) for block in inspection.block_anchors]
+            result.image_assets = [asdict(asset) for asset in inspection.image_assets]
+        return result
+
+
+class PaddleOCRParserProvider:
+    name = "paddleocr"
+
+    def is_available(self) -> bool:
+        return paddleocr_parser_service.is_paddleocr_configured()
+
+    def parse(self, source: str | Path, *, data_id: str | None = None) -> ParsedDocumentResult:
+        task = paddleocr_parser_service.parse_document_with_paddleocr(source, data_id=data_id)
+        return ParsedDocumentResult(self.name, self.name, None, task.markdown_text,
+                                    [_anchor(self.name, block) for block in task.block_anchors])
+
+
+def resolve_parser_provider(
+    preferred: str | None = None, *, is_scanned_or_image: bool = False,
+) -> tuple[DocumentParserProvider, str | None]:
+    requested = (preferred or settings.document_parser_provider).strip().lower()
+    mineru, paddle = MinerUParserProvider(), PaddleOCRParserProvider()
+    if requested == "paddleocr":
+        return (paddle, None) if paddle.is_available() else (mineru, "paddleocr_unconfigured")
+    if requested == "auto" and is_scanned_or_image and paddle.is_available():
+        return paddle, None
+    if not mineru.is_available() and paddle.is_available():
+        return paddle, "mineru_unconfigured"
+    return mineru, None
+
+
+def parse_with_provider(
+    source: str | Path, *, preferred: str | None = None, is_scanned_or_image: bool = False,
+    data_id: str | None = None,
+) -> ParsedDocumentResult:
+    requested = (preferred or settings.document_parser_provider).strip().lower()
+    provider, reason = resolve_parser_provider(requested, is_scanned_or_image=is_scanned_or_image)
+    result = provider.parse(source, data_id=data_id)
+    result.requested_provider = requested
+    result.fallback_reason = reason
+    return result
