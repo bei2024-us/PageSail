@@ -220,3 +220,54 @@ def test_document_purpose(env, legacy):
     else:
         assert patch.json() == dict(doc_id=DOC, **record)
         assert http.get(f"{BASE}/{DOC}").json()["document_purpose"] == "record"
+
+
+def test_math_alttext_and_malformed_closing_tags():
+    html = '''<article><nav></bogus>hidden</nav><p><math alttext="E=mc^2"><mi>x</math></p>
+    <math display="block" alttext="block"/><math alttext="unused"><annotation encoding="application/x-tex">y</annotation></math>
+    <p><b>visible</p></article>outside'''
+    text = sources.parse_arxiv_html_to_markdown(html)
+    assert "$E=mc^2$" in text and "$$\nblock\n$$" in text and "$y$" in text
+    assert "visible" in text and all(word not in text for word in ("hidden", "unused", "outside"))
+
+
+@pytest.mark.parametrize("change", ["gone", "deleting"])
+def test_document_disappears_during_generation(env, monkeypatch, change):
+    def generate(*args, **kwargs):
+        if change == "gone":
+            env.db.tables["documents"].clear()
+        else:
+            env.doc["parse_status"] = "deleting"
+        return guides.build_study_materials(*args, **kwargs)
+
+    monkeypatch.setattr(api, "build_study_materials", generate)
+    assert env.http.post(GUIDE, json={}).status_code == 404
+    assert not env.rows
+
+
+def test_decoded_secret_redacted_before_storage(env, monkeypatch):
+    secret = "offline-only-key"
+    monkeypatch.setattr(api.settings, "qwen_api_key", secret)
+    monkeypatch.setattr(api, "resolve_generative_llm_access", lambda *_: SimpleNamespace(byok=None))
+    api.complete_text.side_effect = None
+    api.complete_text.return_value = r'''{"skeleton":[{"heading":"AI","summary":"offline\u002donly-key"}],
+        "difficulty_items":[{"title":"AI","reason":"offline\u002donly-key","level":"hard"}],
+        "prerequisite_concepts":[{"concept":"AI","brief":"offline\u002donly-key"}]}'''
+    response = env.http.post(GUIDE, json={"use_ai": True})
+    assert response.status_code == 200 and secret not in response.text and secret not in str(env.rows)
+    for group, field in [("skeleton", "summary"), ("difficulty_items", "reason"), ("prerequisite_concepts", "brief")]:
+        assert env.rows[0][group][0][field] == api.sanitize_secret_text(secret, secret)
+
+
+def test_delete_document_detaches_only_owned_notes(env, monkeypatch):
+    monkeypatch.setattr(docs, "_delete_document_vectors", lambda **kwargs: 0)
+    assert env.http.post(GUIDE, json={}).status_code == 200
+    env.rows.append(dict(device_uuid="other", doc_id=DOC))
+    notes = [dict(device_uuid=device, source_doc_id=DOC, content="keep", allow_rag_index=True)
+             for device in (DEVICE, "other")]
+    env.db.tables["learning_memories"] = notes
+    assert env.http.delete(f"{BASE}/{DOC}").status_code == 200
+    assert env.db.tables[TABLE] == [dict(device_uuid="other", doc_id=DOC)]
+    assert notes[0]["source_doc_id"] is None and notes[0]["source_unarchived"] is True
+    assert notes[0]["allow_rag_index"] is False and notes[0]["content"] == "keep" and notes[0]["updated_at"]
+    assert notes[1]["source_doc_id"] == DOC and notes[1]["allow_rag_index"] is True

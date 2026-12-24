@@ -1,5 +1,7 @@
 """Offline migration 019 API, Chroma lifecycle and feedback tests."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,6 +12,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.api.v1 import memories as api, rag
+from app.services import reader_qa_service as qa, vectorizer_service as vectorizer
 from app.core.scoped_db import scoped_client
 from app.services import memory_rag_service as vectors, object_deletion_service as deletion
 from tests.test_source_original_and_dedup import DB, DEVICE, DOC, Query
@@ -61,10 +64,12 @@ class Collection:
         for key in ids if ids is not None else self.get(where=where)["ids"]:
             self.rows.pop(key, None)
 
-    def get(self, *, where, **kwargs):
+    def get(self, *, where=None, ids=None, **kwargs):
         result = {"ids": [], "documents": [], "metadatas": []}
         for key, (text, meta) in self.rows.items():
-            if all(condition.items() <= meta.items() for condition in where["$and"]):
+            if ids is not None and key not in ids:
+                continue
+            if not where or all(condition.items() <= meta.items() for condition in where.get("$and", [where])):
                 result["ids"].append(key)
                 result["documents"].append(text)
                 result["metadatas"].append(meta)
@@ -87,6 +92,8 @@ def env(monkeypatch):
     app.dependency_overrides[api.get_device_uuid] = lambda: DEVICE
     app.dependency_overrides[rag.enforce_paid_rate_limit] = lambda: None
     monkeypatch.setattr(api, "get_supabase_client", lambda: db)
+    monkeypatch.setattr(vectors, "get_supabase_client", lambda: db)
+    monkeypatch.setattr(qa, "get_or_create_collection", lambda: collection)
     for module in (rag, vectors):
         monkeypatch.setattr(module, "get_or_create_collection", lambda: collection)
         monkeypatch.setattr(module, "embed_texts", Mock(return_value=[[0.1, 0.2]]))
@@ -288,3 +295,171 @@ def test_deletion_compensation(env, monkeypatch, action):
         assert result["skipped"] == 1 and task["status"] == "skipped" and env.collection.rows
     else:
         assert result["deleted"] == 1 and task["status"] == "done" and not env.collection.rows
+
+
+def qa_ids():
+    return {hit.chunk_id for hit in qa._retrieve_scoped_qa_candidates(
+        device_uuid=DEVICE, question="reviewed", paragraph_text="reviewed", allowed_doc_ids=None,
+        existing_chunk_ids=set(), limit=10,
+    )}
+
+
+@pytest.mark.parametrize("change", ["delete", "revoke", "db_error", "stale", "foreign", "disabled"])
+def test_authorization_at_read_time(env, monkeypatch, change):
+    mid = create(env, **INDEXED, source_doc_id=DOC)
+    key = vectors.memory_vector_id(mid)
+    env.collection.rows["doc"] = ("reviewed paper", dict(device_uuid=DEVICE, doc_id=DOC, rag_status="ready"))
+    query = {"current_text": "reviewed"}
+    before = env.http.post(DELTA, json={}).json()
+    assert before["total_vectors"] == 2
+    assert qa_ids() == {key, "doc"}
+    assert {h["chunk_id"] for h in env.http.post(INLINE, json=query).json()["hits"]} == {key, "doc"}
+    monkeypatch.setattr(env.collection, "delete", Mock(side_effect=RuntimeError("offline")))
+    if change == "delete":
+        assert env.http.delete(f"{BASE}/{mid}").status_code == 200
+    elif change == "revoke":
+        assert env.http.patch(f"{BASE}/{mid}", json={"status": "revoked"}).status_code == 200
+    elif change == "db_error":
+        monkeypatch.setattr(vectors, "get_supabase_client", Mock(side_effect=RuntimeError("offline")))
+    elif change == "foreign":
+        env.rows[0]["device_uuid"] = str(uuid4())
+    elif change == "disabled":
+        env.rows[0]["allow_rag_index"] = False
+    else:
+        env.rows[0]["updated_at"] = "2030-01-01T00:00:00Z"
+    assert key in env.collection.rows
+    assert [h["chunk_id"] for h in env.http.post(INLINE, json=query).json()["hits"]] == ["doc"]
+    delta = env.http.post(DELTA, json={"last_version": before["server_version"]}).json()
+    assert delta["total_vectors"] == 1 and [c["chunk_id"] for c in delta["chunks"]] == ["doc"]
+    assert qa_ids() == {"doc"}
+
+
+def test_legacy_and_normalized_revisions_and_synthetic_titles(env, monkeypatch):
+    lookup = Mock(return_value=env.db)
+    monkeypatch.setattr(vectors, "get_supabase_client", lookup)
+    assert vectors.authorized_memory_ids_for_metadatas(DEVICE, [{"content_type": "text"}]) == set()
+    lookup.assert_not_called()
+    mid = create(env, **INDEXED)
+    meta = env.collection.rows[vectors.memory_vector_id(mid)][1]
+    assert meta.pop("memory_updated_at") == env.rows[0]["updated_at"]
+    assert vectors.authorized_memory_ids_for_metadatas(DEVICE, [meta]) == {mid}
+    env.rows[0]["updated_at"] = "2026-01-01T00:00:00.000001Z"
+    meta["memory_updated_at"] = "2026-01-01T08:00:00.000001+08:00"
+    assert vectors.authorized_memory_ids_for_metadatas(DEVICE, [meta]) == {mid}
+    assert qa_ids() == set()
+    db = Mock()
+    assert qa._fetch_doc_title_map(db, DEVICE, [meta["doc_id"]]) == {}
+    db.table.assert_not_called()
+
+
+@pytest.mark.parametrize("write_id", [None, "revision"])
+def test_scoped_chroma_delete(env, monkeypatch, write_id):
+    delete = Mock()
+    monkeypatch.setattr(env.collection, "delete", delete)
+    for device, mid in [(" ", DOC), (DEVICE, "")]:
+        assert not vectors.delete_learning_memory_vector(device_uuid=device, memory_id=mid)
+    delete.assert_not_called()
+    assert vectors.delete_learning_memory_vector(device_uuid=DEVICE, memory_id=DOC, write_id=write_id)
+    conditions = [{"device_uuid": DEVICE}, {"memory_id": DOC}]
+    if write_id:
+        conditions.append({"memory_write_id": write_id})
+    delete.assert_called_once_with(where={"$and": conditions})
+
+
+def test_revectorization_only_removes_old_document_chunks(monkeypatch):
+    collection = Mock()
+    kinds = ["handwritten_index_card", "learning_memory", "text"]
+    collection.get.return_value = dict(ids=kinds, documents=["old"] * 3, metadatas=[
+        dict(device_uuid=DEVICE, doc_id=DOC, content_type=kind) for kind in kinds])
+    monkeypatch.setattr(vectorizer, "get_or_create_collection", lambda: collection)
+    monkeypatch.setattr(vectorizer, "embed_text_batches", lambda chunks: [(0, [[0.1]] * len(chunks))])
+    vectorizer.chunk_and_store("Replacement paragraph.", DEVICE, DOC)
+    collection.delete.assert_called_once_with(ids=["text"])
+
+
+@pytest.mark.parametrize("replay", [True, False])
+def test_expected_revision_is_request_only(env, replay):
+    mid = create(env, client_local_id="local", expected_updated_at="2025-01-01T00:00:00Z")
+    env.rows[0]["updated_at"] = "2026-01-01T00:00:00.000001Z"
+
+    def save(stamp):
+        payload = dict(NOTE, client_local_id="local", content="edited", expected_updated_at=stamp)
+        return env.http.post(BASE, json=payload) if replay else env.http.patch(f"{BASE}/{mid}", json=payload)
+
+    stale = save("2026-01-01T00:00:00Z")
+    assert stale.status_code == 409 and stale.json()["detail"] == "Memory revision mismatch; reload before editing"
+    assert env.rows[0]["content"] == "reviewed"
+    success = save("2026-01-01T08:00:00.000001+08:00")
+    assert success.status_code == (201 if replay else 200)
+    assert "expected_updated_at" not in success.json() and "expected_updated_at" not in env.rows[0]
+
+
+def test_revoke_with_missing_source(env):
+    mid = create(env, **INDEXED, source_doc_id=DOC)
+    env.db.tables["documents"].clear()
+    assert env.http.patch(f"{BASE}/{mid}", json={"status": "revoked"}).status_code == 200
+    assert not env.collection.rows
+
+
+@pytest.mark.parametrize("first_lock", ["A", "B"])
+def test_concurrent_index_keeps_latest_revision(env, monkeypatch, first_lock):
+    mid = create(env, **INDEXED)
+    client = scoped_client(env.db, DEVICE)
+    paused, resume, second_at_lock = Event(), Event(), Event()
+    get_lock, upsert = api._get_memory_lock, env.collection.upsert
+
+    def observed_lock(device, memory_id):
+        lock = get_lock(device, memory_id)
+        if env.rows[0]["content"] == "B":
+            second_at_lock.set()
+        elif first_lock == "B":
+            paused.set()
+            assert resume.wait(5)
+        return lock
+
+    def delayed_upsert(**kwargs):
+        if kwargs["documents"] == ["A"]:
+            paused.set()
+            assert resume.wait(5)
+        upsert(**kwargs)
+
+    monkeypatch.setattr(api, "_get_memory_lock", observed_lock)
+    monkeypatch.setattr(env.collection, "upsert", delayed_upsert)
+
+    def write(content):
+        return api._save(client, {"content": content}, dict(env.rows[0]))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(write, "A")
+        try:
+            assert paused.wait(5)
+            b = pool.submit(write, "B")
+            assert second_at_lock.wait(5)
+            if first_lock == "B":
+                b.result(timeout=5)
+            else:
+                assert get_lock(DEVICE, mid).locked() and not b.done()
+        finally:
+            resume.set()
+        with pytest.raises(api.HTTPException) as exc:
+            a.result(timeout=5)
+        assert exc.value.status_code == 409
+        latest = b.result(timeout=5)
+    text, meta = env.collection.rows[vectors.memory_vector_id(mid)]
+    assert text == "B" and meta["memory_updated_at"] == latest["updated_at"]
+
+
+def test_reader_rechecks_client_supplied_memory_hit(env):
+    mid = create(env, **INDEXED, source_doc_id=DOC)
+    key = vectors.memory_vector_id(mid)
+    payload = qa.ReaderQaRequest(
+        question="reviewed?", current_doc_id=DOC, current_paragraph_id="p1", current_paragraph_text="notes",
+        rag_hits=[dict(doc_id=DOC, chunk_id=key, content="client", score=0.9, rag_hit_source="cloud")],
+    )
+
+    def verified():
+        return qa._resolve_verified_rag_hits(payload, device_uuid=DEVICE, allowed_doc_ids=None, max_hits=3)
+
+    assert verified()[0].content == "reviewed"
+    env.rows[0]["allow_rag_index"] = False
+    assert verified() == []

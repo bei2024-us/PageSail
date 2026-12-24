@@ -2,7 +2,9 @@
 
 from datetime import datetime, timezone
 import logging
+import threading
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from postgrest.exceptions import APIError
@@ -17,7 +19,7 @@ from app.schemas.memory import (
 )
 from app.services.memory_rag_service import (
     build_memory_index_text, delete_learning_memory_vector, embed_memory,
-    memory_vector_id, upsert_learning_memory_vector,
+    memory_vector_id, upsert_learning_memory_vector, utc_microseconds,
 )
 from app.services.object_deletion_service import enqueue_pending_object_deletion_from_key
 
@@ -27,6 +29,29 @@ _TABLE = "learning_memories"
 _LINKS = "memory_links"
 _FIELDS = ", ".join(LearningMemoryItem.model_fields)
 _LINK_FIELDS = ", ".join(MemoryLinkItem.model_fields)
+
+# Retain locks only while a writer holds or waits for them.
+_locks = WeakValueDictionary()
+_locks_guard = threading.Lock()
+
+
+def _get_memory_lock(device_uuid: str, memory_id: str) -> threading.Lock:
+    key = (device_uuid, memory_id)
+    with _locks_guard:
+        lock = _locks.get(key)
+        if lock is None:
+            lock = _locks[key] = threading.Lock()
+        return lock
+
+
+def _timestamps_match(expected: datetime | None, actual: object) -> bool:
+    stamp = utc_microseconds(expected)
+    return stamp is not None and stamp == utc_microseconds(actual)
+
+
+def _check_revision(expected: datetime | None, old: dict) -> None:
+    if expected is not None and not _timestamps_match(expected, old.get("updated_at")):
+        raise HTTPException(409, "Memory revision mismatch; reload before editing")
 
 
 def _now() -> str:
@@ -47,8 +72,8 @@ def _ensure_document_owned(client, doc_id: str) -> None:
         raise HTTPException(404, "Document not found")
 
 
-def _validated_fields(client, payload: LearningMemoryCreateRequest) -> dict:
-    data = payload.model_dump(mode="json")
+def _validated_fields(client, payload: LearningMemoryCreateRequest, *, validate_source_doc: bool = True) -> dict:
+    data = payload.model_dump(mode="json", exclude={"expected_updated_at"})
     for key in ("term_left", "term_right", "client_local_id", "domain", "source_anchor_id"):
         data[key] = (data[key] or "").strip() or None
     data["content"] = payload.content.strip()
@@ -60,7 +85,7 @@ def _validated_fields(client, payload: LearningMemoryCreateRequest) -> dict:
         raise HTTPException(400, "Memory content must not be blank")
     if payload.allow_rag_index and payload.status != "confirmed":
         raise HTTPException(400, "Memory must be confirmed before RAG indexing")
-    if data["source_doc_id"]:
+    if validate_source_doc and data["source_doc_id"]:
         _ensure_document_owned(client, data["source_doc_id"])
     return data
 
@@ -88,7 +113,7 @@ def _authorized(row: dict) -> bool:
 
 def _same_revision(current: dict, row: dict) -> bool:
     return current.get("updated_at") == row.get("updated_at") and all(
-        current.get(key) == row.get(key) for key in LearningMemoryCreateRequest.model_fields
+        current.get(key) == row.get(key) for key in LearningMemoryCreateRequest.model_fields if key != "expected_updated_at"
     )
 
 
@@ -148,10 +173,14 @@ def _save(client, values: dict, old: dict | None = None) -> dict:
         if exc.code == "23505":
             raise HTTPException(409, "Memory local ID already exists") from None
         raise
-    if _authorized(row):
-        _index_memory(client, row)
-    elif old and old["allow_rag_index"]:
-        _remove_vector(client, row)
+    with _get_memory_lock(row["device_uuid"], row["id"]):
+        if _authorized(row):
+            _index_memory(client, row)
+        elif old and old["allow_rag_index"]:
+            # A delayed revocation must not remove a newer reauthorization.
+            current = _memory(client, row["id"])
+            if not _authorized(current):
+                _remove_vector(client, row)
     return row
 
 
@@ -178,13 +207,13 @@ def list_memories(
 def create_memory(payload: LearningMemoryCreateRequest,
                   device_uuid: str = Depends(get_device_uuid)) -> LearningMemoryItem:
     client = scoped_client(get_supabase_client(), device_uuid)
-    values = _validated_fields(client, payload)
     old = None
-    if local_id := values["client_local_id"]:
+    if local_id := (payload.client_local_id or "").strip():
         rows = client.table(_TABLE).select(_FIELDS).eq("client_local_id", local_id).limit(1).execute().data
         if rows:
             old = rows[0]
-    return _save(client, values, old)
+            _check_revision(payload.expected_updated_at, old)
+    return _save(client, _validated_fields(client, payload), old)
 
 
 @router.get("/memories/links")
@@ -228,13 +257,15 @@ def update_memory(memory_id: UUID, payload: LearningMemoryUpdateRequest,
                   device_uuid: str = Depends(get_device_uuid)) -> LearningMemoryItem:
     client = scoped_client(get_supabase_client(), device_uuid)
     old = _memory(client, memory_id)
-    changes = payload.model_dump(exclude_none=True, exclude={"clear_source_doc_id"})
+    _check_revision(payload.expected_updated_at, old)
+    changes = payload.model_dump(exclude_none=True, exclude={"clear_source_doc_id", "expected_updated_at"})
     if payload.clear_source_doc_id:
         changes["source_doc_id"] = None
     if payload.status in ("draft", "revoked"):
         changes.setdefault("allow_rag_index", False)
     merged = LearningMemoryCreateRequest.model_validate({**old, **changes})
-    return _save(client, _validated_fields(client, merged), old)
+    changed_source = str(merged.source_doc_id) != str(old.get("source_doc_id"))
+    return _save(client, _validated_fields(client, merged, validate_source_doc=changed_source), old)
 
 
 @router.delete("/memories/{memory_id}")
@@ -243,5 +274,6 @@ def delete_memory(memory_id: UUID, device_uuid: str = Depends(get_device_uuid)) 
     rows = client.table(_TABLE).delete().eq("id", str(memory_id)).execute().data
     if not rows:
         raise HTTPException(404, "Learning memory not found")
-    _remove_vector(client, rows[0])
+    with _get_memory_lock(device_uuid, str(memory_id)):
+        _remove_vector(client, rows[0])
     return LearningMemoryDeleteResponse(memory_id=str(memory_id), deleted=True)

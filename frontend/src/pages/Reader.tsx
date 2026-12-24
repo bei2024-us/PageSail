@@ -3674,15 +3674,19 @@ export default function Reader({
         current_paragraph_id: qaParagraphId,
         current_paragraph_text: qaRagContext.paragraphPreview.slice(0, 900),
         neighbor_paragraphs: neighborParagraphs.map((item) => item.slice(0, 260)),
-        rag_hits: scopedHitsForQuestion.slice(0, maxHitsToSend).map((hit) => ({
-          doc_id: hit.doc_id,
-          content: hit.content,
-          score: hit.score,
-          rag_hit_source: hit.rag_hit_source ?? ragDebugInfo.hitSource,
-          chunk_id: hit.chunk_id,
-          section_title: hit.section_title,
-          content_type: hit.content_type,
-        })),
+        rag_hits: scopedHitsForQuestion
+          // P1-05: exclude synthetic non-UUID memory: doc_ids from UUID-validated Reader QA payload.
+          .filter((hit) => !hit.doc_id.startsWith('memory:'))
+          .slice(0, maxHitsToSend)
+          .map((hit) => ({
+            doc_id: hit.doc_id,
+            content: hit.content,
+            score: hit.score,
+            rag_hit_source: hit.rag_hit_source ?? ragDebugInfo.hitSource,
+            chunk_id: hit.chunk_id,
+            section_title: hit.section_title,
+            content_type: hit.content_type,
+          })),
         qa_scope: qaScope,
         scope_doc_ids: qaScope === 'folder' ? activeFolderScope.docIds : undefined,
         qa_tier: qaTier,
@@ -4404,9 +4408,17 @@ export default function Reader({
             onJumpToAnchor={(anchorId) => {
               setTextFoldLevel('l3_full');
               if (!anchorId) return;
+              // P2-07: ensure progressively rendered long documents expand to the target block first.
+              const targetIndex = resolveParagraphRenderIndex(anchorId);
+              if (targetIndex >= 0) {
+                ensureReaderBlockIndexRendered(targetIndex);
+              }
               window.requestAnimationFrame(() => {
-                const el = document.querySelector(`[data-rag-paragraph="${anchorId}"]`);
-                el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                if (!scrollReaderParagraphNodeIntoView(anchorId, 'center')) {
+                  window.requestAnimationFrame(() => {
+                    scrollReaderParagraphNodeIntoView(anchorId, 'center');
+                  });
+                }
               });
             }}
           />

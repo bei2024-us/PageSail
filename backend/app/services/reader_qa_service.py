@@ -6,9 +6,13 @@ from dataclasses import dataclass, replace
 from collections.abc import Iterator, Sequence
 import logging
 import re
+from uuid import UUID
 
 from app.core.byok import ByokLlmConfig
 from app.core.config import settings
+from app.services.memory_rag_service import (
+    authorized_memory_ids_for_metadatas, is_memory_metadata_authorized,
+)
 from app.services.byok_llm_client import stream_text_completion
 from app.schemas.reader_qa import (
     RagHitSource, ReaderQaRequest, ReaderQaScope, ReaderQaSource, ResolvedReaderQaTier,
@@ -119,8 +123,18 @@ def _compact_text(text: str, limit: int) -> str:
     return normalized[:limit]
 
 
+def _is_valid_uuid(value: str) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        UUID(value)
+        return True
+    except ValueError:
+        return False
+
+
 def _fetch_doc_title_map(client, device_uuid: str, doc_ids: list[str]) -> dict[str, str]:
-    uniq_doc_ids = [doc_id for doc_id in dict.fromkeys(doc_ids) if doc_id]
+    uniq_doc_ids = [doc_id for doc_id in dict.fromkeys(doc_ids) if _is_valid_uuid(doc_id)]
     if not uniq_doc_ids:
         return {}
 
@@ -168,6 +182,7 @@ def _resolve_verified_rag_hits(
     ids = list(result.get("ids") or []) if isinstance(result, dict) else []
     documents = list(result.get("documents") or []) if isinstance(result, dict) else []
     metadatas = list(result.get("metadatas") or []) if isinstance(result, dict) else []
+    authorized = authorized_memory_ids_for_metadatas(device_uuid, metadatas)
     by_chunk_id: dict[str, tuple[str, dict]] = {}
     for idx, raw_chunk_id in enumerate(ids):
         chunk_id = str(raw_chunk_id).strip()
@@ -178,6 +193,8 @@ def _resolve_verified_rag_hits(
         if str(metadata.get("device_uuid") or "").strip() != device_uuid:
             continue
         if metadata.get("rag_status") != "ready":
+            continue
+        if not is_memory_metadata_authorized(metadata, authorized):
             continue
         by_chunk_id[chunk_id] = (content, metadata)
 
@@ -231,9 +248,11 @@ def _retrieve_scoped_qa_candidates(
     query, context = _rcs_terms(question), _rcs_terms(paragraph_text)
     try:
         result = get_or_create_collection().get(where=where, include=["documents", "metadatas"])
-        rows = zip(result["ids"], result["documents"], result["metadatas"])
+        raw_metas = result["metadatas"]
+        rows = zip(result["ids"], result["documents"], raw_metas)
     except Exception:
         return []
+    authorized = authorized_memory_ids_for_metadatas(device_uuid, raw_metas)
     hits = []
     seen = set(existing_chunk_ids)
     for chunk_id, content, meta in rows:
@@ -244,7 +263,9 @@ def _retrieve_scoped_qa_candidates(
         if meta.get("device_uuid") != device_uuid or meta.get("rag_status") != "ready":
             continue
         doc_id = meta.get("doc_id")
-        if not isinstance(doc_id, str) or not doc_id or (allowed_doc_ids is not None and doc_id not in allowed_doc_ids):
+        if not is_memory_metadata_authorized(meta, authorized):
+            continue
+        if not _is_valid_uuid(doc_id) or (allowed_doc_ids is not None and doc_id not in allowed_doc_ids):
             continue
         title = str(meta.get("section_title") or "").strip() or None
         terms = _rcs_terms(f"{content} {title or ''}")

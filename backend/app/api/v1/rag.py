@@ -26,6 +26,9 @@ from app.schemas.rag import (
     VectorSyncPullResponse,
     VectorSyncStatusResponse,
 )
+from app.services.memory_rag_service import (
+    authorized_memory_ids_for_metadatas, is_memory_metadata_authorized,
+)
 from app.services.rerank_service import rerank_texts
 from app.services.vectorizer_service import embed_texts
 from app.utils.chroma_client import get_active_collection_name, get_collection_space, get_or_create_collection
@@ -36,7 +39,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/rag", tags=["RAG"])
 
 _VECTOR_SYNC_VERSION_DIGEST_CHARS = 24
-_inline_cache: OrderedDict[tuple, tuple[float, RagInlineResponse]] = OrderedDict()
+_inline_cache: OrderedDict[tuple, tuple[float, RagInlineResponse, list[dict]]] = OrderedDict()
 _cache_lock = threading.Lock()
 _device_cache_generations: dict[str, int] = {}
 _global_cache_generation = 0
@@ -92,11 +95,15 @@ def _cached_response(key: tuple, started_at: float) -> RagInlineResponse | None:
         entry = _inline_cache.get(key)
         if entry is None:
             return None
-        expires_at, response = entry
+        expires_at, response, memories = entry
         if time.monotonic() >= expires_at:
             del _inline_cache[key]
             return None
         _inline_cache.move_to_end(key)
+    if memories:
+        authorized = authorized_memory_ids_for_metadatas(key[0], memories)
+        if not all(is_memory_metadata_authorized(meta, authorized) for meta in memories):
+            return None
     cached = response.model_copy(deep=True)
     if cached.trace is not None:
         cached.trace.cache_hit = True
@@ -106,16 +113,17 @@ def _cached_response(key: tuple, started_at: float) -> RagInlineResponse | None:
 
 def _cache_response(
     key: tuple, response: RagInlineResponse, *, device_uuid: str, expected_generation: tuple[int, int],
+    memories: list[dict],
 ) -> None:
     snapshot = response.model_copy(deep=True)
     with _cache_lock:
         if _cache_generation_locked(device_uuid) != expected_generation:
             return
         now = time.monotonic()
-        for old_key, (expiry, _) in list(_inline_cache.items()):
+        for old_key, (expiry, _, _) in list(_inline_cache.items()):
             if expiry <= now:
                 del _inline_cache[old_key]
-        _inline_cache[key] = (now + settings.rag_query_cache_ttl_sec, snapshot)
+        _inline_cache[key] = (now + settings.rag_query_cache_ttl_sec, snapshot, memories)
         _inline_cache.move_to_end(key)
         while len(_inline_cache) > settings.rag_query_cache_max_entries:
             _inline_cache.popitem(last=False)
@@ -181,6 +189,14 @@ def _fetch_device_vector_snapshot(collection, device_uuid: str) -> tuple[list, l
     ids = list(result.get("ids") or [])
     documents = list(result.get("documents") or [])
     metadatas = list(result.get("metadatas") or [])
+    # Status and delta must hash the same authorized snapshot, even if Chroma deletion failed.
+    authorized = authorized_memory_ids_for_metadatas(device_uuid, metadatas)
+    excluded = {i for i, meta in enumerate(metadatas)
+                if isinstance(meta, dict) and not is_memory_metadata_authorized(meta, authorized)}
+    if excluded:
+        ids = [v for i, v in enumerate(ids) if i not in excluded]
+        documents = [v for i, v in enumerate(documents) if i not in excluded]
+        metadatas = [v for i, v in enumerate(metadatas) if i not in excluded]
     return ids, documents, metadatas
 
 
@@ -396,6 +412,8 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
         metas = metas_nested[0] if metas_nested else []
         distances = distances_nested[0] or []
 
+        authorized = authorized_memory_ids_for_metadatas(device_uuid, metas)
+        memories = []
         candidates: list[RagCandidate] = []
         seen_chunk_ids: set[str] = set()
         for idx, chunk_id in enumerate(ids):
@@ -404,6 +422,12 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                 continue
             if metadata.get("rag_status") != "ready":
                 continue
+            if not is_memory_metadata_authorized(metadata, authorized):
+                # Do not cache a transient authorization failure.
+                cache_key = None
+                continue
+            if metadata.get("content_type") == "learning_memory":
+                memories.append(metadata.copy())
             doc_id = metadata.get("doc_id")
             if not isinstance(doc_id, str) or not doc_id:
                 continue
@@ -502,7 +526,8 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
             ),
         )
         if cache_key is not None and rerank_error is None:
-            _cache_response(cache_key, response, device_uuid=device_uuid, expected_generation=generation)
+            _cache_response(cache_key, response, device_uuid=device_uuid, expected_generation=generation,
+                            memories=memories)
         return response
     except Exception as exc:
         raise internal_error(exc, label="Inline RAG failed") from exc

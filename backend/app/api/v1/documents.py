@@ -2530,6 +2530,17 @@ def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteRespo
             client.table("handwritten_index_cards").delete().eq("doc_id", str(doc_id)).execute()
         except Exception:
             logger.warning("Could not clean up handwritten cards: doc_id=%s", doc_id)
+        try:
+            client.table("document_study_guides").delete().eq("doc_id", str(doc_id)).execute()
+        except Exception:
+            logger.warning("Could not clean up study guides: doc_id=%s", doc_id)
+        try:
+            client.table("learning_memories").update({
+                "source_doc_id": None, "source_unarchived": True,
+                "allow_rag_index": False, "updated_at": _utc_now_iso(),
+            }).eq("source_doc_id", str(doc_id)).execute()
+        except Exception:
+            logger.warning("Could not detach learning memories: doc_id=%s", doc_id)
         deleted_vector_count = _delete_document_vectors(device_uuid=device_uuid, doc_id=str(doc_id))
         _delete_document_source_objects(client=client, device_uuid=device_uuid, document=existing.data[0])
         podcast_rows_result = (

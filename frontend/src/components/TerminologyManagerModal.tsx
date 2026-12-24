@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import {
+  clearTerminologyTombstone,
   deleteConfirmedTerm,
   listConfirmedTerms,
   revokeConfirmedTerm,
@@ -86,11 +87,13 @@ export function TerminologyManagerModal({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    const allowRag = newAllowRag;
     const saved = upsertConfirmedTerm(
       {
         left: newLeft,
         right: newRight,
         domain: newDomain.trim() || undefined,
+        allowRagIndex: allowRag,
       },
       deviceUuid,
     );
@@ -98,7 +101,6 @@ export function TerminologyManagerModal({
       setNotice('请输入两个不同且至少 2 个字符的术语。');
       return;
     }
-    const allowRag = newAllowRag;
     setNewLeft('');
     setNewRight('');
     setNewDomain('');
@@ -108,8 +110,10 @@ export function TerminologyManagerModal({
     const syncRes = await syncConfirmedTermToServer(saved, {
       allowRagIndex: allowRag,
       archivedDocIds,
+      deviceUuid,
     });
     if (syncRes.synced) {
+      onChanged();
       setNotice(
         allowRag
           ? '已添加术语并同步至云端（已启用语义检索反哺）。'
@@ -125,16 +129,20 @@ export function TerminologyManagerModal({
     setEditLeft(entry.left);
     setEditRight(entry.right);
     setEditDomain(entry.domain || '');
-    setEditAllowRag(false);
+    // P1-07: restore the persisted allowRagIndex state instead of resetting to false.
+    setEditAllowRag(Boolean(entry.allowRagIndex) && entry.status === 'confirmed');
   };
 
   const handleSaveEdit = async (entryId: string) => {
+    const existing = allEntries.find((item) => item.id === entryId);
+    const desiredAllowRag = existing?.status === 'confirmed' && editAllowRag;
     const updated = updateConfirmedTerm(
       entryId,
       {
         left: editLeft,
         right: editRight,
         domain: editDomain.trim() || undefined,
+        allowRagIndex: desiredAllowRag,
       },
       deviceUuid,
     );
@@ -145,23 +153,35 @@ export function TerminologyManagerModal({
     setEditingId(null);
     bump();
     const syncRes = await syncConfirmedTermToServer(updated, {
-      allowRagIndex: editAllowRag && updated.status === 'confirmed',
+      allowRagIndex: desiredAllowRag && updated.status === 'confirmed',
       archivedDocIds,
+      deviceUuid,
     });
-    setNotice(syncRes.synced ? '术语已更新并同步。' : '术语已在本机更新（云端暂未同步）。');
+    if (syncRes.synced) {
+      onChanged();
+      setNotice('术语已更新并同步。');
+    } else if (syncRes.conflict) {
+      setNotice('术语与云端版本冲突（409），请先点「同步到云端」拉取最新状态。');
+    } else {
+      setNotice('术语已在本机更新（云端暂未同步）。');
+    }
   };
 
   const handleRevokeOrRestore = async (entry: ConfirmedTermEntry) => {
     const nextEntry =
       entry.status === 'confirmed'
         ? revokeConfirmedTerm(entry.id, deviceUuid)
-        : updateConfirmedTerm(entry.id, { status: 'confirmed' }, deviceUuid);
+        : updateConfirmedTerm(entry.id, { status: 'confirmed', allowRagIndex: false }, deviceUuid);
     if (!nextEntry) return;
     bump();
     const syncRes = await syncConfirmedTermToServer(nextEntry, {
-      allowRagIndex: false,
+      allowRagIndex: nextEntry.status === 'confirmed' ? Boolean(nextEntry.allowRagIndex) : false,
       archivedDocIds,
+      deviceUuid,
     });
+    if (syncRes.synced) {
+      onChanged();
+    }
     if (entry.status === 'confirmed') {
       setNotice(
         syncRes.synced
@@ -173,14 +193,20 @@ export function TerminologyManagerModal({
     }
   };
 
-  const handleDelete = (entry: ConfirmedTermEntry) => {
+  const handleDelete = async (entry: ConfirmedTermEntry) => {
     if (!deleteConfirmedTerm(entry.id, deviceUuid)) return;
     bump();
-    void syncConfirmedTermToServer(
-      { ...entry, status: 'revoked' },
-      { allowRagIndex: false, archivedDocIds },
+    const syncRes = await syncConfirmedTermToServer(
+      { ...entry, status: 'revoked', allowRagIndex: false },
+      { allowRagIndex: false, archivedDocIds, deviceUuid },
     );
-    setNotice('已删除本机词条，检索缓存已失效。');
+    if (syncRes.synced) {
+      clearTerminologyTombstone(entry.id, deviceUuid);
+      onChanged();
+      setNotice('已删除词条并同步撤销云端索引。');
+    } else {
+      setNotice('已在本机删除词条并记录待同步撤权，联网同步后会自动撤销云端记录。');
+    }
   };
 
   const handleSyncAll = async () => {
@@ -193,14 +219,19 @@ export function TerminologyManagerModal({
         deviceUuid,
       });
       const pullRes = await pullConfirmedTermsFromServer({ deviceUuid });
-      if (pullRes.merged > 0) bump();
-      if (pullRes.error && pushRes.failed > 0) {
-        setNotice('当前离线或后端不可用，词条已保留在本机。');
-      } else {
-        setNotice(
-          `同步完成：推送成功 ${pushRes.synced}/${pushRes.attempted}，拉取合并 ${pullRes.merged} 条。`,
-        );
+      if (pullRes.merged > 0 || pushRes.synced > 0) {
+        bump();
       }
+      // P2-12: report push and pull errors independently so partial failures are never hidden.
+      const messages = [`推送成功 ${pushRes.synced}/${pushRes.attempted}`];
+      if (pushRes.conflicts > 0) messages.push(`冲突 ${pushRes.conflicts}`);
+      if (pushRes.failed > pushRes.conflicts) messages.push(`推送失败 ${pushRes.failed - pushRes.conflicts}`);
+      if (pullRes.error) {
+        messages.push(`拉取失败：${pullRes.error}`);
+      } else {
+        messages.push(`拉取合并 ${pullRes.merged} 条${pullRes.truncated ? '（仅最近 200 条）' : ''}`);
+      }
+      setNotice(`同步结果：${messages.join('，')}。`);
     } finally {
       setSyncing(false);
     }

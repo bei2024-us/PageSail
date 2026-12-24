@@ -10,6 +10,9 @@ from app.core.byok import ByokLlmConfig, sanitize_secret_text
 from app.core.config import settings
 
 
+_MAX_NON_STREAM_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
 class ByokUpstreamError(Exception):
     def __init__(self, error_code: str = "byok_upstream_error", message: str = "模型服务请求失败"):
         self.error_code = error_code
@@ -90,8 +93,12 @@ def complete_text(
     max_tokens: int = 120, temperature: float = 0.2, timeout_sec: float = 30.0,
 ) -> str:
     with _request(config, system_prompt, user_prompt, max_tokens, temperature, timeout_sec, stream=False) as response:
-        response.read()
-        text = _extract_text(config.protocol, response.json())
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            if len(body) + len(chunk) > _MAX_NON_STREAM_RESPONSE_BYTES:
+                raise ByokUpstreamError("byok_response_too_large")
+            body.extend(chunk)
+        text = _extract_text(config.protocol, json.loads(body))
         if not isinstance(text, str) or not text.strip():
             raise ByokUpstreamError()
         return sanitize_secret_text(text.strip(), config.api_key)

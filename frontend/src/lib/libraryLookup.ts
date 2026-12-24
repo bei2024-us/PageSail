@@ -423,9 +423,19 @@ export function collectRelationHits(
   return hits;
 }
 
-const resolveValidSourceOrigin = (value?: SourceOrigin | string | null): SourceOrigin => {
+const resolveValidSourceOrigin = (
+  value?: SourceOrigin | string | null,
+  context?: { contentType?: string | null; docId?: string },
+): SourceOrigin => {
   if (value === 'user_note' || value === 'ai_verified_note' || value === 'original_doc') {
     return value;
+  }
+  if (
+    context?.contentType === 'learning_memory' ||
+    context?.contentType === 'handwritten_index_card' ||
+    context?.docId?.startsWith('memory:')
+  ) {
+    return 'user_note';
   }
   return 'original_doc';
 };
@@ -463,7 +473,10 @@ const mapRagHitsToUnifiedHits = (
       channel,
       score: hit.rerank_score ?? hit.score,
       previewOnly: doc ? isPreviewOnlyDoc(doc) : false,
-      sourceOrigin: resolveValidSourceOrigin(hit.source_origin),
+      sourceOrigin: resolveValidSourceOrigin(hit.source_origin, {
+        contentType: hit.content_type,
+        docId: hit.doc_id,
+      }),
     });
   }
   return mapped;
@@ -561,18 +574,19 @@ export function fuseAndGroupSearchHits(
 
       if (existingIndex === undefined) {
         const nextIndex = bucket.entries.length;
-        bucket.entries.push({ ...hit, rrfScore: rrfContribution });
+        bucket.entries.push({ ...hit, anchorId: anchorKey, rrfScore: rrfContribution });
         if (anchorKey !== null) bucket.byAnchor.set(anchorKey, nextIndex);
         pushTextIndex(bucket.byText, textKey, nextIndex);
         return;
       }
 
       const existing = bucket.entries[existingIndex];
+      const existingAnchor = buildAnchorDedupKey(existing);
       const nextRrf = existing.rrfScore + rrfContribution;
       const merged: MergedHit = isHigherPriorityMatch(hit.matchType, existing.matchType)
         ? {
             ...hit,
-            anchorId: hit.anchorId ?? existing.anchorId ?? null,
+            anchorId: anchorKey ?? existingAnchor ?? null,
             pageIndex: hit.pageIndex ?? existing.pageIndex ?? null,
             chunkId: hit.chunkId ?? existing.chunkId,
             anchorText: hit.anchorText || existing.anchorText,
@@ -581,7 +595,7 @@ export function fuseAndGroupSearchHits(
           }
         : {
             ...existing,
-            anchorId: existing.anchorId ?? hit.anchorId ?? null,
+            anchorId: existingAnchor ?? anchorKey ?? null,
             pageIndex: existing.pageIndex ?? hit.pageIndex ?? null,
             chunkId: existing.chunkId ?? hit.chunkId,
             anchorText: existing.anchorText || hit.anchorText,

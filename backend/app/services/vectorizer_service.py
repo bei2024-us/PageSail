@@ -698,8 +698,8 @@ def chunk_and_store(
                     continue
                 if str(metadata.get("doc_id") or "") != normalized_doc_id:
                     continue
-                # Cards share the document scope but have their own update lifecycle.
-                if metadata.get("content_type") == "handwritten_index_card":
+                # Cards and memories share document scope but have independent lifecycles.
+                if metadata.get("content_type") in ("handwritten_index_card", "learning_memory"):
                     continue
                 if existing_id not in id_set:
                     stale_ids.append(existing_id)

@@ -24,6 +24,12 @@ select job_type, count(*) from public.background_jobs group by job_type;
 
 018/019 五表均有 UUID 主键、`device_uuid`、创建及更新时间（默认 now，后续更新由写方维护）。RLS 的 SELECT/DELETE 用 USING，INSERT 用 WITH CHECK，UPDATE 同时校验旧行和新行，条件均为 `device_uuid = public.readverse_request_device_uuid()`。用两个设备和不绕过 RLS 的角色验证跨设备读、改、删不可见及伪造设备写入失败。能绕过 RLS 的服务角色仍须使用 `scoped_client`。两条记忆外键仅验证 ID 存在，**不验证端点所属设备**；开放写入前必须按当前设备验证两个端点及文档归属，并测试跨设备关联拒绝。
 
+## Wave 3 后端修订（018/019，无新迁移）
+
+`POST /api/v1/memories` 按 `client_local_id` 重放和 `PATCH /api/v1/memories/{memory_id}` 可传 `expected_updated_at`，使用上次读取的 `updated_at`。按 UTC 微秒比较，冲突返回 409，重新读取后再编辑。省略时兼容原请求；该字段不入库、不回传。回退旧后端将失去此检查。
+
+检索时复核设备、确认状态和授权；新向量还需匹配 `memory_updated_at`。旧向量缺少该字段时只能核验当前授权。删文会尝试清理学习指南、解除笔记关联并关闭其索引。运行 `backend/tests/test_learning_memories_and_rag_feedback.py` 和 `backend/tests/test_arxiv_and_study_guides.py` 验证离线行为。索引锁仅覆盖同一进程，跨进程并发及真实数据库与 Chroma 联动仍需隔离环境验证。
+
 ## 数据库回退（020 → 019 → 018 → 017）
 
 先停新任务生产者、Worker 及新表写入。优先保留新增表、列、RLS 和数据，回退应用。若已有新类型任务，先隔离队列，确认旧消费者不会处理它们。仅在原约束确认为 012 基线、且无任何新类型记录（包括终态）时执行以下可选 SQL；否则保留扩展约束，不删除或改写任务。异常时执行 `ROLLBACK`。以下不删数据，移除的索引可重跑对应迁移恢复。

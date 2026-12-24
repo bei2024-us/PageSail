@@ -5,8 +5,11 @@ import type { LearningMemoryCreatePayload, LearningMemoryItem } from '../api/mem
 import type { ReaderAnnotation } from './readerAnnotations';
 import {
   __resetTerminologyStoreForTests,
+  deleteConfirmedTerm,
   listConfirmedTerms,
+  listTerminologyTombstones,
   revokeConfirmedTerm,
+  setConfirmedTermSyncMeta,
   upsertConfirmedTerm,
 } from './terminologyStore';
 import {
@@ -235,4 +238,124 @@ test('pullConfirmedTermsFromServer 合并远端词条并同步远端撤销状态
   const all = listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID });
   assert.equal(all.find((t) => t.id === local.id)?.status, 'revoked');
   assert.ok(all.some((t) => t.left === 'KV Cache' && t.right === '键值缓存' && t.status === 'confirmed'));
+});
+
+test('P1-07/08/09 & P2-10: 批量同步保留 allowRagIndex、离线删除墓碑防复活、忽略远端 draft、数值时间比较', async () => {
+  const ragTerm = upsertConfirmedTerm(
+    { left: 'MoE', right: '混合专家', allowRagIndex: true },
+    DEVICE_UUID,
+  )!;
+  setConfirmedTermSyncMeta(
+    ragTerm.id,
+    { remoteId: 'rem-moe', remoteUpdatedAt: '2026-12-24T00:00:00.000Z', allowRagIndex: true },
+    DEVICE_UUID,
+  );
+
+  // 1) mapTermToMemoryPayload without explicit override must preserve allowRagIndex & send expected_updated_at
+  const preservedPayload = mapTermToMemoryPayload(
+    listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID }).find((t) => t.id === ragTerm.id)!,
+  );
+  assert.equal(preservedPayload.allow_rag_index, true);
+  assert.equal(preservedPayload.expected_updated_at, '2026-12-24T00:00:00.000Z');
+
+  // 2) Delete term offline -> tombstone prevents resurrection on pull & flushes on sync
+  const deleted = upsertConfirmedTerm({ left: 'GQA', right: '分组查询注意力' }, DEVICE_UUID)!;
+  setConfirmedTermSyncMeta(
+    deleted.id,
+    { remoteId: 'rem-gqa', remoteUpdatedAt: '2026-12-24T00:00:00Z' },
+    DEVICE_UUID,
+  );
+  assert.equal(deleteConfirmedTerm(deleted.id, DEVICE_UUID), true);
+  assert.equal(listTerminologyTombstones(DEVICE_UUID).length, 1);
+
+  const remoteItems: LearningMemoryItem[] = [
+    {
+      id: 'rem-gqa',
+      device_uuid: DEVICE_UUID,
+      memory_type: 'confirmed_term',
+      source_origin: 'user_note',
+      source_unarchived: true,
+      source_provenance: {},
+      content: '',
+      term_left: 'GQA',
+      term_right: '分组查询注意力',
+      status: 'confirmed',
+      allow_rag_index: true,
+      client_local_id: `term:${deleted.id}`,
+      updated_at: '2026-12-25T00:00:00Z',
+    },
+    {
+      id: 'rem-draft',
+      device_uuid: DEVICE_UUID,
+      memory_type: 'confirmed_term',
+      source_origin: 'user_note',
+      source_unarchived: true,
+      source_provenance: {},
+      content: '',
+      term_left: 'DRAFT_T',
+      term_right: '草稿词条',
+      status: 'draft',
+      allow_rag_index: false,
+      client_local_id: 'term:draft-1',
+      updated_at: '2026-12-25T00:00:00Z',
+    },
+    {
+      id: 'rem-moe',
+      device_uuid: DEVICE_UUID,
+      memory_type: 'confirmed_term',
+      source_origin: 'user_note',
+      source_unarchived: true,
+      source_provenance: {},
+      content: '',
+      term_left: 'MoE',
+      term_right: '混合专家模型',
+      status: 'confirmed',
+      allow_rag_index: true,
+      client_local_id: `term:${ragTerm.id}`,
+      // Equivalent timezone + later instant (08:00:01+08:00 == 00:00:01Z > 00:00:00Z)
+      updated_at: '2026-12-24T08:00:01+08:00',
+    },
+  ];
+
+  const pullRes = await pullConfirmedTermsFromServer({
+    deviceUuid: DEVICE_UUID,
+    deps: { listMemoriesFn: async () => remoteItems },
+  });
+  assert.equal(pullRes.merged, 1);
+  const afterPull = listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID });
+  assert.ok(!afterPull.some((t) => t.left === 'GQA'));
+  assert.ok(!afterPull.some((t) => t.left === 'DRAFT_T'));
+  assert.equal(afterPull.find((t) => t.id === ragTerm.id)?.right, '混合专家模型');
+
+  // 3) Sync flushes tombstone and clears it
+  const sent: LearningMemoryCreatePayload[] = [];
+  const batchRes = await syncPendingMemoriesToServer({
+    terms: [],
+    archivedDocIds: new Set(),
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      createMemoryFn: async (payload) => {
+        sent.push(payload);
+        return {
+          id: 'rem-gqa',
+          device_uuid: DEVICE_UUID,
+          memory_type: 'confirmed_term',
+          source_origin: 'user_note',
+          source_unarchived: true,
+          source_provenance: {},
+          content: '',
+          term_left: payload.term_left,
+          term_right: payload.term_right,
+          status: 'revoked',
+          allow_rag_index: false,
+          client_local_id: payload.client_local_id,
+          updated_at: '2026-12-25T01:00:00Z',
+        };
+      },
+    },
+  });
+  assert.equal(batchRes.tombstonesCleared, 1);
+  assert.equal(sent[0].status, 'revoked');
+  assert.equal(sent[0].allow_rag_index, false);
+  assert.equal(listTerminologyTombstones(DEVICE_UUID).length, 0);
 });

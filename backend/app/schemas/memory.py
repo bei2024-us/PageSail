@@ -22,7 +22,7 @@ class _MemoryFields(BaseModel):
     client_local_id: str | None = Field(default=None, max_length=160)
 
 
-class LearningMemoryCreateRequest(_MemoryFields):
+class _MemoryValues(_MemoryFields):
     memory_type: MemoryType
     source_origin: SourceOrigin = "user_note"
     source_unarchived: bool = False
@@ -32,7 +32,12 @@ class LearningMemoryCreateRequest(_MemoryFields):
     allow_rag_index: bool = False
 
 
+class LearningMemoryCreateRequest(_MemoryValues):
+    expected_updated_at: datetime | None = None
+
+
 class LearningMemoryUpdateRequest(_MemoryFields):
+    expected_updated_at: datetime | None = None
     memory_type: MemoryType | None = None
     source_origin: SourceOrigin | None = None
     source_unarchived: bool | None = None
@@ -50,7 +55,7 @@ class _StoredItem(BaseModel):
     updated_at: datetime | None = None
 
 
-class LearningMemoryItem(LearningMemoryCreateRequest, _StoredItem):
+class LearningMemoryItem(_MemoryValues, _StoredItem):
     pass
 
 

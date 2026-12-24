@@ -1,12 +1,67 @@
 """Atomic vectors for confirmed, explicitly authorized learning memories."""
 
+from datetime import datetime, timezone
 import logging
 
-from app.api.v1.rag import clear_inline_rag_cache
+from app.core.db import get_supabase_client
+from app.core.scoped_db import scoped_client
 from app.services.vectorizer_service import embed_texts
 from app.utils.chroma_client import get_or_create_collection
 
 logger = logging.getLogger(__name__)
+
+
+def _invalidate_cache(device_uuid: str) -> None:
+    from app.api.v1.rag import clear_inline_rag_cache
+
+    clear_inline_rag_cache(device_uuid=device_uuid)
+
+
+def utc_microseconds(value: object) -> int | None:
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        delta = stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return (delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds
+    except (ValueError, OverflowError):
+        return None
+
+
+def authorized_memory_ids_for_metadatas(device_uuid: str, metadatas: list[dict]) -> set[str]:
+    revisions: dict[str, set[int | None]] = {}
+    for meta in metadatas:
+        if not isinstance(meta, dict) or meta.get("content_type") != "learning_memory":
+            continue
+        mid = str(meta.get("memory_id") or "").strip()
+        if mid:
+            stamps = revisions.setdefault(mid, set())
+            if "memory_updated_at" in meta:
+                stamps.add(utc_microseconds(meta["memory_updated_at"]))
+    if not revisions:
+        return set()
+    try:
+        client = scoped_client(get_supabase_client(), device_uuid)
+        rows = (client.table("learning_memories").select("id, status, allow_rag_index, updated_at")
+                .in_("id", sorted(revisions)).execute().data)
+        authorized = set()
+        for row in rows:
+            mid = str(row["id"])
+            if row.get("status") != "confirmed" or row.get("allow_rag_index") is not True:
+                continue
+            # Conflicting versions of one stable ID cannot safely share an authorization.
+            stamps = revisions[mid]
+            if not stamps or (None not in stamps and stamps == {utc_microseconds(row.get("updated_at"))}):
+                authorized.add(mid)
+        return authorized
+    except Exception:
+        logger.warning("Could not verify learning memory permissions; excluding memory vectors")
+        return set()
+
+
+def is_memory_metadata_authorized(metadata: dict, authorized_ids: set[str]) -> bool:
+    return (metadata.get("content_type") != "learning_memory"
+            or str(metadata.get("memory_id") or "").strip() in authorized_ids)
 
 
 def memory_vector_id(memory_id: str) -> str:
@@ -46,7 +101,7 @@ def upsert_learning_memory_vector(*, row: dict, text: str, embedding: list[float
         ids=[memory_vector_id(memory_id)], documents=[text], embeddings=[embedding],
         metadatas=[{
             "device_uuid": row["device_uuid"], "memory_id": memory_id,
-            "memory_write_id": write_id,
+            "memory_write_id": write_id, "memory_updated_at": str(row.get("updated_at") or ""),
             "doc_id": str(row.get("source_doc_id") or "").strip() or f"memory:{memory_id}",
             "memory_type": row["memory_type"], "source_origin": row["source_origin"],
             "content_type": "learning_memory", "chunk_strategy": "atomic_memory",
@@ -56,21 +111,20 @@ def upsert_learning_memory_vector(*, row: dict, text: str, embedding: list[float
             "rag_status": "ready",
         }],
     )
-    clear_inline_rag_cache(device_uuid=row["device_uuid"])
+    _invalidate_cache(row["device_uuid"])
 
 
 def delete_learning_memory_vector(*, device_uuid: str, memory_id: str, write_id: str | None = None) -> bool:
+    if not (device_uuid or "").strip() or not (memory_id or "").strip():
+        return False
+    conditions = [{"device_uuid": device_uuid}, {"memory_id": memory_id}]
+    if write_id:
+        conditions.append({"memory_write_id": write_id})
     try:
-        collection = get_or_create_collection()
-        if write_id:
-            collection.delete(where={"$and": [
-                {"device_uuid": device_uuid}, {"memory_id": memory_id}, {"memory_write_id": write_id},
-            ]})
-        else:
-            collection.delete(ids=[memory_vector_id(memory_id)])
+        get_or_create_collection().delete(where={"$and": conditions})
     except Exception:
         logger.warning("Could not remove learning memory vector: memory_id=%s", memory_id)
         return False
     finally:
-        clear_inline_rag_cache(device_uuid=device_uuid)
+        _invalidate_cache(device_uuid)
     return True

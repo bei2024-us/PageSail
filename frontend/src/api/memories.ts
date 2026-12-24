@@ -53,6 +53,7 @@ export type LearningMemoryCreatePayload = {
   status?: MemoryStatus;
   allow_rag_index?: boolean;
   client_local_id?: string | null;
+  expected_updated_at?: string | null;
 };
 
 export type LearningMemoryUpdatePayload = Partial<

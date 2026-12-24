@@ -53,6 +53,7 @@ _HEADINGS = {"h1", "h2", "h3", "h4"}
 class _ArxivParser(HTMLParser):
     def __init__(self):
         super().__init__()
+        self.tags = []
         self.stack = []
         self.parts = []
         self.regions = {}
@@ -63,6 +64,7 @@ class _ArxivParser(HTMLParser):
             if tag == "br" and "skip" not in self.stack and "math" not in self.stack:
                 self.parts.append("\n")
             return
+        self.tags.append(tag)
         attr = dict(attrs)
         classes = (attr.get("class") or "").split()
         if "skip" in self.stack or tag in _SKIP or attr.get("id") == "bib" or "ltx_bibliography" in classes:
@@ -74,6 +76,7 @@ class _ArxivParser(HTMLParser):
             tag = "tex"
         if tag == "math":
             self.tex = []
+            self.alttext = (attr.get("alttext") or "").strip()
             self.display = attr.get("display") == "block" or "equation" in self.stack
         elif {"ltx_equation", "ltx_eqn_table"}.intersection(classes):
             tag = "equation"
@@ -97,13 +100,20 @@ class _ArxivParser(HTMLParser):
             self.parts.append(re.sub(r"\s+", " ", data))
 
     def handle_endtag(self, tag):
-        if not self.stack or tag in _VOID:
+        # Match original HTML names, not semantic markers such as skip, tex or equation.
+        if tag not in self.tags:
             return
-        kind = self.stack.pop()
+        while self.tags:
+            name = self.tags.pop()
+            self._close_kind(self.stack.pop())
+            if name == tag:
+                break
+
+    def _close_kind(self, kind):
         if kind == "skip" or "math" in self.stack:
             return
         if kind == "math":
-            tex = "".join(self.tex).strip()
+            tex = "".join(self.tex).strip() or self.alttext
             if tex:
                 self.parts.append(f"\n\n$$\n{tex}\n$$\n\n" if self.display else f"${tex}$")
         elif kind in ("article", "main"):
