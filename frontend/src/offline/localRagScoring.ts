@@ -134,7 +134,11 @@ export const scoreLocalRagChunks = (
   }
   const vectorRankByChunkId = new Map<string, LocalRagVectorRank>();
   for (const vectorRank of options?.vectorRanks || []) {
-    if (vectorRank.vectorRank > 0 && Number.isFinite(vectorRank.vectorScore)) {
+    if (
+      vectorRank.vectorRank > 0 &&
+      Number.isFinite(vectorRank.vectorScore) &&
+      vectorRank.vectorScore > 0
+    ) {
       vectorRankByChunkId.set(vectorRank.chunkId, vectorRank);
     }
   }

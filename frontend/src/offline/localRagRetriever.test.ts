@@ -462,3 +462,111 @@ test('守口径：off-topic 段落（与本地库无关）→ 端侧返回空，
 
   assert.deepEqual(hits, []);
 });
+
+test('retrieveLocalRagHits treats scopeDocIds=[] as empty scope and scopes before ranking', () => {
+  seedLocalRagFixture();
+
+  assert.deepEqual(retrieveLocalRagHits('qwen3-rerank', { topK: 3, scopeDocIds: [] }), []);
+  assert.deepEqual(retrieveLocalRagHits('qwen3-rerank', { topK: 3, scopeDocIds: ['  ', ''] }), []);
+  assert.deepEqual(
+    retrieveLocalRagHits('qwen3-rerank', {
+      topK: 3,
+      scopeDocIds: ['doc-a'],
+      excludeDocId: 'doc-a',
+    }),
+    [],
+  );
+
+  const scoped = retrieveLocalRagHits('qwen3-rerank', {
+    topK: 3,
+    scopeDocIds: ['doc-missing', 'doc-rare'],
+  });
+  assert.ok(scoped.every((hit) => hit.doc_id === 'doc-rare'));
+});
+
+test('retrieveLocalRagHits enforces default maxPerDoc=2 diversity cap and drops negative vectors (E19)', () => {
+  const rows = [
+    {
+      chunk_id: 'same-1',
+      doc_id: 'doc-flood',
+      content: 'qwen3-rerank 重排策略第一段',
+      chunk_index: 0,
+      content_type: 'paragraph',
+      embedding: [1, 0, 0],
+    },
+    {
+      chunk_id: 'same-2',
+      doc_id: 'doc-flood',
+      content: 'qwen3-rerank 重排策略第二段',
+      chunk_index: 1,
+      content_type: 'paragraph',
+      embedding: [0.99, 0.01, 0],
+    },
+    {
+      chunk_id: 'same-3',
+      doc_id: 'doc-flood',
+      content: 'qwen3-rerank 重排策略第三段',
+      chunk_index: 2,
+      content_type: 'paragraph',
+      embedding: [0.98, 0.02, 0],
+    },
+    {
+      chunk_id: 'other-1',
+      doc_id: 'doc-other',
+      content: 'qwen3-rerank 其他文档补充说明',
+      chunk_index: 0,
+      content_type: 'paragraph',
+      embedding: [0.8, 0.2, 0],
+    },
+    {
+      chunk_id: 'neg-1',
+      doc_id: 'doc-neg',
+      content: '完全相反的无关向量片段',
+      chunk_index: 0,
+      content_type: 'paragraph',
+      embedding: [-1, 0, 0],
+    },
+  ];
+  applyVectorSyncDelta({
+    synced: true,
+    device_uuid: 'device-local-rag',
+    server_version: 'v-diversity',
+    total_vectors: rows.length,
+    collection_name: 'local-test',
+    is_full_sync: true,
+    next_cursor: null,
+    returned_count: rows.length,
+    has_more: false,
+    chunks: rows.map((row) => ({
+      chunk_id: row.chunk_id,
+      doc_id: row.doc_id,
+      content: row.content,
+      chunk_index: row.chunk_index,
+      content_type: row.content_type,
+      parse_status: 'ready',
+      quality_status: 'ready',
+      rag_status: 'ready',
+    })),
+  });
+  updateLocalVectorChunkEmbeddings(
+    rows.map((row) => ({
+      chunkId: row.chunk_id,
+      embedding: row.embedding,
+      embeddingModel: hybridProfile.embeddingModel,
+      embeddingVersion: hybridProfile.embeddingVersion,
+      embeddingDim: hybridProfile.embeddingDim,
+    })),
+  );
+  markLocalEmbeddingModelReady({ profile: hybridProfile });
+
+  const hits = retrieveLocalRagHits('qwen3-rerank 重排策略', {
+    topK: 3,
+    queryEmbedding: [1, 0, 0],
+    embeddingProfile: hybridProfile,
+  });
+
+  assert.equal(hits.length, 3);
+  assert.equal(hits.filter((h) => h.doc_id === 'doc-flood').length, 2);
+  assert.equal(hits.filter((h) => h.doc_id === 'doc-other').length, 1);
+  assert.equal(hits.some((h) => h.doc_id === 'doc-neg'), false);
+});

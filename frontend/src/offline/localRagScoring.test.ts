@@ -119,3 +119,23 @@ test('a single Chinese character can use a strong vector candidate without lexic
   assert.equal(ranked[0]?.chunk.chunkId, chunk.chunkId);
   assert.equal(ranked[0]?.vectorScore, 0.95);
 });
+
+test('scoreLocalRagChunks drops negative, zero, and non-finite vector cosine scores (E19)', () => {
+  const [c1, c2, c3, c4, c5] = createLocalRagEvalChunks();
+  const ranked = scoreLocalRagChunks('不存在的查询词xyz', [c1, c2, c3, c4, c5], {
+    vectorRanks: [
+      { chunkId: c1.chunkId, vectorScore: -0.4, vectorRank: 1 },
+      { chunkId: c2.chunkId, vectorScore: 0, vectorRank: 2 },
+      { chunkId: c3.chunkId, vectorScore: Number.NaN, vectorRank: 3 },
+      { chunkId: c4.chunkId, vectorScore: Number.POSITIVE_INFINITY, vectorRank: 4 },
+      { chunkId: c5.chunkId, vectorScore: 0.55, vectorRank: 5 },
+    ],
+  });
+
+  assert.deepEqual(
+    ranked.map((item) => item.chunk.chunkId),
+    [c5.chunkId],
+  );
+  assert.equal(ranked[0]?.vectorScore, 0.55);
+  assert.equal(ranked[0]?.vectorRank, 5);
+});
