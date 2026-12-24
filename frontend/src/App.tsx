@@ -1,9 +1,18 @@
 import { classic } from './lib/quietMode';
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, lazy, Suspense } from 'react';
+import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, lazy, Suspense } from 'react';
 import { flushSync } from 'react-dom';
 import { TabletSidebar } from './components/TabletSidebar';
 import { AboutDialog } from './components/AboutDialog';
 import { ShareInbox } from './components/ShareInbox';
+import {
+  cleanupTempReadingSession,
+  OPEN_READ_LATER_INBOX_EVENT,
+  OPEN_TEMP_READING_EVENT,
+  setActiveTempReadingOpenMode,
+  type TempReadingSession,
+} from './lib/tempReadingBridge';
+import { readHiddenDocumentIds } from './offline/hiddenDocuments';
+import { getOrCreateDeviceUUID } from './utils/device';
 import Home from './pages/Home';
 import { useAppStore } from './store/useAppStore';
 import { fetchHealth } from './api/system';
@@ -18,6 +27,11 @@ import {
   isHomeView,
   type AppView,
 } from './lib/navigation';
+
+const TempReadingWorkbench = lazy(() => import('./components/TempReadingWorkbench'));
+const ReadLaterInbox = lazy(() => import('./components/ReadLaterInbox'));
+const sessionKey = (session: TempReadingSession) =>
+  `${session.openMode}:${session.sessionId}:${session.nativeId ?? ''}`;
 
 const loadReader = () => import('./pages/Reader');
 const LazyReader = lazy(loadReader);
@@ -41,6 +55,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<AppView>('home');
   const {
     theme,
+    documents,
     audioUrl,
     isPlaying,
     currentTime,
@@ -55,6 +70,46 @@ export default function App() {
     setCurrentReadingDocument,
     ensureDocumentDetail,
   } = useAppStore();
+  const [tempSession, setTempSession] = useState<TempReadingSession | null>(null);
+  const [isReadLaterOpen, setIsReadLaterOpen] = useState(false);
+  const activeSession = useRef<TempReadingSession | null>(null);
+  const visibleDocuments = useMemo(() => {
+    if (!tempSession) return [];
+    const device = getOrCreateDeviceUUID();
+    const hidden = new Set(readHiddenDocumentIds());
+    return documents.filter(doc => doc.device_uuid === device && !hidden.has(doc.id));
+  }, [documents, tempSession]);
+
+  // Update synchronously: multiple shares can arrive before React commits a render.
+  const replaceSession = useCallback((next: TempReadingSession | null) => {
+    const prev = activeSession.current;
+    activeSession.current = next;
+    setActiveTempReadingOpenMode(next?.openMode ?? 'library');
+    const sameNativeCopy = prev?.nativeId && prev.nativeId === next?.nativeId
+      && prev.nativeStorage === next.nativeStorage;
+    if (prev && prev !== next && !sameNativeCopy) {
+      void cleanupTempReadingSession(prev);
+    }
+    setTempSession(next);
+    setIsReadLaterOpen(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    const onOpenTemp = (event: Event) => {
+      const detail = (event as CustomEvent<TempReadingSession>).detail;
+      if (detail) replaceSession(detail);
+    };
+    const onOpenInbox = () => setIsReadLaterOpen(true);
+    window.addEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
+    window.addEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
+    return () => {
+      window.removeEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
+      window.removeEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
+      void cleanupTempReadingSession(activeSession.current);
+      activeSession.current = null;
+      setActiveTempReadingOpenMode('library');
+    };
+  }, [replaceSession]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const showAbout = (open: boolean) => {
@@ -387,10 +442,30 @@ export default function App() {
 
   return (
     <>
-      <ShareInbox onRead={doc => {
-        setCurrentReadingDocument(doc);
-        navigateTo('reader');
-      }} />
+      <div className="relative z-[202]">
+        <ShareInbox onRead={doc => {
+          setCurrentReadingDocument(doc);
+          navigateTo('reader');
+        }} />
+      </div>
+      <Suspense fallback={null}>
+        {isReadLaterOpen && (
+          <ReadLaterInbox
+            dark={theme === 'dark'}
+            onClose={() => setIsReadLaterOpen(false)}
+            onOpenSession={replaceSession}
+          />
+        )}
+        {tempSession && (
+          <TempReadingWorkbench
+            key={sessionKey(tempSession)}
+            session={tempSession}
+            docs={visibleDocuments}
+            dark={theme === 'dark'}
+            onClose={() => replaceSession(null)}
+          />
+        )}
+      </Suspense>
       {audioUrl && (
         <audio
           ref={audioRef}

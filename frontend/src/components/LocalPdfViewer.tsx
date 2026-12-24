@@ -41,7 +41,7 @@ export function LocalPdfViewer({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const sessionRef = useRef<LocalPdfSession | null>(null);
-  const pdfDocRef = useRef<PDFDocumentProxy | null>(null);
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
   const textLayerInstanceRef = useRef<{ cancel: () => void } | null>(null);
   const renderSeqRef = useRef(0);
@@ -95,6 +95,7 @@ export function LocalPdfViewer({
   useEffect(() => {
     let disposed = false;
     cancelActiveRender();
+    setPdfDoc(null);
     setLoadError(null);
     setPageTextInfo(null);
     setSearchMatches([]);
@@ -102,7 +103,6 @@ export function LocalPdfViewer({
     const cleanupPrevious = () => {
       const prevSession = sessionRef.current;
       sessionRef.current = null;
-      pdfDocRef.current = null;
       if (prevSession) {
         void prevSession.destroy();
       }
@@ -127,7 +127,7 @@ export function LocalPdfViewer({
           return;
         }
         sessionRef.current = session;
-        pdfDocRef.current = pdfDocument;
+        setPdfDoc(pdfDocument);
         const snapshot = session.getSnapshot();
         setPageCount(snapshot.pageCount);
         setCurrentPage(snapshot.currentPage);
@@ -159,11 +159,10 @@ export function LocalPdfViewer({
   }, [source, fileName]);
 
   useEffect(() => {
-    const pdfDoc = pdfDocRef.current;
     const session = sessionRef.current;
     const canvas = canvasRef.current;
     const textLayerEl = textLayerRef.current;
-    if (!pdfDoc || !session || !canvas || !textLayerEl || pageCount === 0) {
+    if (isLoading || !pdfDoc || !session || !canvas || !textLayerEl || pageCount === 0) {
       return;
     }
 
@@ -177,7 +176,7 @@ export function LocalPdfViewer({
         const [page, textInfo, pdfjs] = await Promise.all([
           pdfDoc.getPage(currentPage),
           session.getPageTextInfo(currentPage),
-          import('pdfjs-dist'),
+          import('pdfjs-dist/legacy/build/pdf.mjs'),
         ]);
         if (renderSeqRef.current !== seq) return;
 
@@ -244,7 +243,7 @@ export function LocalPdfViewer({
     return () => {
       cancelActiveRender();
     };
-  }, [cancelActiveRender, containerWidth, currentPage, fitWidth, pageCount, scale]);
+  }, [cancelActiveRender, containerWidth, currentPage, fitWidth, isLoading, pageCount, pdfDoc, scale]);
 
   const navigateToPage = (targetPage: number) => {
     if (pageCount === 0) return;

@@ -34,11 +34,29 @@ router = APIRouter(prefix="/api/v1/rag", tags=["RAG"])
 _VECTOR_SYNC_VERSION_DIGEST_CHARS = 24
 _inline_cache: OrderedDict[tuple, tuple[float, RagInlineResponse]] = OrderedDict()
 _cache_lock = threading.Lock()
+_device_cache_generations: dict[str, int] = {}
+_global_cache_generation = 0
+
+
+def _cache_generation_locked(device_uuid: str) -> tuple[int, int]:
+    return _global_cache_generation, _device_cache_generations.get(device_uuid, 0)
+
+
+def _capture_cache_generation(device_uuid: str) -> tuple[int, int]:
+    with _cache_lock:
+        return _cache_generation_locked(device_uuid)
 
 
 def clear_inline_rag_cache(device_uuid: str | None = None) -> int:
     """Invalidate one device or all devices in this process."""
+    global _global_cache_generation
     with _cache_lock:
+        # Even an empty cache can have in-flight misses.
+        if device_uuid is None:
+            _global_cache_generation += 1
+            _device_cache_generations.clear()
+        else:
+            _device_cache_generations[device_uuid] = _device_cache_generations.get(device_uuid, 0) + 1
         keys = [key for key in _inline_cache if device_uuid is None or key[0] == device_uuid]
         for key in keys:
             del _inline_cache[key]
@@ -82,9 +100,13 @@ def _cached_response(key: tuple, started_at: float) -> RagInlineResponse | None:
     return cached
 
 
-def _cache_response(key: tuple, response: RagInlineResponse) -> None:
+def _cache_response(
+    key: tuple, response: RagInlineResponse, *, device_uuid: str, expected_generation: tuple[int, int],
+) -> None:
     snapshot = response.model_copy(deep=True)
     with _cache_lock:
+        if _cache_generation_locked(device_uuid) != expected_generation:
+            return
         now = time.monotonic()
         for old_key, (expiry, _) in list(_inline_cache.items()):
             if expiry <= now:
@@ -335,6 +357,7 @@ async def inline_rag_retrieve(
             cached = _cached_response(cache_key, started_at)
             if cached is not None:
                 return cached
+            generation = _capture_cache_generation(device_uuid)
 
         query_embedding = embed_texts([query])[0]
         # Pull extra candidates so we can safely filter out current reading doc.
@@ -439,20 +462,12 @@ async def inline_rag_retrieve(
         max_per_doc = max(1, int(settings.rag_max_per_doc))
         per_doc_count: dict[str, int] = {}
         for candidate in eligible_candidates:
-            if per_doc_count.get(candidate.doc_id, 0) >= max_per_doc and len(eligible_candidates) > requested_top_k:
+            if per_doc_count.get(candidate.doc_id, 0) >= max_per_doc:
                 continue
             selected.append(candidate)
             per_doc_count[candidate.doc_id] = per_doc_count.get(candidate.doc_id, 0) + 1
             if len(selected) >= requested_top_k:
                 break
-        if len(selected) < requested_top_k:
-            selected_ids = {candidate.chunk_id for candidate in selected}
-            for candidate in eligible_candidates:
-                if candidate.chunk_id in selected_ids:
-                    continue
-                selected.append(candidate)
-                if len(selected) >= requested_top_k:
-                    break
 
         hits = [_candidate_to_hit(candidate) for candidate in selected[:requested_top_k]]
         response = RagInlineResponse(
@@ -471,7 +486,7 @@ async def inline_rag_retrieve(
             ),
         )
         if cache_key is not None and rerank_error is None:
-            _cache_response(cache_key, response)
+            _cache_response(cache_key, response, device_uuid=device_uuid, expected_generation=generation)
         return response
     except Exception as exc:
         raise internal_error(exc, label="Inline RAG failed") from exc

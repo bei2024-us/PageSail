@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { OpenMode } from './readerRagLocalFirst';
 import type { LocalPdfSelectionContext, LocalPdfSource } from './localPdfSession';
 import type { RunShelfSemanticSearchInput } from './libraryLookup';
 import type { ReaderAnnotationKind, SourceProvenance } from '../offline/readerAnnotations';
@@ -25,7 +26,24 @@ export const OPEN_TEMP_READING_EVENT = 'pagesail:open-temp-reading';
 export const OPEN_READ_LATER_INBOX_EVENT = 'pagesail:open-read-later-inbox';
 const WEB_READ_LATER_KEY_PREFIX = 'pagesail.read-later-inbox.v1';
 
-export type TempReadingOpenMode = 'temp_view' | 'read_later';
+export type TempReadingOpenMode = Exclude<OpenMode, 'library'>;
+
+let activeMode: OpenMode = 'library';
+const modeListeners = new Set<(mode: OpenMode) => void>();
+
+export const getActiveTempReadingOpenMode = () => activeMode;
+export const isNonLibrarySessionActive = () => activeMode !== 'library';
+
+export function setActiveTempReadingOpenMode(mode: OpenMode): void {
+  if (mode === activeMode) return;
+  activeMode = mode;
+  for (const listener of modeListeners) listener(mode);
+}
+
+export function subscribeActiveTempReadingOpenMode(listener: (mode: OpenMode) => void) {
+  modeListeners.add(listener);
+  return () => { modeListeners.delete(listener); };
+}
 
 export type TempReadingSession = {
   sessionId: string;
@@ -43,6 +61,7 @@ export type TempReadingSession = {
 };
 
 export type ReadLaterEntry = {
+  storage?: 'native' | 'web';
   id: string;
   fileName: string;
   mime: string;
@@ -242,35 +261,16 @@ export async function createWebTempReadingSession(
 }
 
 export async function listReadLaterEntries(): Promise<{ items: ReadLaterEntry[]; totalBytes: number }> {
+  const records = await readWebRecords();
+  const items: ReadLaterEntry[] = records.map(({ bytes, ...entry }) => ({ ...entry, storage: 'web' }));
   if (Capacitor.getPlatform() === 'android') {
     const response = await pageSailSharePlugin.listReadLater();
-    const items = (Array.isArray(response?.items) ? response.items : [])
-      .map(validateReadLaterInboxItem)
-      .filter((item): item is ReadLaterInboxItem => Boolean(item))
-      .map(({ id, fileName, mime, byteSize, contentHash, createdAt, filePath }) => ({
-        id,
-        fileName,
-        mime,
-        byteSize,
-        contentHash,
-        createdAt,
-        filePath,
-      }));
-    const totalBytes = items.reduce((sum, item) => sum + item.byteSize, 0);
-    return { items, totalBytes };
+    for (const raw of Array.isArray(response?.items) ? response.items : []) {
+      const item = validateReadLaterInboxItem(raw);
+      if (item) items.push({ ...item, storage: 'native' });
+    }
   }
-
-  const records = await readWebRecords();
-  const items: ReadLaterEntry[] = records
-    .map(({ id, fileName, mime, byteSize, contentHash, createdAt }) => ({
-      id,
-      fileName,
-      mime,
-      byteSize,
-      contentHash,
-      createdAt,
-    }))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return {
     items,
     totalBytes: items.reduce((sum, item) => sum + item.byteSize, 0),
@@ -290,7 +290,7 @@ export async function saveTempSessionToReadLater(
     if (!validated) {
       throw new Error('corrupted');
     }
-    return validated;
+    return { ...validated, storage: 'native' };
   }
 
   const file = await exportSessionToFile(session);
@@ -311,11 +311,22 @@ export async function saveTempSessionToReadLater(
   await writeWebRecords([record, ...existing.filter((item) => item.contentHash !== record.contentHash)]);
   const { bytes: _bytes, ...entry } = record;
   void _bytes;
-  return entry;
+  return { ...entry, storage: 'web' };
 }
 
-export async function openReadLaterAsSession(id: string): Promise<TempReadingSession> {
-  if (Capacitor.getPlatform() === 'android') {
+// Older callers only pass an ID. Only fall back to native for an unmarked Android ID.
+async function webRecordsForEntry(id: string, storage: ReadLaterEntry['storage']) {
+  if (storage === 'native') return null;
+  const records = await readWebRecords();
+  if (!storage && Capacitor.getPlatform() === 'android' && !records.some((item) => item.id === id)) {
+    return null;
+  }
+  return records;
+}
+
+export async function openReadLaterAsSession(id: string, storage?: ReadLaterEntry['storage']): Promise<TempReadingSession> {
+  const records = await webRecordsForEntry(id, storage);
+  if (!records) {
     const raw = await pageSailSharePlugin.openReadLater({ id });
     const validated = validateReadLaterInboxItem(raw);
     if (!validated) {
@@ -324,7 +335,6 @@ export async function openReadLaterAsSession(id: string): Promise<TempReadingSes
     return createSessionFromNativeHandle(validated, 'read_later');
   }
 
-  const records = await readWebRecords();
   const target = records.find((item) => item.id === id);
   if (!target) {
     throw new Error('not_found');
@@ -353,12 +363,12 @@ export async function openReadLaterAsSession(id: string): Promise<TempReadingSes
   };
 }
 
-export async function deleteReadLaterEntry(id: string): Promise<void> {
-  if (Capacitor.getPlatform() === 'android') {
+export async function deleteReadLaterEntry(id: string, storage?: ReadLaterEntry['storage']): Promise<void> {
+  const records = await webRecordsForEntry(id, storage);
+  if (!records) {
     await pageSailSharePlugin.deleteReadLater({ id });
     return;
   }
-  const records = await readWebRecords();
   await writeWebRecords(records.filter((item) => item.id !== id));
 }
 

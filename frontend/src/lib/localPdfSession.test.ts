@@ -49,6 +49,37 @@ test('buildLocalPdfDocumentOptions 仅使用本地静态资源路径，不含外
   assert.doesNotMatch(options.standardFontDataUrl, /https?:\/\//i);
 });
 
+test('PDF Worker 转移独立副本，不影响原始 ArrayBuffer 或 Uint8Array 子视图', () => {
+  const bytes = new Uint8Array([0, 1, 2, 3, 4]);
+  for (const data of [bytes.buffer, bytes.subarray(1, 4)]) {
+    const options = buildLocalPdfDocumentOptions({ data });
+    assert.ok('data' in options);
+    const copy = options.data instanceof ArrayBuffer ? new Uint8Array(options.data) : options.data;
+    assert.notEqual(copy.buffer, bytes.buffer);
+    assert.equal(copy.buffer.byteLength, data.byteLength);
+    assert.deepEqual(copy, new Uint8Array(data));
+    copy[0] = 99;
+    structuredClone(copy, { transfer: [copy.buffer] });
+    assert.equal(copy.byteLength, 0);
+    assert.deepEqual(bytes, new Uint8Array([0, 1, 2, 3, 4]));
+  }
+});
+
+test('同一份本地 PDF 数据可连续打开两次', async () => {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const source = { data: buildMinimalTwoPagePdf() };
+  const original = source.data.slice();
+  for (let i = 0; i < 2; i++) {
+    const task = pdfjs.getDocument(buildLocalPdfDocumentOptions(source));
+    try {
+      assert.equal((await task.promise).numPages, 2);
+      assert.deepEqual(source.data, original);
+    } finally {
+      await task.destroy();
+    }
+  }
+});
+
 test('页码与缩放边界钳制正确', () => {
   assert.equal(clampPdfPage(0, 5), 1);
   assert.equal(clampPdfPage(99, 5), 5);

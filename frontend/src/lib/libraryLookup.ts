@@ -647,7 +647,7 @@ const setCacheEntry = (key: string, value: ShelfSemanticSearchResult): void => {
 
 export type ShelfSearchDependencies = {
   retrieveLocalRag?: (text: string, options?: RetrieveLocalRagOptions) => RagInlineHit[];
-  embedTexts?: (texts: string[]) => Promise<number[][]>;
+  embedTexts?: typeof import('../offline/localEmbeddingRuntime').embedTexts;
   isLocalEmbeddingAvailable?: () => boolean;
   fetchCloudRag?: (
     payload: RagInlineRequest,
@@ -773,7 +773,6 @@ export async function runShelfSemanticSearch(
       : [];
 
   let localVectorHits: UnifiedSearchHit[] = [];
-  let localVectorUsed = false;
   const canRunLocalRag = tab === '全部' || tab === '资料';
   if (canRunLocalRag) {
     try {
@@ -782,14 +781,8 @@ export async function runShelfSemanticSearch(
         : readLocalEmbeddingModelState().runtimeMode === 'hybrid_available';
       let queryEmbedding: number[] | undefined;
       if (localAvailable) {
-        if (deps?.embedTexts) {
-          const vectors = await deps.embedTexts([trimmedQuery.slice(0, 500)]);
-          queryEmbedding = vectors[0];
-        } else {
-          const runtime = await import('../offline/localEmbeddingRuntime');
-          const vectors = await runtime.embedTexts([trimmedQuery.slice(0, 500)]);
-          queryEmbedding = vectors[0];
-        }
+        const embed = deps?.embedTexts ?? (await import('../offline/localEmbeddingRuntime')).embedTexts;
+        [queryEmbedding] = await embed([trimmedQuery.slice(0, 500)], { allowRemoteDownload: allowCloud });
       }
       const retrieveLocal = deps?.retrieveLocalRag ?? retrieveLocalRagHits;
       const ragHits = retrieveLocal(trimmedQuery, {
@@ -798,9 +791,8 @@ export async function runShelfSemanticSearch(
         maxPerDoc: 2,
         queryEmbedding,
       });
-      localVectorUsed = Boolean(queryEmbedding?.length) || ragHits.length > 0;
       localVectorHits = mapRagHitsToUnifiedHits(
-        ragHits,
+        ragHits.filter(hit => hit.rag_hit_source === 'on_device_vector'),
         scopedDocsById,
         'local_vector',
         allowedDocIds,
@@ -855,7 +847,7 @@ export async function runShelfSemanticSearch(
     groups,
     scopeLabel: scope.scopeLabel,
     isEmptyFolder: false,
-    localVectorUsed,
+    localVectorUsed: localVectorHits.length > 0,
     cloudQueried,
     legacyScopeUnsupported,
     notice,

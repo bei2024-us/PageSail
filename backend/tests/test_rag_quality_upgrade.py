@@ -515,12 +515,21 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
         result = await self.retrieve(top_k=2)
         self.assertEqual([hit.chunk_id for hit in result.hits], ["chunk-0", "chunk-2"])
 
-    async def test_max_per_doc_backfills_single_doc(self):
-        settings.rag_max_per_doc = 1
-        settings.rag_rerank_enabled = False
-        self.set_rows([0.1, 0.2, 0.3], [{"doc_id": "a"} for _ in range(3)])
-        result = await self.retrieve(top_k=2)
-        self.assertEqual([hit.chunk_id for hit in result.hits], ["chunk-0", "chunk-1"])
+    async def test_max_per_doc_caps_single_doc_without_backfill(self):
+        settings.rag_max_per_doc = 2
+        for count in (3, 4):
+            self.set_rows([0.1] * count, [{"doc_id": "a"} for _ in range(count)])
+            self.rerank.return_value = [
+                rerank_service.RerankItem(i, 0.9) for i in reversed(range(count))
+            ]
+            for rerank in (False, True):
+                with self.subTest(count=count, rerank=rerank):
+                    settings.rag_rerank_enabled = rerank
+                    result = await self.retrieve(f"query-{count}", top_k=3)
+                    self.assertEqual(result.trace.rerank_applied, rerank)
+                    expected = [count - 1, count - 2] if rerank else [0, 1]
+                    self.assertEqual([h.chunk_id for h in result.hits], [f"chunk-{i}" for i in expected])
+                    self.assertEqual(result.trace.returned_count, 2)
 
     async def test_rerank_gate(self):
         self.set_rows([0.7, 0.1])
@@ -550,6 +559,22 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(third.hits[0].content, "chunk-0")
         for provider in (self.embed, self.get_collection, self.collection.query, self.rerank):
             provider.assert_called_once()
+
+    async def test_invalidation_during_rerank_blocks_stale_publication(self):
+        for device in ("dev", None, "other"):
+            with self.subTest(device=device):
+                rag.clear_inline_rag_cache()
+
+                def invalidate(**kwargs):
+                    rag.clear_inline_rag_cache(device_uuid=device)
+                    return self.rerank.return_value
+
+                self.rerank.side_effect = invalidate
+                first = await self.retrieve()
+                self.rerank.side_effect = None
+                self.assertTrue(first.trace.rerank_applied)
+                self.assertEqual((await self.retrieve()).trace.cache_hit, device == "other")
+                self.assertTrue((await self.retrieve()).trace.cache_hit)
 
     async def test_cache_partition_and_device_invalidation(self):
         await self.retrieve()
@@ -639,6 +664,19 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
                 markdown_text="Body", device_uuid="dev", doc_id="0",
             )
         self.assertEqual(result, store.return_value)
+        await self._assert_device_caches()
+
+    async def test_post_write_check_failure_invalidates_device_cache(self):
+        await self._prime_device_caches()
+        with (
+            patch.object(documents, "_DOCUMENT_VECTORIZE_MAX_ATTEMPTS", 1),
+            patch.object(documents, "_document_accepts_vectors", side_effect=[True, RuntimeError("post-write")]),
+            patch.object(documents, "_current_document_title", return_value="Title"),
+            patch.object(documents, "chunk_and_store", return_value={"chunks": 1}) as store,
+            self.assertRaisesRegex(RuntimeError, "post-write"),
+        ):
+            documents._chunk_and_store_with_retry(markdown_text="Body", device_uuid="dev", doc_id="0")
+        store.assert_called_once()
         await self._assert_device_caches()
 
     async def test_cache_fixed_ttl(self):

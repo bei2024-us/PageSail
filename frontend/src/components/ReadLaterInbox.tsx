@@ -49,11 +49,11 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
     return () => el.close();
   }, [refresh]);
 
-  const handleOpenEntry = async (id: string) => {
+  const handleOpenEntry = async ({ id, storage }: ReadLaterEntry) => {
     setBusyId(id);
     setNotice('');
     try {
-      const session = await openReadLaterAsSession(id);
+      const session = await openReadLaterAsSession(id, storage);
       onClose();
       onOpenSession(session);
     } catch (e) {
@@ -63,11 +63,11 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
     }
   };
 
-  const handleDeleteEntry = async (id: string) => {
+  const handleDeleteEntry = async ({ id, storage }: ReadLaterEntry) => {
     setBusyId(id);
     setNotice('');
     try {
-      await deleteReadLaterEntry(id);
+      await deleteReadLaterEntry(id, storage);
       await refresh();
       setNotice('已删除本机副本。');
     } catch (e) {
@@ -77,11 +77,11 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
     }
   };
 
-  const handlePromoteToShelf = async (id: string) => {
+  const handlePromoteToShelf = async ({ id, storage }: ReadLaterEntry) => {
     setBusyId(id);
     setNotice('');
     try {
-      const session = await openReadLaterAsSession(id);
+      const session = await openReadLaterAsSession(id, storage);
       const file = await exportSessionToFile(session);
       await enqueuePendingFileUpload(file);
       useAppStore.getState().refreshPendingUploadCount();
@@ -176,7 +176,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
               const busy = busyId === entry.id;
               return (
                 <article
-                  key={entry.id}
+                  key={`${entry.storage}:${entry.id}`}
                   className="flex flex-col gap-2 rounded-2xl border border-current/10 bg-slate-400/5 p-3.5 text-sm sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
@@ -189,7 +189,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleOpenEntry(entry.id)}
+                      onClick={() => void handleOpenEntry(entry)}
                       className="flex items-center gap-1 rounded-lg bg-[#6B46C1] px-2.5 py-1.5 font-medium text-white disabled:opacity-40"
                     >
                       <Eye size={13} />
@@ -198,7 +198,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handlePromoteToShelf(entry.id)}
+                      onClick={() => void handlePromoteToShelf(entry)}
                       className="flex items-center gap-1 rounded-lg border border-current/15 px-2.5 py-1.5 hover:bg-slate-400/10 disabled:opacity-40"
                     >
                       <Upload size={13} />
@@ -208,7 +208,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
                       type="button"
                       disabled={busy}
                       aria-label={`删除 ${entry.fileName}`}
-                      onClick={() => void handleDeleteEntry(entry.id)}
+                      onClick={() => void handleDeleteEntry(entry)}
                       className="flex items-center gap-1 rounded-lg border border-rose-500/25 px-2 py-1.5 text-rose-600 hover:bg-rose-500/10 disabled:opacity-40 dark:text-rose-300"
                     >
                       <Trash2 size={13} />

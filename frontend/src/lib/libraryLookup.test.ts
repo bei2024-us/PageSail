@@ -168,12 +168,13 @@ test('非空文件夹范围严格过滤，不泄漏文件夹外文档', async ()
     allowCloud: true,
     deviceUuid: DEVICE_UUID,
     deps: {
-      isLocalEmbeddingAvailable: () => false,
+      isLocalEmbeddingAvailable: () => true,
+      embedTexts: async () => [[0.1, 0.9]],
       retrieveLocalRag: (_text, options) => {
         seenScope = options?.scopeDocIds;
         return [
-          { doc_id: 'doc-lora-only', chunk_id: 'c-leak', content: '不应泄漏的文件夹外文档', score: 0.99 },
-          { doc_id: 'doc-peft-with-punct', chunk_id: 'c-ok', content: '通过冻结主干权重只训练一小部分参数来降低成本。', score: 0.7 },
+          { rag_hit_source: 'on_device_vector', doc_id: 'doc-lora-only', chunk_id: 'c-leak', content: '不应泄漏的文件夹外文档', score: 0.99 },
+          { rag_hit_source: 'on_device_vector', doc_id: 'doc-peft-with-punct', chunk_id: 'c-ok', content: '通过冻结主干权重只训练一小部分参数来降低成本。', score: 0.7 },
         ];
       },
       fetchCloudRag: async (payload) => {
@@ -384,6 +385,7 @@ test('自然语言查询召回语义相关结果并标为 semantic', async () =>
           doc_id: 'doc-peft-with-punct',
           chunk_id: 'chunk-peft-2',
           content: '通过冻结主干权重只训练一小部分参数来降低成本。',
+          rag_hit_source: 'on_device_vector',
           score: 0.78,
           stable_paragraph_id: 'rvp-p2',
           page_index: 2,
@@ -418,8 +420,16 @@ test('无字面命中时语义召回严格标记为 semantic 而非 confirmed_te
           doc_id: 'doc-peft-no-punct',
           chunk_id: 'chunk-peft-1',
           content: '参数高效微调旨在减少训练参数量，同时保持下游效果。',
+          rag_hit_source: 'on_device_vector',
           score: 0.72,
           stable_paragraph_id: 'rvp-p1',
+        },
+        {
+          doc_id: 'doc-lora-only',
+          chunk_id: 'bm25-only',
+          content: '词法候选',
+          score: 0.8,
+          rag_hit_source: 'bm25_local',
         },
       ],
     },
@@ -553,4 +563,42 @@ test('relation 命中与独立摘录（原件未保存）可被检索', () => {
   assert.equal(matchMemories(memories, titles, 'wechat-temp-paper.pdf').length, 1);
   assert.equal(matchMemories(memories, titles, '原件未保存').length, 1);
   assert.equal(matchMemories(memories, titles, '3.2 Ablation').length, 1);
+});
+
+test('仅本机查询禁止下载模型；有无查询向量都不能把 BM25 标成语义命中', async () => {
+  for (const available of [false, true]) {
+    let downloadAllowed: boolean | undefined;
+    let retrieved = false;
+    const result = await runShelfSemanticSearch({
+      docs: baseDocs,
+      filing: baseFiling,
+      query: `非字面检索 ${available}`,
+      mode: 'combined',
+      tab: '全部',
+      scopeMode: 'all',
+      allowCloud: false,
+      deviceUuid: DEVICE_UUID,
+      deps: {
+        isLocalEmbeddingAvailable: () => available,
+        embedTexts: async (_texts, options) => {
+          downloadAllowed = options?.allowRemoteDownload;
+          return [[0.1, 0.9]];
+        },
+        retrieveLocalRag: () => {
+          retrieved = true;
+          return [{ doc_id: 'doc-peft-no-punct', chunk_id: 'bm25', content: '参数高效微调', score: 1, rag_hit_source: 'bm25_local' }];
+        },
+      },
+    });
+    assert.equal(retrieved, true);
+    assert.equal(downloadAllowed, available ? false : undefined);
+    assert.equal(result.localVectorUsed, false);
+    assert.equal(result.groups.length, 0);
+  }
+});
+
+test('仅本机查询不会启动冷模型加载', async () => {
+  const runtime = await import('../offline/localEmbeddingRuntime');
+  await assert.rejects(runtime.embedTexts(['本地查询'], { allowRemoteDownload: false }), /尚未载入/);
+  assert.equal(runtime.isLocalEmbeddingModelLoading(), false);
 });
