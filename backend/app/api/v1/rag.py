@@ -61,7 +61,7 @@ def _inline_cache_key(
         scope_hash, collection_name, settings.embedding_provider, settings.qwen_embedding_model,
         settings.rag_rerank_enabled, settings.qwen_rerank_model if settings.rag_rerank_enabled else None,
         settings.rag_rerank_top_n, settings.rag_rerank_score_gap_threshold,
-        settings.rag_min_embedding_score, settings.rag_min_rerank_score,
+        settings.rag_min_embedding_score, settings.rag_min_rerank_score, settings.rag_max_per_doc,
     )
 
 
@@ -284,13 +284,10 @@ def _select_eligible_candidates(
     min_rerank_score: float | None = None,
 ) -> tuple[list[RagCandidate], str | None]:
     if rerank_applied and min_rerank_score is not None:
-        eligible = []
-        for candidate in ranked:
-            if candidate.rerank_score is None:
-                if candidate.embedding_score >= min_score:
-                    eligible.append(candidate)
-            elif candidate.rerank_score >= min_rerank_score:
-                eligible.append(candidate)
+        eligible = [
+            candidate for candidate in ranked
+            if candidate.rerank_score is not None and candidate.rerank_score >= min_rerank_score
+        ]
         return eligible, None if eligible else f"no_candidate_above_min_rerank_score({min_rerank_score:.2f})"
     eligible = [candidate for candidate in ranked if candidate.embedding_score >= min_score]
     note = None if eligible else f"no_candidate_above_min_score({min_score:.2f})"
@@ -439,9 +436,10 @@ async def inline_rag_retrieve(
         )
 
         selected: list[RagCandidate] = []
+        max_per_doc = max(1, int(settings.rag_max_per_doc))
         per_doc_count: dict[str, int] = {}
         for candidate in eligible_candidates:
-            if per_doc_count.get(candidate.doc_id, 0) >= 2 and len(eligible_candidates) > requested_top_k:
+            if per_doc_count.get(candidate.doc_id, 0) >= max_per_doc and len(eligible_candidates) > requested_top_k:
                 continue
             selected.append(candidate)
             per_doc_count[candidate.doc_id] = per_doc_count.get(candidate.doc_id, 0) + 1

@@ -45,8 +45,9 @@ class Settings(BaseSettings):
     qwen_rerank_url: str = "https://dashscope.aliyuncs.com/compatible-api/v1/reranks"
     rag_min_embedding_score: float = 0.2
     rag_rerank_enabled: bool = True
-    rag_rerank_top_n: int = 5
-    rag_min_rerank_score: float = 0.25
+    rag_rerank_top_n: int = 8
+    rag_min_rerank_score: float = 0.40
+    rag_max_per_doc: int = 2
     rag_rerank_score_gap_threshold: float = 0.15
     rag_query_cache_enabled: bool = True
     rag_query_cache_ttl_sec: float = 300.0

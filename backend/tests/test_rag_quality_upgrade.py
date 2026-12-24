@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from app.api.v1 import documents, rag
 from app.api.v1.rag import RagCandidate, _select_eligible_candidates
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.schemas.rag import RagInlineRequest
 from app.services import rerank_service
 from app.services import vectorizer_service
@@ -20,6 +20,14 @@ FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
 class RagQualityUpgradeTest(unittest.TestCase):
+    def test_rag_config_defaults(self):
+        fields = Settings.model_fields
+        self.assertEqual(fields["rag_min_rerank_score"].default, 0.40)
+        self.assertEqual(fields["rag_rerank_top_n"].default, 8)
+        self.assertEqual(fields["rag_max_per_doc"].default, 2)
+        self.assertEqual(fields["rag_min_embedding_score"].default, 0.2)
+        self.assertIs(fields["chroma_use_v2_cosine_collection"].default, False)
+
     def test_build_markdown_chunks_keeps_section_metadata(self):
         markdown = """# 移动端阅读
 
@@ -380,7 +388,8 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
             settings, rag_query_cache_enabled=True, rag_query_cache_ttl_sec=300,
             rag_query_cache_max_entries=256, rag_rerank_enabled=True,
             rag_rerank_score_gap_threshold=0.15, rag_min_embedding_score=0.2,
-            rag_min_rerank_score=0.25, chroma_use_v2_cosine_collection=False,
+            rag_min_rerank_score=0.40, rag_rerank_top_n=8, rag_max_per_doc=2,
+            chroma_use_v2_cosine_collection=False,
             chroma_collection_name="test_legacy", qwen_embedding_model="test_model",
         ))
         self.embed = self.enterContext(patch.object(rag, "embed_texts", return_value=[[1.0, 0.0]]))
@@ -489,15 +498,29 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_rerank_threshold_and_unranked_tail(self):
         self.set_rows([0.01, 0.3, 0.85, 0.95])
-        self.rerank.return_value = [rerank_service.RerankItem(2, 0.9), rerank_service.RerankItem(0, 0.1)]
+        self.rerank.return_value = [rerank_service.RerankItem(2, 0.40), rerank_service.RerankItem(0, 0.1)]
         result = await self.retrieve()
         self.assertTrue(result.trace.rerank_applied)
-        self.assertEqual([(h.doc_id, h.score) for h in result.hits], [("2", 0.9), ("1", 0.7)])
-        self.set_rows([0.1, 0.2])
-        self.rerank.return_value = [rerank_service.RerankItem(i, 0.24) for i in range(2)]
+        self.assertEqual([(h.doc_id, h.score) for h in result.hits], [("2", 0.40)])
+        self.rerank.return_value = [rerank_service.RerankItem(2, 0.3848), rerank_service.RerankItem(0, 0.3)]
         rejected = await self.retrieve("other")
+        self.assertTrue(rejected.trace.rerank_applied)
         self.assertEqual(rejected.hits, [])
-        self.assertEqual(rejected.trace.degraded_note, "no_candidate_above_min_rerank_score(0.25)")
+        self.assertEqual(rejected.trace.degraded_note, "no_candidate_above_min_rerank_score(0.40)")
+
+    async def test_max_per_doc_prefers_distinct_docs(self):
+        settings.rag_max_per_doc = 1
+        settings.rag_rerank_enabled = False
+        self.set_rows([0.1, 0.2, 0.3], [{"doc_id": doc} for doc in ("a", "a", "b")])
+        result = await self.retrieve(top_k=2)
+        self.assertEqual([hit.chunk_id for hit in result.hits], ["chunk-0", "chunk-2"])
+
+    async def test_max_per_doc_backfills_single_doc(self):
+        settings.rag_max_per_doc = 1
+        settings.rag_rerank_enabled = False
+        self.set_rows([0.1, 0.2, 0.3], [{"doc_id": "a"} for _ in range(3)])
+        result = await self.retrieve(top_k=2)
+        self.assertEqual([hit.chunk_id for hit in result.hits], ["chunk-0", "chunk-1"])
 
     async def test_rerank_gate(self):
         self.set_rows([0.7, 0.1])
@@ -543,7 +566,7 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
             ("embedding_provider", "alternate"), ("qwen_rerank_model", "new_rerank"),
             ("rag_rerank_top_n", settings.rag_rerank_top_n + 1), ("rag_min_embedding_score", 0.4),
             ("rag_min_rerank_score", 0.3), ("rag_rerank_score_gap_threshold", 0.2),
-            ("rag_rerank_enabled", False),
+            ("rag_max_per_doc", 1), ("rag_rerank_enabled", False),
         ):
             with self.subTest(field=field), patch.object(settings, field, value):
                 self.assertFalse((await self.retrieve()).trace.cache_hit)
