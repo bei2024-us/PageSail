@@ -1,7 +1,7 @@
 """WA-Q4 多租户隔离纵深防御：租户作用域 Supabase 客户端。
 
 在"业务代码手写 `.eq(device_uuid)`"之外加一层**结构性**纵深防御：所有对租户表
-（documents / mind_sync_archives / document_podcasts / pending_object_deletions / background_jobs，均含 `device_uuid` 列）的查询
+（见下方 TENANT_TABLES，均含 `device_uuid` 列）的查询
 都强制绑定当前设备——select / update / delete 自动追加 `device_uuid` 过滤，
 insert / upsert 自动注入 `device_uuid`。业务层只需把 `get_supabase_client()` 包一层
 `scoped_client(client, device_uuid)`，即便漏写 `.eq("device_uuid", ...)` 也不会跨租户读到/写到别人的数据。
@@ -23,7 +23,7 @@ insert / upsert 自动注入 `device_uuid`。业务层只需把 `get_supabase_cl
 
 from __future__ import annotations
 
-# 含 device_uuid 列、必须按设备隔离的租户表（与 migrations 001/002/005/011/012 对齐）。
+# 含 device_uuid 列、必须按设备隔离的租户表（与 migrations 001/002/005/011/012/018/019 对齐）。
 TENANT_TABLES = frozenset(
     {
         "documents",
@@ -31,6 +31,11 @@ TENANT_TABLES = frozenset(
         "document_podcasts",
         "pending_object_deletions",
         "background_jobs",
+        "document_study_guides",
+        "document_translations",
+        "handwritten_index_cards",
+        "learning_memories",
+        "memory_links",
     }
 )
 

@@ -168,8 +168,15 @@ class ScopedClientIsolationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             scoped_client(_FakeDB(), "   ")
 
+    def test_learning_memories_injects_and_filters_device(self):
+        db = _FakeDB({"learning_memories": [{"id": "other", "device_uuid": _DEV_B}]})
+        client = scoped_client(db, _DEV_A)
+        client.table("learning_memories").insert({"id": "mine", "memory_type": "note"}).execute()
+        rows = client.table("learning_memories").select("*").execute().data
+        self.assertEqual(rows, [{"id": "mine", "memory_type": "note", "device_uuid": _DEV_A}])
+
     def test_tenant_tables_align_with_device_scoped_schema(self):
-        # 与 migrations 001/002/005/011/012 中含 device_uuid 的表对齐。
+        # 与 migrations 001/002/005/011/012/018/019 中含 device_uuid 的表对齐。
         self.assertEqual(
             set(TENANT_TABLES),
             {
@@ -178,6 +185,11 @@ class ScopedClientIsolationTest(unittest.TestCase):
                 "document_podcasts",
                 "pending_object_deletions",
                 "background_jobs",
+                "document_study_guides",
+                "document_translations",
+                "handwritten_index_cards",
+                "learning_memories",
+                "memory_links",
             },
         )
 
