@@ -14,6 +14,7 @@ from openai import APITimeoutError, OpenAI
 
 from app.core.byok import ByokLlmConfig
 from app.core.config import settings
+from app.services.academic_source_service import fetch_academic_source_markdown
 from app.services.byok_llm_client import complete_text
 from app.core.security import fetch_public_text, parse_allowed_hosts
 
@@ -173,7 +174,13 @@ def _fetch_direct_markdown(url: str) -> str:
 
 
 def fetch_clean_markdown(url: str) -> str:
-    """Fetch cleaned markdown from Jina Reader."""
+    return fetch_clean_markdown_with_source(url)[0]
+
+
+def fetch_clean_markdown_with_source(url: str) -> tuple[str, str]:
+    native = fetch_academic_source_markdown(url)
+    if native is not None:
+        return native
     jina_url = f"https://r.jina.ai/http://{quote(url, safe=':/?&=%#.-_~')}"
     headers: dict[str, str] = {}
 
@@ -187,10 +194,10 @@ def fetch_clean_markdown(url: str) -> str:
             timeout=httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0),
         )
         response.raise_for_status()
-        return response.text
+        return response.text, "web"
     except Exception as exc:
         logger.warning("Jina Reader failed, falling back to direct HTML fetch: url=%s error=%s", url, exc)
-        return _fetch_direct_markdown(url)
+        return _fetch_direct_markdown(url), "web"
 
 
 def summarize_with_qwen(markdown_text: str, *, byok_config: ByokLlmConfig | None = None) -> str:

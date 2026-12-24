@@ -1,0 +1,152 @@
+"""Optional native sources for link imports."""
+
+from dataclasses import dataclass
+from html.parser import HTMLParser
+import re
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+
+from app.core.config import settings
+from app.core.security import fetch_public_text, parse_allowed_hosts
+
+
+@dataclass(frozen=True)
+class AcademicSourceMatch:
+    source_kind: Literal["arxiv_html", "github_readme"]
+    canonical_url: str
+    fetch_url: str
+    paper_id: str | None = None
+
+
+def detect_academic_source(url: str) -> AcademicSourceMatch | None:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or parts.username is not None:
+        return None
+    path = parts.path.removesuffix("/")
+    if parts.hostname in {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}:
+        if path.startswith("/pdf/"):
+            path = path.removesuffix(".pdf")
+        match = re.fullmatch(r"/(?:abs|pdf|html)/((?:[0-9]{4}\.[0-9]{4,5}|[a-zA-Z][\w.-]*/[0-9]{7})(?:v[0-9]+)?)", path)
+        if match:
+            paper_id = match[1]
+            return AcademicSourceMatch("arxiv_html", f"https://arxiv.org/abs/{paper_id}",
+                                       f"https://arxiv.org/html/{paper_id}", paper_id)
+    if parts.hostname == "github.com":
+        match = re.fullmatch(r"/([\w-]+)/([\w.-]+)(?:/blob/([\w.-]+)/README\.md)?", path, re.I | re.ASCII)
+        if match and not {".", ".."}.intersection(match.groups()):
+            owner, repo, ref = match.groups()
+            return AcademicSourceMatch("github_readme", f"https://github.com/{owner}/{repo}",
+                                       f"https://raw.githubusercontent.com/{owner}/{repo}/{ref or 'HEAD'}/README.md")
+    return None
+
+
+_SKIP = {"head", "nav", "header", "footer", "script", "style", "noscript", "svg"}
+_VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+_HEADINGS = {"h1", "h2", "h3", "h4"}
+
+
+class _ArxivParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.parts = []
+        self.regions = {}
+        self.tex = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _VOID:
+            if tag == "br" and "skip" not in self.stack and "math" not in self.stack:
+                self.parts.append("\n")
+            return
+        attr = dict(attrs)
+        classes = (attr.get("class") or "").split()
+        if "skip" in self.stack or tag in _SKIP or attr.get("id") == "bib" or "ltx_bibliography" in classes:
+            self.stack.append("skip")
+            return
+        if tag in ("article", "main"):
+            self.regions[tag] = [len(self.parts), None]
+        if tag == "annotation" and attr.get("encoding") == "application/x-tex":
+            tag = "tex"
+        if tag == "math":
+            self.tex = []
+            self.display = attr.get("display") == "block" or "equation" in self.stack
+        elif {"ltx_equation", "ltx_eqn_table"}.intersection(classes):
+            tag = "equation"
+        self.stack.append(tag)
+        if "math" in self.stack:
+            return
+        if tag in _HEADINGS:
+            self.parts.append("\n\n" + "#" * int(tag[1]) + " ")
+        elif tag == "li":
+            self.parts.append("\n- ")
+        elif tag == "p" and "li" not in self.stack and "tr" not in self.stack:
+            self.parts.append("\n\n")
+
+    def handle_data(self, data):
+        if "skip" in self.stack:
+            return
+        if "math" in self.stack:
+            if "tex" in self.stack:
+                self.tex.append(data)
+        else:
+            self.parts.append(re.sub(r"\s+", " ", data))
+
+    def handle_endtag(self, tag):
+        if not self.stack or tag in _VOID:
+            return
+        kind = self.stack.pop()
+        if kind == "skip" or "math" in self.stack:
+            return
+        if kind == "math":
+            tex = "".join(self.tex).strip()
+            if tex:
+                self.parts.append(f"\n\n$$\n{tex}\n$$\n\n" if self.display else f"${tex}$")
+        elif kind in ("article", "main"):
+            self.regions[kind][1] = len(self.parts)
+        elif kind == "p" and "li" not in self.stack and "tr" not in self.stack:
+            self.parts.append("\n\n")
+        elif kind in _HEADINGS or kind in ("ul", "ol", "table", "div", "section"):
+            self.parts.append("\n\n")
+        elif kind in ("td", "th") and "equation" not in self.stack:
+            self.parts.append(" | ")
+        elif kind == "tr":
+            if self.parts and self.parts[-1] == " | ":
+                self.parts.pop()
+            self.parts.append("\n")
+
+
+def parse_arxiv_html_to_markdown(html: str, *, fallback_title: str = "") -> str:
+    parser = _ArxivParser()
+    parser.feed(html)
+    parser.close()
+    start, end = parser.regions.get("article", parser.regions.get("main", (0, None)))
+    text = "".join(parser.parts[start:end])
+    text = re.sub(r" *\n *", "\n", text).strip()
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    if fallback_title and not text.startswith("# "):
+        text = f"# {fallback_title}\n\n{text}".strip()
+    return text
+
+
+def fetch_academic_source_markdown(url: str) -> tuple[str, str] | None:
+    match = detect_academic_source(url)
+    if not match:
+        return None
+    try:
+        text = fetch_public_text(
+            match.fetch_url, max_bytes=settings.link_import_max_response_bytes,
+            allowed_hosts=parse_allowed_hosts(settings.outbound_http_allowed_hosts),
+            timeout=httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0),
+        )
+        if match.source_kind == "arxiv_html":
+            text = parse_arxiv_html_to_markdown(text)
+        if len("".join(text.split())) >= 200:
+            return text, match.source_kind
+    except Exception:
+        return None
+    return None

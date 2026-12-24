@@ -262,11 +262,33 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   }));
   const [isExtractingLink, setIsExtractingLink] = useState(false);
   const [autoExplore, setAutoExplore] = useState(false);
+  const [importPurpose, setImportPurpose] = useState<'study' | 'record'>('study');
   const explorationOption = (
-    <label className="mx-5 my-2 flex items-center gap-2 text-xs">
-      <input type="checkbox" checked={autoExplore} onChange={e => setAutoExplore(e.target.checked)} />
-      保存后让 AI 提供探索方向（摘录发至云端）
-    </label>
+    <div className="mx-5 my-2 space-y-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="opacity-70">导入用途：</span>
+        {(['study', 'record'] as const).map((purpose) => (
+          <button
+            key={purpose}
+            type="button"
+            aria-pressed={importPurpose === purpose}
+            onClick={() => setImportPurpose(purpose)}
+            className={cn(
+              'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+              importPurpose === purpose
+                ? 'border-[#6B46C1]/50 bg-[#6B46C1]/12 text-[#6B46C1]'
+                : 'border-black/10 opacity-70 hover:opacity-100',
+            )}
+          >
+            {purpose === 'study' ? '学习主材料' : '参考记录'}
+          </button>
+        ))}
+      </div>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={autoExplore} onChange={e => setAutoExplore(e.target.checked)} />
+        保存后让 AI 提供探索方向（摘录发至云端）
+      </label>
+    </div>
   );
   const [linkUrl, setLinkUrl] = useState('');
   const [linkErrorMessage, setLinkErrorMessage] = useState<string | null>(null);
@@ -1780,7 +1802,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     setSelectedFile(initialState);
 
     try {
-      const response = await uploadDocument(file);
+      const response = await uploadDocument(file, undefined, importPurpose);
       setSelectedFile({
         file,
         name: response.source_file_name || file.name,
@@ -1900,6 +1922,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       const response = await createDocument({
         title: deriveTextDocumentTitle(normalized),
         raw_content: normalized,
+        document_purpose: importPurpose,
       });
       void syncDocumentVectorsThenBackfill([response.doc_id]);
       setFabPanel(null);
@@ -2028,7 +2051,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         return;
       }
 
-      const response = await importLinkDocument({ url: normalized });
+      const response = await importLinkDocument({ url: normalized, document_purpose: importPurpose });
       void syncDocumentVectorsThenBackfill([response.doc_id]);
       setFabPanel(null);
       setLinkUrl('');

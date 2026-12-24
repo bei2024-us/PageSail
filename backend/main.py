@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.v1.study_guides import router as study_guides_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.handwritten_cards import router as handwritten_cards_router
 from app.api.v1.insight_tree import router as insight_tree_router
@@ -53,6 +54,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(documents_router)
+app.include_router(study_guides_router)
 app.include_router(handwritten_cards_router)
 app.include_router(mind_sync_router)
 app.include_router(rag_router)

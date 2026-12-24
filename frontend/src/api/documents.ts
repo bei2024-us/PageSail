@@ -11,6 +11,7 @@ import type {
 export type CreateDocumentPayload = {
   title: string;
   raw_content: string;
+  document_purpose?: 'study' | 'record' | null;
 };
 
 export type CreateDocumentResponse = {
@@ -96,9 +97,16 @@ export const updateDocumentTitle = (docId: string, title: string) =>
     body: JSON.stringify({ title }),
   });
 
-export const uploadDocument = async (file: File, queueTaskId?: string): Promise<UploadDocumentResponse> => {
+export const uploadDocument = async (
+  file: File,
+  queueTaskId?: string,
+  documentPurpose?: 'study' | 'record' | null,
+): Promise<UploadDocumentResponse> => {
   const formData = new FormData();
   formData.append('file', file);
+  if (documentPurpose) {
+    formData.append('document_purpose', documentPurpose);
+  }
   const fingerprint = `${file.name}:${file.size}:${file.lastModified}`;
   return withPersistentIdempotency('file', fingerprint, (key) =>
     apiFetch<UploadDocumentResponse>('/api/v1/documents/upload', {

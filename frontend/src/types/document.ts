@@ -43,6 +43,7 @@ export type DocumentItem = {
   indexability_level?: 'recommended' | 'caution' | 'blocked' | null;
   indexability_override?: boolean;
   indexability_reason?: string | null;
+  document_purpose?: 'study' | 'record' | null;
 };
 
 export type UploadDocumentResponse = {
@@ -56,6 +57,7 @@ export type UploadDocumentResponse = {
 
 export type ImportLinkDocumentPayload = {
   url: string;
+  document_purpose?: 'study' | 'record' | null;
 };
 
 export type ImportLinkDocumentResponse = {
