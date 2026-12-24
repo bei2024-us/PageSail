@@ -199,3 +199,23 @@ def test_stream_meta(endpoint, store):
     assert meta == dict(used_rag=True, degraded_note=None, byok_used=False, llm_protocol=None,
                         free_quota_remaining=2, resolved_scope='folder', resolved_tier='tier3_rcs',
                         rcs_screened_count=1)
+
+
+@pytest.mark.parametrize('scope,doc', [('document', CURRENT), ('folder', A)])
+@pytest.mark.parametrize('outside', [False, True])
+def test_question_time_retrieval(store, scope, doc, outside):
+    ready = dict(device_uuid=DEVICE, rag_status='ready', doc_id=doc)
+    get = store.lookup.return_value.get
+    get.side_effect = None
+    get.return_value = dict(
+        ids=['wrong', 'foreign', 'pending', 'noise', 'right'],
+        documents=['缓存'] * 3 + ['天气', '缓存策略'],
+        metadatas=[dict(ready, doc_id=B), dict(ready, device_uuid='other'), dict(ready, rag_status='pending'),
+                   ready, dict(ready, page_index=0, stable_paragraph_id='abc', section_title='章节', content_type='text')],
+    )
+    ctx = build([store.hit(B)] if outside else [], qa_scope=scope, scope_doc_ids=[doc], qa_tier='tier3_rcs')
+    get.assert_called_once_with(where={'$and': [{'device_uuid': DEVICE}, {'doc_id': {'$in': [doc]}}]},
+                                include=['documents', 'metadatas'])
+    assert ctx.used_rag and ctx.rcs_screened_count == 1
+    source, = ctx.sources[1:]
+    assert (source.doc_id, source.snippet, source.page_index, source.anchor_id) == (doc, '缓存策略', 0, 'abc')

@@ -98,22 +98,32 @@ def complete_text(
 
 
 def _deltas(response: httpx.Response, protocol: str) -> Iterator[str]:
+    completed = False
     for line in response.iter_lines():
         if not line.startswith("data:"):
             continue
         data = line[5:].strip()
         if data == "[DONE]":
-            return
+            if protocol in ("openai_chat", "openai_responses"):
+                completed = True
+                break
+            continue
         if not data:
             continue
         event = json.loads(data)
         kind = event.get("type")
         if kind in ("error", "response.failed", "response.error") or event.get("error"):
             raise ByokUpstreamError()
-        if kind in ("response.completed", "message_stop"):
-            return
+        if ((protocol == "openai_responses" and kind == "response.completed")
+                or (protocol == "anthropic_messages" and kind == "message_stop")):
+            completed = True
+            break
         if protocol == "openai_chat" and event.get("choices"):
-            text = event["choices"][0].get("delta", {}).get("content")
+            choice = event["choices"][0]
+            reason = choice.get("finish_reason")
+            if isinstance(reason, str) and reason.strip():
+                completed = True
+            text = (choice.get("delta") or {}).get("content")
         elif protocol == "openai_responses" and kind == "response.output_text.delta":
             text = event["delta"]
         elif protocol == "anthropic_messages" and kind == "content_block_delta":
@@ -125,6 +135,8 @@ def _deltas(response: httpx.Response, protocol: str) -> Iterator[str]:
             if not isinstance(text, str):
                 raise ByokUpstreamError()
             yield text
+    if not completed:
+        raise ByokUpstreamError("byok_stream_truncated", "模型输出中途中断，请重试")
 
 
 def stream_text_completion(

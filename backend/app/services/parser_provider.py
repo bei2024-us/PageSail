@@ -29,6 +29,9 @@ class ParsedDocumentResult:
     markdown_text: str
     block_anchors: list[ParsedBlockAnchor]
     image_assets: list[dict] = field(default_factory=list)
+    provider_task_id: str | None = None
+    provider_batch_id: str | None = None
+    raw_task_result: object | None = None
 
 
 class DocumentParserProvider(Protocol):
@@ -50,10 +53,12 @@ class MinerUParserProvider:
     def is_available(self) -> bool:
         return bool(settings.mineru_api_key.strip())
 
-    def parse(self, source: str | Path, *, data_id: str | None = None) -> ParsedDocumentResult:
-        task = mineru_parser_service.parse_document(source, data_id=data_id)
-        result = ParsedDocumentResult(self.name, self.name, None, task.markdown, [])
-        if task.full_zip_url:
+    def parse(self, source: str | Path, *, data_id: str | None = None, parse_fn=None) -> ParsedDocumentResult:
+        task = (parse_fn or mineru_parser_service.parse_document)(source, data_id=data_id)
+        result = ParsedDocumentResult(self.name, self.name, None, task.markdown, [],
+                                      provider_task_id=task.task_id, provider_batch_id=task.batch_id,
+                                      raw_task_result=task)
+        if getattr(task, "full_zip_url", None):
             try:
                 inspection = mineru_image_service.inspect_image_assets_from_task_result(task)
             except Exception:
@@ -73,7 +78,8 @@ class PaddleOCRParserProvider:
     def parse(self, source: str | Path, *, data_id: str | None = None) -> ParsedDocumentResult:
         task = paddleocr_parser_service.parse_document_with_paddleocr(source, data_id=data_id)
         return ParsedDocumentResult(self.name, self.name, None, task.markdown_text,
-                                    [_anchor(self.name, block) for block in task.block_anchors])
+                                    [_anchor(self.name, block) for block in task.block_anchors],
+                                    provider_task_id=task.job_id)
 
 
 def resolve_parser_provider(
@@ -92,11 +98,14 @@ def resolve_parser_provider(
 
 def parse_with_provider(
     source: str | Path, *, preferred: str | None = None, is_scanned_or_image: bool = False,
-    data_id: str | None = None,
+    data_id: str | None = None, mineru_parse_fn=None,
 ) -> ParsedDocumentResult:
     requested = (preferred or settings.document_parser_provider).strip().lower()
     provider, reason = resolve_parser_provider(requested, is_scanned_or_image=is_scanned_or_image)
-    result = provider.parse(source, data_id=data_id)
+    if isinstance(provider, MinerUParserProvider):
+        result = provider.parse(source, data_id=data_id, parse_fn=mineru_parse_fn)
+    else:
+        result = provider.parse(source, data_id=data_id)
     result.requested_provider = requested
     result.fallback_reason = reason
     return result

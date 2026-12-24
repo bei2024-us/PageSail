@@ -1387,6 +1387,12 @@ export default function Reader({
   const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
   const effectiveOpenMode: OpenMode = 'library';
   const effectiveReadingMode = resolveEffectiveReadingMode(readingModePref, effectiveOpenMode);
+  const effectiveOpenModeRef = useRef<OpenMode>(effectiveOpenMode);
+  const effectiveReadingModeRef = useRef<ReadingMode>(effectiveReadingMode);
+  useEffect(() => {
+    effectiveOpenModeRef.current = effectiveOpenMode;
+    effectiveReadingModeRef.current = effectiveReadingMode;
+  }, [effectiveOpenMode, effectiveReadingMode]);
   const readerFiling = useMemo<Filing>(() => {
     try {
       return loadFiling(`pagesail.folders.v1:${getOrCreateDeviceUUID()}`, { folders: [], locations: {} });
@@ -2507,8 +2513,8 @@ export default function Reader({
         let displayState: ReaderRagDisplayState | null = null;
         try {
           const isOnline = !(typeof navigator !== 'undefined' && navigator.onLine === false);
-          const openMode: OpenMode = effectiveOpenMode;
-          const readingMode: ReadingMode = effectiveReadingMode;
+          const openMode: OpenMode = effectiveOpenModeRef.current;
+          const readingMode: ReadingMode = effectiveReadingModeRef.current;
           const skyCacheKey =
             readingMode === 'sky'
               ? buildSkyModeCacheKey({
@@ -2883,6 +2889,20 @@ export default function Reader({
       }
     };
   }, [currentReadingDocumentId, readingBlocks.length, readingParagraphIds, readingTextByParagraphId, renderedBlockLimit]);
+
+  useEffect(() => {
+    // Switching between immersive and sky mode must cancel in-flight triggers and re-evaluate immediately.
+    ragCloudAbortControllerRef.current?.abort();
+    ragCloudAbortControllerRef.current = null;
+    const reset = resetReaderRagTrigger(ragTriggerStateRef.current);
+    ragTriggerStateRef.current = reset.state;
+    if (reset.timerToClear !== null) {
+      window.clearTimeout(reset.timerToClear);
+    }
+    if (effectiveReadingMode === 'immersive') {
+      setRagLoading(false);
+    }
+  }, [effectiveReadingMode, effectiveOpenMode]);
 
   useEffect(() => {
     setQaQuestion('');
@@ -3618,6 +3638,30 @@ export default function Reader({
       readerFiling,
     );
     const maxHitsToSend = qaTier === 'tier3_rcs' || (qaTier === 'auto' && qaScope !== 'selection' && qaScope !== 'document') ? 6 : 3;
+    const scopedHitsForQuestion = (() => {
+      if (qaScope === 'selection' || qaTier === 'tier1_selection') {
+        return [];
+      }
+      if (qaScope === 'document') {
+        return retrieveCurrentDocumentRagHits(question, {
+          docId: currentReadingDocument.id,
+          activeParagraphId: qaParagraphId,
+          topK: maxHitsToSend,
+          paragraphs: readingParagraphIds.map((id) => ({
+            id,
+            text: readingTextByParagraphId.get(id) || '',
+          })),
+        });
+      }
+      if (qaScope === 'folder') {
+        return retrieveLocalRagHits(question, {
+          topK: maxHitsToSend,
+          scopeDocIds: activeFolderScope.docIds,
+        });
+      }
+      const libraryHits = retrieveLocalRagHits(question, { topK: maxHitsToSend });
+      return libraryHits.length > 0 ? libraryHits : qaRagContext.hits;
+    })();
     try {
       const payload = {
         question,
@@ -3625,7 +3669,7 @@ export default function Reader({
         current_paragraph_id: qaParagraphId,
         current_paragraph_text: qaRagContext.paragraphPreview.slice(0, 900),
         neighbor_paragraphs: neighborParagraphs.map((item) => item.slice(0, 260)),
-        rag_hits: qaRagContext.hits.slice(0, maxHitsToSend).map((hit) => ({
+        rag_hits: scopedHitsForQuestion.slice(0, maxHitsToSend).map((hit) => ({
           doc_id: hit.doc_id,
           content: hit.content,
           score: hit.score,

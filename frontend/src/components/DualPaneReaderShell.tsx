@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Columns2, FileText, Loader2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Columns2, FileText, Loader2, RefreshCw, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { fetchDocumentSourceUrl } from '../api/documentSource';
 import type { LocalPdfSource } from '../lib/localPdfSession';
@@ -88,21 +88,27 @@ export function DualPaneReaderShell({
   const [source, setSource] = useState<LocalPdfSource | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [retryToken, setRetryToken] = useState(0);
+  const loadedDocIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    loadedDocIdRef.current = null;
     setSource(null);
     setError('');
     setLoading(false);
   }, [docId]);
 
   useEffect(() => {
-    if (layoutMode === 'markdown' || source || loading) return;
+    if (layoutMode === 'markdown' || !docId) return;
+    if (loadedDocIdRef.current === docId) return;
+
     let active = true;
     setLoading(true);
     setError('');
     void fetchDocumentSourceUrl(docId)
       .then((res) => {
         if (!active) return;
+        loadedDocIdRef.current = docId;
         setSource({ url: res.signed_url });
       })
       .catch(() => {
@@ -115,7 +121,14 @@ export function DualPaneReaderShell({
     return () => {
       active = false;
     };
-  }, [docId, layoutMode, source, loading]);
+  }, [docId, layoutMode, retryToken]);
+
+  const handleRetry = useCallback(() => {
+    loadedDocIdRef.current = null;
+    setSource(null);
+    setError('');
+    setRetryToken((n) => n + 1);
+  }, []);
 
   if (layoutMode === 'markdown') {
     return <>{children}</>;
@@ -154,8 +167,23 @@ export function DualPaneReaderShell({
             正在获取原件短期签名地址…
           </div>
         ) : error ? (
-          <p className="p-4 text-xs text-amber-600 dark:text-amber-300">{error}</p>
-        ) : (
+          <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-3 p-6 text-center text-xs">
+            <p className="max-w-xs text-amber-600 dark:text-amber-300">{error}</p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-medium transition-colors',
+                isDarkMode
+                  ? 'border-white/20 bg-white/5 text-gray-100 hover:bg-white/10'
+                  : 'border-black/15 bg-white text-gray-800 hover:bg-black/5',
+              )}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              重试加载原页
+            </button>
+          </div>
+        ) : source ? (
           <LocalPdfViewer
             source={source}
             fileName={fileName}
@@ -163,7 +191,7 @@ export function DualPaneReaderShell({
             dark={isDarkMode}
             className="h-full"
           />
-        )}
+        ) : null}
       </div>
     </div>
   );

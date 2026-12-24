@@ -300,3 +300,22 @@ def test_summary_preserves_prompt(upstream):
     assert parser_service.summarize_with_qwen(markdown, byok_config=config) == "摘要"
     messages = parser_service._build_summary_messages(parser_service.clean_markdown_for_summary(markdown), max_chars=4500)
     check_request(upstream.call_args.args[0], CHAT, messages[0]["content"], messages[1]["content"], 120, 0.2)
+
+
+@pytest.mark.parametrize('protocol', [CHAT, RESPONSES, ANTHROPIC])
+def test_truncated_stream(client, upstream, protocol):
+    partial = delta(protocol, 'partial')
+    with pytest.raises(gateway.ByokUpstreamError) as exc:
+        list(gateway._deltas(sse(partial), protocol))
+    assert exc.value.error_code == 'byok_stream_truncated'
+    upstream.return_value = sse(partial)
+    stream = events(client.post(STREAM, headers={**HEADERS, 'X-LLM-Protocol': protocol}, json=PAYLOAD))
+    assert [kind for kind, _ in stream] == ['meta', 'delta', 'error']
+    assert stream[-1][1]['code'] == 'byok_stream_truncated'
+
+
+def test_alternate_stream_terminators():
+    assert list(gateway._deltas(sse(delta(CHAT, 'ok'), {'choices': [{'finish_reason': 'stop'}]}), CHAT)) == ['ok']
+    assert list(gateway._deltas(sse(delta(RESPONSES, 'ok'), '[DONE]'), RESPONSES)) == ['ok']
+    with pytest.raises(gateway.ByokUpstreamError):
+        list(gateway._deltas(sse('[DONE]'), ANTHROPIC))
