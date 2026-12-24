@@ -1,3 +1,9 @@
+import io
+import json
+from collections import Counter
+from contextlib import redirect_stdout
+from dataclasses import replace
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
@@ -220,6 +226,212 @@ class EvalRagScriptTest(unittest.TestCase):
 
         self.assertNotIn("天花板集", text)
         self.assertIn("+10.0%", text)
+
+
+class GoldenEvalTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.path = eval_rag.DEFAULT_CASES_PATH.with_name("golden_eval_cases.json")
+        cls.fixture = eval_rag.load_fixture(cls.path)
+        cls.directory = cls.path.parent / cls.fixture.docs_dir
+        cls.b01 = next(c for c in cls.fixture.cases if c.id == "golden-b01-peft-en-to-zh")
+        cls.negative = next(c for c in cls.fixture.cases if c.should_abstain)
+
+    def test_original_corpus_and_labels(self):
+        verified = eval_rag.validate_fixture_docs(self.fixture, self.path)
+        docs = json.loads((self.directory / "manifest.json").read_text())["docs"]
+        self.assertEqual(len(docs), 8)
+        self.assertEqual({d["filename"] for d in docs}, {p.name for p in self.directory.glob("*.md")})
+        texts = {}
+        for doc in docs:
+            path = self.directory / doc["filename"]
+            self.assertGreaterEqual(path.stat().st_size, 5 * 1024)
+            text = path.read_text().casefold()
+            texts[doc["doc_id"]] = text
+            self.assertTrue(doc["anchors"])
+            for anchor in doc["anchors"]:
+                self.assertIn(anchor.casefold(), text)
+        self.assertEqual(verified["docs_verified"], 8)
+        self.assertGreaterEqual(verified["total_corpus_bytes"], 65 * 1024)
+        self.assertEqual(verified["total_corpus_bytes"], sum(p.stat().st_size for p in self.directory.glob("*.md")))
+        self.assertNotIn("peft", texts["golden-zh-peft-lecture"])
+        self.assertNotRegex(texts["golden-transcript-lecture"], r"(?m)^#")
+        self.assertEqual(self.fixture.version, 2)
+        self.assertEqual(len(self.fixture.cases), 30)
+        self.assertEqual(Counter(c.category for c in self.fixture.cases), {
+            "cross_lingual": 7, "synonym_paraphrase": 6, "formula_table_code": 6,
+            "distractor_discrimination": 5, "negative_abstention": 6,
+        })
+        self.assertEqual(len(self.fixture.confirmed_terms), 6)
+        for term in self.fixture.confirmed_terms:
+            self.assertIn(f"{term.left} = {term.right}".casefold(), texts[term.source_doc_id])
+        for c in self.fixture.cases:
+            with self.subTest(case=c.id):
+                entries = dict(c.entry_queries)
+                self.assertEqual(set(entries), {"shelf_term", "shelf_natural", "reader_context"})
+                self.assertTrue(all(q.strip() for q in entries.values()))
+                self.assertEqual(c.should_abstain, c.category == "negative_abstention")
+                for field in (c.expected_doc_ids, c.expected_anchors, c.required_fact_phrases, c.evidence_keywords):
+                    self.assertEqual(bool(field), not c.should_abstain)
+                if c.category == "distractor_discrimination":
+                    self.assertTrue(c.forbidden_doc_ids)
+                for phrase in c.expected_anchors + c.required_fact_phrases:
+                    self.assertTrue(any(phrase.casefold() in texts[key] for key in c.expected_doc_ids))
+                for key in c.forbidden_doc_ids:
+                    for fact in c.required_fact_phrases:
+                        self.assertNotIn(fact.casefold(), texts[key])
+
+    def test_invalid_corpus_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = replace(self.fixture, docs_dir=".", confirmed_terms=(), cases=(self.b01,))
+            doc = dict(doc_id=self.b01.expected_doc_ids[0], filename="sample.md", anchors=["Title"])
+            def check():
+                return eval_rag.validate_fixture_docs(fixture, root / "cases.json")
+
+            with self.assertRaises(ValueError):
+                check()
+            (root / "manifest.json").write_text(json.dumps({"docs": [doc]}))
+            with self.assertRaises(ValueError):
+                check()
+            body = " ".join(self.b01.expected_anchors + self.b01.required_fact_phrases)
+            for bad in ("  ", body, "Title " + self.b01.expected_anchors[0], "Title " + " ".join(self.b01.required_fact_phrases)):
+                (root / "sample.md").write_text(bad)
+                with self.assertRaises(ValueError):
+                    check()
+            (root / "sample.md").write_text("Title " + body)
+            self.assertEqual(check()["docs_verified"], 1)
+            fixture = replace(fixture, cases=(replace(self.b01, expected_doc_ids=("other",)),))
+            with self.assertRaises(ValueError):
+                check()
+
+    def test_target_only_and_forbidden(self):
+        case = replace(self.b01, forbidden_doc_ids=("bad",))
+        first, second = case.required_fact_phrases
+        target = {"doc_id": case.expected_doc_ids[0], "content": first}
+        other = {"doc_id": "bad", "content": second, "heading": case.expected_anchors[0]}
+        leak = eval_rag.evaluate_response(case, {"hits": [target, other]})
+        self.assertTrue(leak.recall_hit)
+        self.assertFalse(leak.anchor_hit)
+        self.assertFalse(leak.fact_hit)
+        self.assertEqual(leak.matched_fact_phrases, (first,))
+        self.assertFalse(leak.strict_pass)
+        good = dict(other, doc_id=target["doc_id"])
+        passed = eval_rag.evaluate_response(case, {"hits": [target, good]})
+        self.assertTrue(passed.anchor_hit and passed.fact_hit and passed.strict_pass)
+        blocked = eval_rag.evaluate_response(case, {"hits": [target, good, other]})
+        self.assertTrue(blocked.forbidden_hit and blocked.fact_hit)
+        self.assertFalse(blocked.strict_pass)
+
+    def test_same_document_wrong_passage_cannot_pass_on_substring(self):
+        case = next(c for c in self.fixture.cases if c.id == "golden-revocable")
+        hit = {"doc_id": case.expected_doc_ids[0], "content": "旧版练习合同写的是不可撤销的长期授权"}
+        row = eval_rag.evaluate_response(case, {"hits": [hit]})
+        self.assertTrue(row.evidence_hit)
+        self.assertFalse(row.strict_pass)
+
+    @patch.object(eval_rag, "call_inline_rag_with_testclient", return_value={"error": "unavailable"})
+    def test_missing_hits_is_not_a_successful_abstention(self, call):
+        rows = eval_rag.run_evaluation((self.negative,), device_uuid="test", api_base_url=None, timeout=1)
+        self.assertFalse(rows[0].ok)
+        self.assertIsNone(rows[0].abstention_pass)
+        self.assertIsNone(eval_rag.compute_metrics(rows)["false_positive_rate"])
+
+    def test_anchor_fields_and_id_boundaries(self):
+        case = replace(self.b01, expected_anchors=("P-1",), required_fact_phrases=("Fact",))
+        hit = dict(doc_id=case.expected_doc_ids[0], content="a FACT", chunk_id="p-10")
+        self.assertFalse(eval_rag.evaluate_response(case, {"hits": [hit]}).strict_pass)
+        for key in ("chunk_id", "anchor_id", "stable_paragraph_id", "parent_chunk_id", "section_title", "heading", "content"):
+            value = "title > p-1 fact" if key in ("content", "heading", "section_title") else "p-1"
+            self.assertTrue(eval_rag.evaluate_response(case, {"hits": [{**hit, key: value}]}).strict_pass, key)
+
+    def test_rank_and_mrr_include_misses_not_errors_or_negatives(self):
+        hit = eval_rag.evaluate_response(self.b01, {"hits": [{}, {"doc_id": self.b01.expected_doc_ids[0]}]})
+        miss = eval_rag.evaluate_response(self.b01, {"hits": []})
+        self.assertEqual(hit.top_hit_rank, 2)
+        self.assertIsNone(miss.top_hit_rank)
+        metrics = eval_rag.compute_metrics((hit, miss, eval_rag.build_error_result(self.b01, "offline"),
+                                            eval_rag.evaluate_response(self.negative, {"hits": []})))
+        self.assertEqual(metrics["mrr"], 0.25)
+        self.assertEqual(metrics["strict_evaluable"], 3)
+        self.assertEqual(metrics["strict_pass_rate"], 0.3333)
+        self.assertEqual(metrics["by_category"]["cross_lingual"]["fact_evaluable"], 2)
+        self.assertEqual(metrics["anchor_hit_at_k"], 0)
+
+    def test_abstention_and_false_positives(self):
+        ok = eval_rag.evaluate_response(self.negative, {
+            "hits": [], "trace": {"candidate_count": 0, "returned_count": 0, "latency_ms": 2000},
+        }, thresholds=eval_rag.TraceThresholds())
+        self.assertTrue(ok.strict_pass and ok.abstention_pass)
+        self.assertEqual(ok.trace_warnings, ("latency_ms 2000 > 1500",))
+        bad = eval_rag.evaluate_response(self.negative, {"hits": [{"doc_id": "a"}, {"doc_id": "b"}]})
+        self.assertFalse(bad.strict_pass)
+        self.assertFalse(bad.abstention_pass)
+        metrics = eval_rag.compute_metrics((ok, bad, eval_rag.build_error_result(self.negative, "timeout")))
+        self.assertEqual(metrics["false_positive_count"], 1)
+        self.assertEqual(metrics["false_positive_rate"], 0.5)
+        self.assertEqual(metrics["abstention_rate"], 0.5)
+        self.assertIsNone(metrics["mrr"])
+
+    def test_entry_queries_and_literal_terms(self):
+        terms = self.fixture.confirmed_terms
+        self.assertEqual(self.b01.query, "PEFT")
+        for entry, query in self.b01.entry_queries:
+            self.assertEqual(eval_rag.resolve_case_query(self.b01, entry_mode=entry, confirmed_terms=terms), (query, ()))
+            self.assertEqual(eval_rag.resolve_case_query(self.b01, entry_mode=entry, terms_mode="with_terms",
+                                                        confirmed_terms=terms), (query + " 参数高效微调", ("参数高效微调",)))
+        for query, expected in [("XPEFT1", ()), ("PEFT_x", ()), ("(peft)", ("参数高效微调",)),
+                                ("参数高效微调旨在", ("PEFT",)), ("PEFT 参数高效微调", ())]:
+            _, additions = eval_rag.resolve_case_query(replace(self.b01, query=query, entry_queries=()),
+                entry_mode="shelf_term", terms_mode="with_terms", confirmed_terms=terms)
+            self.assertEqual(additions, expected)
+
+    @patch.object(eval_rag.httpx, "Client")
+    def test_http_payload_and_matrix_report(self, client):
+        post = client.return_value.__enter__.return_value.post
+        post.return_value.json.return_value = {"hits": []}
+        case = replace(self.b01, scope_doc_ids=(), exclude_doc_id="old")
+        rows = []
+        for mode in ("without_terms", "with_terms"):
+            rows.extend(eval_rag.run_evaluation((case,), device_uuid="test", timeout=1, api_base_url="http://offline",
+                        entry_mode="shelf_term", terms_mode=mode, confirmed_terms=self.fixture.confirmed_terms))
+        self.assertEqual(post.call_args_list[0].kwargs["json"]["current_text"], "PEFT")
+        self.assertEqual(post.call_args.kwargs["json"], dict(current_text="PEFT 参数高效微调", top_k=3,
+                                                              scope_doc_ids=[], exclude_doc_id="old"))
+        report = eval_rag.build_matrix_markdown_report(tuple(rows), device_uuid="test")
+        raw, expanded = report.split("## shelf_term / with_terms")
+        self.assertIn("## shelf_term / without_terms", raw)
+        self.assertNotIn("PEFT 参数高效微调", raw)
+        self.assertIn("PEFT 参数高效微调", expanded)
+        for section in (raw, expanded):
+            self.assertIn(case.id, section)
+
+    @patch.object(eval_rag, "run_evaluation", side_effect=AssertionError("unexpected request"))
+    def test_dry_runs(self, run):
+        for path in (self.path, eval_rag.DEFAULT_CASES_PATH):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(eval_rag.main(["--cases", str(path), "--entry-mode", "all", "--terms-mode", "both", "--dry-run"]), 0)
+            self.assertIn("[DRY_RUN] total=", output.getvalue())
+            if path == self.path:
+                self.assertIn("[DRY_RUN] docs_verified=8", output.getvalue())
+                self.assertIn("[DRY_RUN] negative_cases=6", output.getvalue())
+        run.assert_not_called()
+
+    @patch.object(eval_rag, "call_inline_rag_with_testclient", return_value={"hits": []})
+    def test_matrix_cli_offline(self, call):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            report = Path(tmp) / "test.md"
+            args = ["--cases", str(self.path), "--entry-mode", "all", "--terms-mode", "both", "--limit", "1"]
+            self.assertEqual(eval_rag.main([*args, "--report", str(report)]), 0)
+            self.assertEqual(call.call_count, 6)
+            self.assertEqual(call.call_args_list[1].kwargs["effective_query"], "PEFT 参数高效微调")
+            self.assertEqual(report.read_text().count("## Judgments:"), 6)
+            call.reset_mock()
+            self.assertEqual(eval_rag.main([*args, "--compare-rerank", "--comparison-report", str(report)]), 0)
+            self.assertEqual(call.call_count, 12)
+            self.assertEqual(report.read_text().count("RAG Rerank Comparison Report"), 6)
+            self.assertEqual(report.read_text().count("Strict | False positives"), 6)
 
 
 if __name__ == "__main__":
