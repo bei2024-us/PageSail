@@ -104,6 +104,10 @@ class RagCandidate:
     section_title: str | None
     content_type: str | None
     rerank_score: float | None = None
+    chunk_strategy: str | None = None
+    parent_chunk_id: str | None = None
+    stable_paragraph_id: str | None = None
+    page_index: int | None = None
 
 
 def _normalize_vector_metadata(metadata: object) -> dict:
@@ -222,6 +226,10 @@ def _candidate_to_hit(candidate: RagCandidate) -> RagInlineHit:
         rerank_score=candidate.rerank_score,
         section_title=candidate.section_title,
         content_type=candidate.content_type,
+        chunk_strategy=candidate.chunk_strategy,
+        parent_chunk_id=candidate.parent_chunk_id,
+        stable_paragraph_id=candidate.stable_paragraph_id,
+        page_index=candidate.page_index,
     )
 
 
@@ -231,6 +239,20 @@ def _metadata_text(metadata: dict, key: str) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _metadata_int(metadata: dict, key: str) -> int | None:
+    value = metadata.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _anchor_metadata(metadata: dict) -> dict:
+    return {
+        "chunk_strategy": _metadata_text(metadata, "chunk_strategy"),
+        "parent_chunk_id": _metadata_text(metadata, "parent_chunk_id"),
+        "stable_paragraph_id": _metadata_text(metadata, "stable_paragraph_id"),
+        "page_index": _metadata_int(metadata, "page_index"),
+    }
 
 
 def _distance_to_similarity(raw_distance: object) -> float | None:
@@ -374,6 +396,7 @@ async def inline_rag_retrieve(
                     embedding_score=score,
                     section_title=str(metadata.get("section_title", "")) or None,
                     content_type=str(metadata.get("content_type", "")) or None,
+                    **_anchor_metadata(metadata),
                 )
             )
 
@@ -542,6 +565,7 @@ async def vector_sync_pull_delta(
                         quality_status=_metadata_text(metadata, "quality_status"),
                         quality_reason_code=_metadata_text(metadata, "quality_reason_code"),
                         rag_status=_metadata_text(metadata, "rag_status"),
+                        **_anchor_metadata(metadata),
                     ),
                 )
             )

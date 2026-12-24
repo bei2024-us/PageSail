@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+import uuid
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +10,146 @@ from fastapi.testclient import TestClient
 
 from app.api.v1 import documents as documents_api
 from app.core.deps import get_device_uuid
+from app.services import vectorizer_service as vectorizer
+
+
+class StructuredChunkTest(unittest.TestCase):
+    def test_english_boundaries(self):
+        for punctuation in '.?!;':
+            with self.subTest(punctuation=punctuation):
+                sentences = [f"Sentence {i} " + "word " * 18 + "end" + punctuation for i in range(9)]
+                chunks = vectorizer.build_markdown_chunks(" ".join(sentences))
+                self.assertGreater(len(chunks), 2)
+                self.assertTrue(all(c.text.endswith(punctuation) for c in chunks))
+                self.assertEqual(" ".join(c.text for c in chunks), " ".join(sentences))
+
+    def test_protected_blocks_without_blank_separators(self):
+        parts = ["intro", "$$a=b$$", "$$\n" + "a+b+c\n" * 60 + "$$",
+                 "```py\n# example\n\n$$\nx\n$$\n```", "> quote", "- list"]
+        chunks = vectorizer.build_markdown_chunks("# Paper\n" + "\n".join(parts))
+        self.assertEqual([c.content_type for c in chunks],
+                         ["paragraph", "formula", "formula", "code", "blockquote", "list"])
+        self.assertEqual([c.text for c in chunks], ["Paper\n" + part for part in parts])
+
+    def test_long_structures_repeat_context_and_preserve_rows(self):
+        for kind, header, footer in [
+            ("table", "| Key | Value |\n| :--- | ---: |\n", ""),
+            ("code", "```python\n", "\n```"),
+            ("formula", "$$\n", "\n$$"),
+        ]:
+            with self.subTest(kind=kind):
+                rows = [f"| row {i} | value |" if kind == "table" else f"x_{i} = {i} + 1" for i in range(110)]
+                markdown = "# Paper\n## Results\n" + header + "\n".join(rows) + footer
+                chunks = vectorizer.build_markdown_chunks(markdown)
+                self.assertGreater(len(chunks), 2)
+                prefix = "Paper > Results\n" + header
+                recovered = []
+                for chunk in chunks:
+                    self.assertEqual(chunk.content_type, kind)
+                    self.assertLessEqual(len(chunk.text), vectorizer.MAX_SENTENCE_CHARS)
+                    self.assertTrue(chunk.text.startswith(prefix))
+                    self.assertTrue(chunk.text.endswith(footer))
+                    recovered.extend(chunk.text.removeprefix(prefix).removesuffix(footer).splitlines())
+                self.assertEqual(recovered, rows)
+
+    def test_extreme_breadcrumb_preserves_framing_and_full_metadata(self):
+        title = "T" * 510
+        for opening, closing in [("```py", "```"), ("$$", "$$")]:
+            chunks = vectorizer.build_markdown_chunks(f"# {title}\n{opening}\nabc\n{closing}")
+            self.assertTrue(chunks)
+            for chunk in chunks:
+                self.assertEqual(chunk.section_title, title)
+                self.assertLessEqual(len(chunk.text), vectorizer.MAX_SENTENCE_CHARS)
+                self.assertIn(f"\n{opening}\n", chunk.text)
+                self.assertTrue(chunk.text.endswith(f"\n{closing}"))
+
+    def test_parent_context_and_duplicate_anchors(self):
+        title = "长标题" * 105
+        paragraph = "Evidence about **模型** and [links](url). " * 32
+        paragraphs = [paragraph, paragraph.lower(), "***", "- **中文**  😀", "> 中文 😀"]
+        anchors = documents_api._build_stable_paragraph_ids(paragraphs)
+        self.assertEqual(anchors[1], anchors[0] + "-2")
+        markdown = f"# Paper\n## {title}\n" + "\n\n".join(paragraphs)
+        chunks = vectorizer.build_markdown_chunks(markdown)
+        self.assertEqual(chunks, vectorizer.build_markdown_chunks(markdown))
+        self.assertGreater(sum(c.stable_paragraph_id == anchors[0] for c in chunks), 2)
+        self.assertEqual(list(dict.fromkeys(c.stable_paragraph_id for c in chunks)), anchors)
+        for chunk in chunks:
+            self.assertEqual(chunk.chunk_strategy, "academic_parent_child")
+            self.assertTrue(chunk.text.startswith(f"Paper > {title}\n"))
+            self.assertLessEqual(len(chunk.text), vectorizer.MAX_SENTENCE_CHARS)
+            self.assertRegex(chunk.stable_paragraph_id, r"^rvp-[a-z0-9]{7}(-2)?$")
+            index = anchors.index(chunk.stable_paragraph_id)
+            self.assertEqual(chunk.parent_chunk_id, f"parent_{index}_{anchors[index]}")
+
+    def test_atomic_notes_and_equations(self):
+        for text in ["PEFT = 参数高效微调", "笔记" * 160, "A ＝ B\n\nC = D"]:
+            chunks = vectorizer.build_markdown_chunks(text)
+            self.assertEqual([c.text for c in chunks], text.split("\n\n"))
+            self.assertTrue(all(c.chunk_strategy == "atomic_note" for c in chunks))
+        for text in ["x = y + 1", "x ＝ 123", "2 + 3", r"x = \frac{a}{b}", "A = B\n\nx = y - z"]:
+            self.assertTrue(all(c.chunk_strategy == "academic_parent_child"
+                                for c in vectorizer.build_markdown_chunks(text)))
+
+    def test_sliding_overlap(self):
+        text = "".join(chr(0x4E00 + i) for i in range(750))
+        chunks = vectorizer.build_markdown_chunks(text)
+        self.assertEqual(chunks[0].text, text[:240])
+        self.assertEqual(chunks[1].text, text[192:432])
+        self.assertTrue(all(c.chunk_strategy == "sliding_window" for c in chunks))
+
+    def test_golden_documents(self):
+        paths = sorted((Path(__file__).parent / "fixtures" / "golden_eval_docs").glob("*.md"))
+        self.assertEqual(len(paths), 8)
+        for path in paths:
+            with self.subTest(path=path.name):
+                chunks = vectorizer.build_markdown_chunks(path.read_text(encoding="utf-8"))
+                self.assertTrue(chunks)
+                strategy = "sliding_window" if path.name.startswith("08_") else "academic_parent_child"
+                for chunk in chunks:
+                    self.assertEqual(chunk.chunk_strategy, strategy)
+                    self.assertLessEqual(len(chunk.text), vectorizer.MAX_SENTENCE_CHARS)
+                    self.assertFalse(chunk.text.lstrip().startswith("#"))
+                    self.assertIsNone(chunk.page_index)
+
+    def test_ephemeral_chroma_staged_and_ready_anchors(self):
+        import chromadb
+
+        client = chromadb.EphemeralClient()
+        name = f"anchors_{uuid.uuid4().hex}"
+        collection = client.create_collection(name)
+        self.addCleanup(client.delete_collection, name)
+        text = "PEFT = 参数高效微调"
+        chunk, = vectorizer.build_markdown_chunks(text)
+        self.assertIsNone(chunk.page_index)
+
+        def check_metadata(status):
+            metadata, = collection.get(include=["metadatas"])["metadatas"]
+            self.assertEqual(metadata["rag_status"], status)
+            self.assertNotIn("page_index", metadata)
+            self.assertNotIn(None, metadata.values())
+            for key in ("chunk_strategy", "parent_chunk_id", "stable_paragraph_id"):
+                self.assertEqual(metadata[key], getattr(chunk, key))
+
+        def embeddings(_texts):
+            yield 0, [[0.1, 0.2]]
+            check_metadata("processing")
+
+        with (
+            patch.object(vectorizer, "get_or_create_collection", return_value=collection),
+            patch.object(vectorizer, "embed_text_batches", side_effect=embeddings),
+        ):
+            vectorizer.chunk_and_store(text, "device", "doc")
+        check_metadata("ready")
+
+        with (
+            patch.object(vectorizer, "get_or_create_collection", return_value=collection),
+            patch.object(vectorizer, "build_markdown_chunks", return_value=[replace(chunk, page_index=0)]),
+            patch.object(vectorizer, "embed_text_batches", return_value=[(0, [[0.1, 0.2]])]),
+        ):
+            vectorizer.chunk_and_store(text, "device", "paged")
+        paged, = collection.get(where={"doc_id": "paged"}, include=["metadatas"])["metadatas"]
+        self.assertEqual(paged["page_index"], 0)
 
 
 class _FakeDocumentTable:

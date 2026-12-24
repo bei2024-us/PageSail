@@ -55,6 +55,42 @@ class VectorSyncDeltaTest(unittest.TestCase):
         app.dependency_overrides[get_device_uuid] = lambda: "device-delta-1"
         self.client = TestClient(app)
 
+    def test_anchor_fields_in_delta_and_inline_with_legacy_rows(self):
+        anchors = {
+            "chunk_strategy": "academic_parent_child",
+            "parent_chunk_id": "parent_0_rvp-123abcd",
+            "stable_paragraph_id": "rvp-123abcd",
+            "page_index": 0,
+        }
+        metadata = [{**_FAKE_VECTOR_METADATAS[0], **anchors}, _FAKE_VECTOR_METADATAS[1]]
+        snapshot = {
+            "ids": _FAKE_VECTOR_IDS[:2], "documents": _FAKE_VECTOR_DOCUMENTS[:2], "metadatas": metadata,
+        }
+        self.addCleanup(rag_api.clear_inline_rag_cache, "device-delta-1")
+        with (
+            patch.object(rag_api, "get_or_create_collection") as factory,
+            patch.object(rag_api, "embed_texts", return_value=[[1.0, 0.0]]),
+            patch.multiple(rag_api.settings, rag_rerank_enabled=False, rag_min_embedding_score=0.1),
+        ):
+            collection = factory.return_value
+            collection.get.return_value = snapshot
+            collection.query.return_value = {
+                **{key: [value] for key, value in snapshot.items()}, "distances": [[0.01, 0.02]],
+            }
+            delta = self.client.post("/api/v1/rag/vector-sync/pull-delta", json={"limit": 10})
+            inline = self.client.post("/api/v1/rag/inline", json={"current_text": "anchor lookup"})
+        for response, key in [(delta, "chunks"), (inline, "hits")]:
+            self.assertEqual(response.status_code, 200, response.text)
+            current, legacy = response.json()[key]
+            for field, value in anchors.items():
+                self.assertEqual(current[field], value)
+                self.assertIsNone(legacy[field])
+
+    def test_page_index_requires_nonnegative_integer(self):
+        for invalid in [True, False, -1, 1.5, "0", None]:
+            self.assertIsNone(rag_api._metadata_int({"page_index": invalid}, "page_index"))
+        self.assertEqual(rag_api._metadata_int({"page_index": 3}, "page_index"), 3)
+
     @patch.object(rag_api, "get_or_create_collection")
     def test_targeted_delta_ignores_matching_last_version(
         self,
