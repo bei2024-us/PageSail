@@ -49,7 +49,7 @@ class HandwrittenCardDraftResponse(BaseModel):
     title: str
     keywords: list[str]
     summary: str
-    source_origin: Literal["ai_verified_note"] = "ai_verified_note"
+    source_origin: Literal["user_note", "ai_verified_note"] = "user_note"
     confirmed: bool = False
     allow_rag_index: bool = False
     used_ai: bool = False

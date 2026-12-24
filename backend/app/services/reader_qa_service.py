@@ -219,6 +219,51 @@ def _resolve_verified_rag_hits(
     return verified
 
 
+def _retrieve_scoped_qa_candidates(
+    *, device_uuid: str, question: str, paragraph_text: str, allowed_doc_ids: set[str] | None,
+    existing_chunk_ids: set[str], limit: int,
+) -> list[VerifiedReaderQaRagHit]:
+    if allowed_doc_ids == set() or limit <= 0:
+        return []
+    where = {"device_uuid": device_uuid}
+    if allowed_doc_ids:
+        where = {"$and": [where, {"doc_id": {"$in": sorted(allowed_doc_ids)}}]}
+    query, context = _rcs_terms(question), _rcs_terms(paragraph_text)
+    try:
+        result = get_or_create_collection().get(where=where, include=["documents", "metadatas"])
+        rows = zip(result["ids"], result["documents"], result["metadatas"])
+    except Exception:
+        return []
+    hits = []
+    seen = set(existing_chunk_ids)
+    for chunk_id, content, meta in rows:
+        if not isinstance(chunk_id, str) or not chunk_id.strip() or chunk_id in seen:
+            continue
+        if not isinstance(content, str) or not content.strip() or not isinstance(meta, dict):
+            continue
+        if meta.get("device_uuid") != device_uuid or meta.get("rag_status") != "ready":
+            continue
+        doc_id = meta.get("doc_id")
+        if not isinstance(doc_id, str) or not doc_id or (allowed_doc_ids is not None and doc_id not in allowed_doc_ids):
+            continue
+        title = str(meta.get("section_title") or "").strip() or None
+        terms = _rcs_terms(f"{content} {title or ''}")
+        score = (0.7 * len(query & terms) / max(1, len(query))
+                 + 0.3 * len(context & terms) / max(1, len(context)))
+        if not score:
+            continue
+        seen.add(chunk_id)
+        page = meta.get("page_index")
+        anchor = meta.get("stable_paragraph_id") or meta.get("anchor_id")
+        hits.append(VerifiedReaderQaRagHit(
+            doc_id=doc_id, chunk_id=chunk_id, content=content, rag_hit_source="cloud", score=score,
+            section_title=title, content_type=str(meta.get("content_type") or "").strip() or None,
+            page_index=page if type(page) is int and page >= 0 else None,
+            anchor_id=(anchor.strip() or None) if isinstance(anchor, str) else None,
+        ))
+    return sorted(hits, key=lambda hit: hit.score, reverse=True)[:limit]
+
+
 def _build_sources(
     payload: ReaderQaRequest,
     title_map: dict[str, str],
@@ -449,10 +494,17 @@ def build_reader_qa_context(*, client, device_uuid: str, payload: ReaderQaReques
     allowed_doc_ids = _allowed_doc_ids(payload)
     verified_rag_hits = []
     if not selection_only and allowed_doc_ids != set():
+        max_hits = 6 if tier == "tier3_rcs" else 3
         verified_rag_hits = _resolve_verified_rag_hits(
             payload, device_uuid=device_uuid, allowed_doc_ids=allowed_doc_ids,
-            max_hits=6 if tier == "tier3_rcs" else 3,
+            max_hits=max_hits,
         )
+        if len(verified_rag_hits) < max_hits:
+            verified_rag_hits.extend(_retrieve_scoped_qa_candidates(
+                device_uuid=device_uuid, question=payload.question, paragraph_text=payload.current_paragraph_text,
+                allowed_doc_ids=allowed_doc_ids, existing_chunk_ids={hit.chunk_id for hit in verified_rag_hits},
+                limit=max_hits - len(verified_rag_hits),
+            ))
     doc_ids = [payload.current_doc_id] + [hit.doc_id for hit in verified_rag_hits]
     title_map = _fetch_doc_title_map(client, device_uuid, doc_ids)
     verified_rag_hits = [hit for hit in verified_rag_hits if hit.doc_id in title_map]

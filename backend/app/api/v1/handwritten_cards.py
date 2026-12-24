@@ -2,11 +2,13 @@
 
 from datetime import datetime, timezone
 import json
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.core.byok import resolve_generative_llm_access, sanitize_secret_text
+from app.core.byok import ByokLlmConfig, parse_byok_headers, resolve_generative_llm_access, sanitize_secret_text
+from app.core.config import settings
 from app.core.db import get_supabase_client
 from app.core.deps import get_device_uuid
 from app.core.scoped_db import scoped_client
@@ -16,10 +18,13 @@ from app.schemas.handwritten_card import (
 )
 from app.services.byok_llm_client import ByokUpstreamError, complete_text
 from app.services.handwritten_card_service import (
+    build_card_index_text, card_vector_id, embed_card,
     build_offline_card_draft, delete_handwritten_card_vector, normalize_keywords,
     parse_ai_draft_json, upsert_handwritten_card_vector,
 )
+from app.services.object_deletion_service import enqueue_pending_object_deletion_from_key
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["HandwrittenCards"])
 _TABLE = "handwritten_index_cards"
 _FIELDS = "id, device_uuid, doc_id, title, keywords, summary, source_origin, confirmed, allow_rag_index, created_at, updated_at"
@@ -51,27 +56,71 @@ def _validated_fields(payload: HandwrittenCardCreateRequest) -> dict:
     return data
 
 
+def _remove_vector(client, device_uuid: str, card_id: str) -> None:
+    if delete_handwritten_card_vector(device_uuid=device_uuid, card_id=card_id):
+        return
+    try:
+        if enqueue_pending_object_deletion_from_key(
+            client=client, device_uuid=device_uuid, source_type="handwritten_card_vector",
+            source_id=card_id, object_key=card_vector_id(card_id), allowed_prefix="handwritten_card_",
+            last_error="Chroma deletion failed",
+        ):
+            return
+    except Exception:
+        logger.warning("Could not enqueue card vector deletion: card_id=%s", card_id)
+        return
+    logger.warning("Rejected card vector deletion key: card_id=%s", card_id)
+
+
+def _same_revision(current: dict, row: dict) -> bool:
+    return all(current.get(k) == row.get(k) for k in (
+        "updated_at", "title", "keywords", "summary", "source_origin",
+    ))
+
+
+def _check_index_permission(client, row: dict) -> dict:
+    try:
+        current = _card(client, row["id"])
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            _remove_vector(client, row["device_uuid"], row["id"])
+        raise
+    if not (current["confirmed"] and current["allow_rag_index"]):
+        _remove_vector(client, row["device_uuid"], row["id"])
+        raise HTTPException(409, "Card indexing permission was revoked")
+    return current
+
+
+def _handle_index_failure(client, row: dict) -> None:
+    if not _same_revision(_check_index_permission(client, row), row):
+        return
+    update = client.table(_TABLE).update({
+        "allow_rag_index": False, "updated_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("id", row["id"])
+    if row.get("updated_at"):
+        update = update.eq("updated_at", row["updated_at"])
+    if not update.execute().data:
+        return
+    _remove_vector(client, row["device_uuid"], row["id"])
+    raise HTTPException(503, "Card saved but indexing failed; RAG indexing disabled") from None
+
+
 def _index_card(client, row: dict) -> None:
+    text = build_card_index_text(row["title"], row["keywords"], row["summary"])
+    try:
+        embedding = embed_card(text)
+    except Exception:
+        return _handle_index_failure(client, row)
+    if not _same_revision(_check_index_permission(client, row), row):
+        return
     try:
         upsert_handwritten_card_vector(
             device_uuid=row["device_uuid"], doc_id=row["doc_id"], card_id=row["id"],
-            title=row["title"], keywords=row["keywords"], summary=row["summary"], source_origin=row["source_origin"],
+            title=row["title"], text=text, embedding=embedding, source_origin=row["source_origin"],
         )
     except Exception:
-        delete_handwritten_card_vector(device_uuid=row["device_uuid"], card_id=row["id"])
-        client.table(_TABLE).update({
-            "allow_rag_index": False, "updated_at": datetime.now(timezone.utc).isoformat(),
-        }).eq("id", row["id"]).execute()
-        raise HTTPException(503, "Card saved but indexing failed; RAG indexing disabled") from None
-    # A delete or revocation can finish while the embedding provider is running.
-    try:
-        current = _card(client, row["id"])
-    except Exception:
-        delete_handwritten_card_vector(device_uuid=row["device_uuid"], card_id=row["id"])
-        raise
-    if not (current["confirmed"] and current["allow_rag_index"]):
-        delete_handwritten_card_vector(device_uuid=row["device_uuid"], card_id=row["id"])
-        raise HTTPException(409, "Card indexing permission was revoked")
+        return _handle_index_failure(client, row)
+    _check_index_permission(client, row)
 
 
 @router.get("/documents/{doc_id}/handwritten-cards")
@@ -114,7 +163,7 @@ def update_card(card_id: UUID, payload: HandwrittenCardUpdateRequest,
     if values["confirmed"] and values["allow_rag_index"]:
         _index_card(client, rows[0])
     elif old["allow_rag_index"]:
-        delete_handwritten_card_vector(device_uuid=device_uuid, card_id=str(card_id))
+        _remove_vector(client, device_uuid, str(card_id))
     return rows[0]
 
 
@@ -123,7 +172,7 @@ def delete_card(card_id: UUID, device_uuid: str = Depends(get_device_uuid)) -> H
     client = scoped_client(get_supabase_client(), device_uuid)
     _card(client, card_id)
     client.table(_TABLE).delete().eq("id", str(card_id)).execute()
-    delete_handwritten_card_vector(device_uuid=device_uuid, card_id=str(card_id))
+    _remove_vector(client, device_uuid, str(card_id))
     return HandwrittenCardDeleteResponse(card_id=str(card_id), deleted=True)
 
 
@@ -138,22 +187,27 @@ def draft_card(doc_id: UUID, payload: HandwrittenCardDraftRequest, request: Requ
     )
     model = None
     if payload.use_ai:
-        config = resolve_generative_llm_access(request, device_uuid).byok
-        if config is None:
-            model = "platform-fallback"
-        else:
-            try:
-                text = complete_text(
-                    config, system_prompt="根据用户提供的资料拟一张手写索引卡。只返回 JSON 对象，包含 title、keywords 字符串数组和 summary。",
-                    user_prompt=json.dumps({"title": title, "hint": payload.hint, "content": raw[:6000]}, ensure_ascii=False),
-                    max_tokens=600, temperature=0.2, timeout_sec=30,
-                )
-            except ByokUpstreamError:
-                raise HTTPException(502, "Unable to generate card draft") from None
-            model = sanitize_secret_text(config.model, config.api_key)
-            title, words, summary = parse_ai_draft_json(
-                sanitize_secret_text(text, config.api_key), fallback_title=title, fallback_summary=summary,
+        byok_hint = parse_byok_headers(request)
+        if byok_hint is None and not settings.qwen_api_key.strip():
+            raise HTTPException(503, "Platform AI model is not configured; provide BYOK credentials")
+        access = resolve_generative_llm_access(request, device_uuid)
+        config = access.byok or ByokLlmConfig(
+            protocol="openai_chat", base_url=settings.qwen_compatible_base_url,
+            api_key=settings.qwen_api_key, model=settings.qwen_text_model,
+        )
+        try:
+            text = complete_text(
+                config, system_prompt="根据用户提供的资料拟一张手写索引卡。只返回 JSON 对象，包含 title、keywords 字符串数组和 summary。",
+                user_prompt=json.dumps({"title": title, "hint": payload.hint, "content": raw[:6000]}, ensure_ascii=False),
+                max_tokens=600, temperature=0.2, timeout_sec=30,
             )
+        except ByokUpstreamError:
+            raise HTTPException(502, "Unable to generate card draft") from None
+        model = sanitize_secret_text(config.model, config.api_key)
+        title, words, summary = parse_ai_draft_json(
+            sanitize_secret_text(text, config.api_key), fallback_title=title, fallback_summary=summary,
+        )
     return HandwrittenCardDraftResponse(
         title=title, keywords=words, summary=summary, used_ai=payload.use_ai, model=model,
+        source_origin="ai_verified_note" if payload.use_ai else "user_note",
     )

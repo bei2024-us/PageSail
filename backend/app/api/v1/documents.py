@@ -85,6 +85,7 @@ from app.utils.oss_client import (
     delete_file_by_object_key, delete_file_by_public_url, is_oss_configured,
     is_valid_source_object_key_for_device, playback_url, sign_source_url, upload_file, upload_source_original,
 )
+from app.services.parser_provider import ParsedBlockAnchor, parse_with_provider
 from app.services.indexability_gate_service import evaluate_indexability, should_skip_vectorization
 from app.services.vectorizer_service import chunk_and_store
 from app.utils.chroma_client import get_or_create_collection
@@ -302,14 +303,16 @@ _SOURCE_COLUMNS = (
 _LEVELS = ("recommended", "caution", "blocked")
 
 
-def _persist_indexability(client, doc_id, level: str, override: bool = False) -> None:
+def _persist_indexability(client, doc_id, level: str, override: bool = False) -> bool:
     try:
-        client.table("documents").update({
+        result = client.table("documents").update({
             "indexability_level": level, "indexability_override": override,
         }).eq("id", str(doc_id)).execute()
+        return bool(result.data)
     except Exception as exc:
         if not _missing_source_columns(exc):
             logger.warning("Could not persist indexability: doc_id=%s", doc_id)
+        return False
 
 
 def _missing_source_columns(exc: Exception) -> bool:
@@ -845,6 +848,7 @@ def _chunk_and_store_with_retry(
     doc_id: str,
     source_url: str = "",
     image_assets: list[dict] | None = None,
+    block_anchors: list[ParsedBlockAnchor] | None = None,
 ) -> dict[str, int | str]:
     last_error: Exception | None = None
     for attempt in range(1, _DOCUMENT_VECTORIZE_MAX_ATTEMPTS + 1):
@@ -862,6 +866,7 @@ def _chunk_and_store_with_retry(
                 doc_id=doc_id,
                 source_url=source_url,
                 image_assets=image_assets,
+                block_anchors=block_anchors,
             )
             vectors_written = True
             if not _document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
@@ -900,6 +905,7 @@ def _vectorize_document_content(
     doc_id: str,
     source_url: str = "",
     image_assets: list[dict] | None = None,
+    block_anchors: list[ParsedBlockAnchor] | None = None,
 ) -> dict[str, int | str] | None:
     if not markdown_text.strip():
         logger.info("Skip vectorization for empty document: doc_id=%s", doc_id)
@@ -911,6 +917,7 @@ def _vectorize_document_content(
             doc_id=doc_id,
             source_url=source_url,
             image_assets=image_assets,
+            block_anchors=block_anchors,
         )
         logger.info(
             "Document vectorization completed: doc_id=%s chunk_count=%s collection_count=%s",
@@ -1479,43 +1486,52 @@ def _run_document_parse_task(
     except Exception:
         logger.exception("Failed to mark document parse_status=processing: doc_id=%s", doc_id)
     try:
-        result = parse_local_document(path, data_id=doc_id)
-        normalized_markdown = normalize_mineru_markdown(result.markdown)
         task_snapshot = _get_upload_task(task_id) or {}
         source_file_name = task_snapshot.get("source_file_name", path.name)
+        document_type = _infer_document_type(str(source_file_name))
+        parsed = parse_with_provider(
+            path, is_scanned_or_image=document_type == "image", data_id=doc_id,
+            mineru_parse_fn=parse_local_document,
+        )
+        normalized_markdown = normalize_mineru_markdown(parsed.markdown_text)
+        block_anchors = parsed.block_anchors
+        blocks_meta = [anchor.to_dict() for anchor in block_anchors]
+        provider_ids = {"provider": parsed.provider, "provider_task_id": parsed.provider_task_id,
+                        "provider_batch_id": parsed.provider_batch_id}
         image_assets_metadata: list[dict] = []
-        try:
-            image_upload_result = upload_image_assets_from_task_result(result)
-            normalized_markdown = rewrite_markdown_image_urls(
-                normalized_markdown,
-                image_upload_result.uploaded_assets,
-            )
-            image_assets_metadata = [
-                {
-                    "index": asset.index,
-                    "page_index": asset.page_index,
-                    "relative_path": asset.relative_path,
-                    "image_url": asset.public_url,
-                    "caption": asset.caption,
-                    "footnote": asset.footnote,
-                    "bbox": asset.bbox,
-                }
-                for asset in image_upload_result.uploaded_assets
-            ]
-        except Exception as image_exc:
-            logger.warning(
-                "MinerU image asset upload skipped: task_id=%s doc_id=%s reason=%s",
-                task_id,
-                doc_id,
-                image_exc,
-            )
+        if parsed.provider == "mineru" and parsed.raw_task_result is not None:
+            try:
+                image_upload_result = upload_image_assets_from_task_result(parsed.raw_task_result)
+                normalized_markdown = rewrite_markdown_image_urls(
+                    normalized_markdown,
+                    image_upload_result.uploaded_assets,
+                )
+                image_assets_metadata = [
+                    {
+                        "index": asset.index,
+                        "page_index": asset.page_index,
+                        "relative_path": asset.relative_path,
+                        "image_url": asset.public_url,
+                        "caption": asset.caption,
+                        "footnote": asset.footnote,
+                        "bbox": asset.bbox,
+                    }
+                    for asset in image_upload_result.uploaded_assets
+                ]
+            except Exception as image_exc:
+                logger.warning(
+                    "MinerU image asset upload skipped: task_id=%s doc_id=%s reason=%s",
+                    task_id,
+                    doc_id,
+                    image_exc,
+                )
         title = extract_title_from_markdown(
             normalized_markdown,
             fallback_title=_normalize_uploaded_title(str(source_file_name)),
         )
         client = scoped_client(get_supabase_client(), device_uuid)
-        document_type = _infer_document_type(str(source_file_name))
         assessment = evaluate_indexability(
+            parser_provider=parsed.provider,
             document_type=document_type, parse_status="ready", raw_content=normalized_markdown,
             source_file_name=str(source_file_name), image_assets=image_assets_metadata,
         )
@@ -1540,14 +1556,20 @@ def _run_document_parse_task(
                 document={"id": doc_id, "image_assets": image_assets_metadata},
             )
             raise RuntimeError("Document was deleted during parsing")
+        try:
+            client.table("documents").update({
+                "parser_provider": parsed.provider, "structured_blocks_meta": blocks_meta,
+            }).eq("id", doc_id).execute()
+        except Exception as exc:
+            if not _missing_source_columns(exc):
+                logger.warning("Could not persist parser metadata: doc_id=%s", doc_id)
         if should_skip_vectorization(assessment, indexability_override=force_index):
-            provider_ids = {"provider_task_id": result.task_id, "provider_batch_id": result.batch_id}
             _update_upload_task(task_id, status="ready", rag_status="skipped", error_message=None, **provider_ids)
             mark_background_job_ready(
                 client=client, device_uuid=device_uuid, job_id=background_job_id,
                 job_type=_BACKGROUND_JOB_DOCUMENT_PARSE, resource_id=doc_id,
                 metadata={
-                    **provider_ids, "source_file_name": source_file_name, "provider": _DOCUMENT_UPLOAD_PROVIDER,
+                    **provider_ids, "source_file_name": source_file_name,
                     "rag_status": "skipped", "indexability_level": assessment.level,
                     "indexability_reason_code": assessment.reason_code,
                 },
@@ -1561,6 +1583,7 @@ def _run_document_parse_task(
                 doc_id=doc_id,
                 source_url=f"local://uploaded/{source_file_name}",
                 image_assets=image_assets_metadata,
+                block_anchors=block_anchors,
             )
             _update_upload_task(
                 task_id,
@@ -1577,9 +1600,7 @@ def _run_document_parse_task(
                 resource_id=doc_id,
                 metadata={
                     "source_file_name": source_file_name,
-                    "provider": _DOCUMENT_UPLOAD_PROVIDER,
-                    "provider_task_id": result.task_id,
-                    "provider_batch_id": result.batch_id,
+                    **provider_ids,
                     "rag_status": "ready",
                     "vector_chunk_count": int(vector_result["chunk_count"]),
                     "vector_collection_count": int(vector_result["collection_count"]),
@@ -1608,9 +1629,7 @@ def _run_document_parse_task(
                 resource_id=doc_id,
                 metadata={
                     "source_file_name": source_file_name,
-                    "provider": _DOCUMENT_UPLOAD_PROVIDER,
-                    "provider_task_id": result.task_id,
-                    "provider_batch_id": result.batch_id,
+                    **provider_ids,
                     "rag_status": "failed",
                     "error_message": vector_message,
                 },
@@ -1619,15 +1638,14 @@ def _run_document_parse_task(
         _update_upload_task(
             task_id,
             status="ready",
-            provider_task_id=result.task_id,
-            provider_batch_id=result.batch_id,
+            **provider_ids,
         )
         logger.info(
             "Document upload parse completed: task_id=%s doc_id=%s batch_id=%s provider_task_id=%s markdown_chars=%s",
             task_id,
             doc_id,
-            result.batch_id,
-            result.task_id,
+            parsed.provider_batch_id,
+            parsed.provider_task_id,
             len(normalized_markdown),
         )
     except Exception as exc:
@@ -3080,6 +3098,23 @@ async def revectorize_document(
     )
 
 
+def _stored_block_anchors(blocks) -> list[ParsedBlockAnchor]:
+    anchors = []
+    for block in blocks if isinstance(blocks, list) else []:
+        if not isinstance(block, dict):
+            continue
+        page, text = block.get("page_index"), block.get("text_excerpt")
+        if type(page) is not int or page < 0 or not isinstance(text, str) or not text.strip():
+            continue
+        bbox = block.get("bbox")
+        anchors.append(ParsedBlockAnchor(
+            block_id=str(block.get("block_id") or ""), block_type=str(block.get("block_type") or "text"),
+            page_index=page, text_excerpt=text, bbox=bbox if isinstance(bbox, list) else None,
+            heading_path=str(block.get("heading_path") or ""),
+        ))
+    return anchors
+
+
 def _revectorize_document_sync(
     doc_id: UUID,
     device_uuid: str,
@@ -3093,7 +3128,7 @@ def _revectorize_document_sync(
         result = _select_with_source_columns(
             lambda fields: _fetch_document(client, device_uuid, doc_id, fields),
             "id, title, raw_content, source_url, document_type, parse_status, image_assets, source_file_name, quality_status",
-            extra=", ".join((*_INDEX_COLUMNS, "parser_provider")),
+            extra=", ".join((*_INDEX_COLUMNS, "parser_provider", "structured_blocks_meta")),
         )
         docs = result.data or []
         if not docs:
@@ -3144,7 +3179,8 @@ def _revectorize_document_sync(
                            "because low-confidence OCR may pollute RAG",
                 )
             overridden = True
-            _persist_indexability(client, doc_id, level, overridden)
+            if not _persist_indexability(client, doc_id, level, overridden) and enqueue:
+                raise HTTPException(503, "Unable to persist indexability override for queued revectorization")
         response_fields = {"doc_id": doc_id, "indexability_level": level, "indexability_override": overridden}
         if enqueue:
             job_id = create_background_job(
@@ -3161,6 +3197,7 @@ def _revectorize_document_sync(
             doc_id=str(doc_id),
             source_url=source_url,
             image_assets=doc.get("image_assets") if isinstance(doc.get("image_assets"), list) else None,
+            block_anchors=_stored_block_anchors(doc.get("structured_blocks_meta")),
         )
         if not vector_result:
             return DocumentRevectorizeResponse(

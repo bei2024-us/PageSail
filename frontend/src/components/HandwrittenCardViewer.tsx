@@ -147,7 +147,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
         title: draft.title || prev.title || document.title || '',
         keywordsInput: draft.keywords.join(', '),
         summary: draft.summary || prev.summary,
-        sourceOrigin: 'ai_verified_note',
+        sourceOrigin: draft.source_origin,
         confirmed: false,
         allowRagIndex: false,
       }));
@@ -316,7 +316,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
             onClick={() => handleGenerateDraft(false)}
             className="rounded-lg border px-2.5 py-1.5 text-xs font-medium hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
           >
-            离线提取草稿
+            规则提取草稿
           </button>
           <button
             type="button"
@@ -467,7 +467,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
                         {card.source_origin === 'ai_verified_note' ? 'AI 辅助已核对' : '人工手写卡'}
                       </span>
                       {card.confirmed && card.allow_rag_index ? (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-medium text-purple-800 dark:bg-purple-500/20 dark:text-purple-200">
+                        <span className="inline-flex items-center gap-0.5 rounded-full border border-purple-300 bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-900 dark:border-purple-400/40 dark:bg-purple-500/25 dark:text-purple-100">
                           <CheckCircle2 className="h-3 w-3" />
                           已入搜索
                         </span>

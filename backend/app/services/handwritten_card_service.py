@@ -34,16 +34,19 @@ def build_card_index_text(title: str, keywords: Sequence[str], summary: str) -> 
     return "\n".join(filter(None, [title.strip(), f"关键词：{words}" if words else "", summary.strip()]))
 
 
+def embed_card(text: str) -> list[float]:
+    embeddings = embed_texts([text])
+    if len(embeddings) != 1 or not embeddings[0]:
+        raise ValueError("Missing card embedding")
+    return embeddings[0]
+
+
 def upsert_handwritten_card_vector(
     *, device_uuid: str, doc_id: str, card_id: str, title: str,
-    keywords: Sequence[str], summary: str, source_origin: str,
+    text: str, embedding: list[float], source_origin: str,
 ) -> None:
-    text = build_card_index_text(title, keywords, summary)
-    embeddings = embed_texts([text])
-    if not embeddings or len(embeddings) != 1 or not embeddings[0]:
-        raise ValueError("Missing card embedding")
     get_or_create_collection().upsert(
-        ids=[card_vector_id(card_id)], embeddings=embeddings, documents=[text],
+        ids=[card_vector_id(card_id)], embeddings=[embedding], documents=[text],
         metadatas=[{
             "device_uuid": device_uuid, "doc_id": doc_id, "card_id": card_id,
             "source_origin": source_origin, "content_type": "handwritten_index_card",
@@ -55,12 +58,15 @@ def upsert_handwritten_card_vector(
     clear_inline_rag_cache(device_uuid=device_uuid)
 
 
-def delete_handwritten_card_vector(*, device_uuid: str, card_id: str) -> None:
+def delete_handwritten_card_vector(*, device_uuid: str, card_id: str) -> bool:
     try:
         get_or_create_collection().delete(ids=[card_vector_id(card_id)])
     except Exception:
         logger.warning("Could not remove handwritten card vector: card_id=%s", card_id)
-    clear_inline_rag_cache(device_uuid=device_uuid)
+        return False
+    finally:
+        clear_inline_rag_cache(device_uuid=device_uuid)
+    return True
 
 
 def build_offline_card_draft(*, doc_title: str, raw_content: str, hint: str | None) -> tuple[str, list[str], str]:

@@ -15,6 +15,9 @@ import type { AppView } from '../lib/navigation';
 import { scheduleExploration } from '../lib/exploration';
 import { sharedUrl } from '../lib/sharedUrl';
 import { createDocument, deleteDocument, fetchDocumentParseTask, importLinkDocument, updateDocumentTitle, uploadDocument, uploadVoiceNote } from '../api/documents';
+import { checkDocumentDuplicate, type DocumentDuplicateCheckResponse } from '../api/documentSource';
+import { DuplicateDocumentDialog } from '../components/DuplicateDocumentDialog';
+import { computeFileSha256 } from '../lib/fileSha256';
 import { clearPendingVectorSyncForDocs, pendingVectorSyncDocIds, queuePendingVectorSync, recordVectorSyncAttempt } from '../offline/pendingVectorSync';
 import { fetchVectorSyncStatus } from '../api/rag';
 import type { VectorSyncStatusResponse } from '../types/rag';
@@ -271,6 +274,10 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   const [textErrorMessage, setTextErrorMessage] = useState<string | null>(null);
   const [isSavingText, setIsSavingText] = useState(false);
   const [selectedFile, setSelectedFile] = useState<SelectedFileState | null>(null);
+  const [pendingDuplicateCheck, setPendingDuplicateCheck] = useState<{
+    file: File;
+    duplicates: DocumentDuplicateCheckResponse;
+  } | null>(null);
   const [recordingTime, setRecordingTime] = useState(0);
   const [isVoiceRecording, setIsVoiceRecording] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState('');
@@ -1762,6 +1769,51 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     [],
   );
 
+  const performDocumentUpload = async (file: File) => {
+    const initialState: SelectedFileState = {
+      file,
+      name: file.name,
+      sizeLabel: formatFileSize(file.size),
+      status: 'uploading',
+      errorMessage: null,
+    };
+    setSelectedFile(initialState);
+
+    try {
+      const response = await uploadDocument(file);
+      setSelectedFile({
+        file,
+        name: response.source_file_name || file.name,
+        sizeLabel: formatFileSize(file.size),
+        taskId: response.task_id,
+        docId: response.doc_id,
+        // A successful upload has a task ID. Poll it even when parsing already started.
+        status: 'processing',
+        errorMessage: null,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '上传失败';
+      if (shouldQueueAsOfflineTask(message)) {
+        try {
+          await enqueuePendingFileUpload(file);
+          refreshPendingUploadCount();
+          setQueueNoticeMessage('当前离线，文件已加入待同步队列。');
+          setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'queued', errorMessage: null });
+        } catch (queueError) {
+          setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'failed', errorMessage: queueError instanceof Error ? queueError.message : '本机保存失败，请重新选择文件' });
+        }
+      } else {
+        setSelectedFile({
+          file,
+          name: file.name,
+          sizeLabel: formatFileSize(file.size),
+          status: 'failed',
+          errorMessage: explainUploadError(message),
+        });
+      }
+    }
+  };
+
   const handleChooseFile = () => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -1772,48 +1824,23 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         return;
       }
 
-      const initialState: SelectedFileState = {
-        file,
-        name: file.name,
-        sizeLabel: formatFileSize(file.size),
-        status: 'uploading',
-        errorMessage: null,
-      };
-      setSelectedFile(initialState);
-
       try {
-        const response = await uploadDocument(file);
-        setSelectedFile({
-          file,
-          name: response.source_file_name || file.name,
-          sizeLabel: formatFileSize(file.size),
-          taskId: response.task_id,
-          docId: response.doc_id,
-          // A successful upload has a task ID. Poll it even when parsing already started.
-          status: 'processing',
-          errorMessage: null,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : '上传失败';
-        if (shouldQueueAsOfflineTask(message)) {
-          try {
-            await enqueuePendingFileUpload(file);
-            refreshPendingUploadCount();
-            setQueueNoticeMessage('当前离线，文件已加入待同步队列。');
-            setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'queued', errorMessage: null });
-          } catch (queueError) {
-            setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'failed', errorMessage: queueError instanceof Error ? queueError.message : '本机保存失败，请重新选择文件' });
-          }
-        } else {
-          setSelectedFile({
-            file,
-            name: file.name,
-            sizeLabel: formatFileSize(file.size),
-            status: 'failed',
-            errorMessage: explainUploadError(message),
+        const sourceSha256 = await computeFileSha256(file);
+        if (sourceSha256 || file.name) {
+          const duplicates = await checkDocumentDuplicate({
+            sourceSha256,
+            fileName: file.name,
           });
+          if (duplicates.exact_matches.length > 0 || duplicates.name_matches.length > 0) {
+            setPendingDuplicateCheck({ file, duplicates });
+            return;
+          }
         }
+      } catch {
+        // Offline or legacy backend: fall through gracefully to normal upload.
       }
+
+      await performDocumentUpload(file);
     };
     input.click();
   };
@@ -3108,6 +3135,23 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           </>
         )}
       </AnimatePresence>
+      {pendingDuplicateCheck ? (
+        <DuplicateDocumentDialog
+          fileName={pendingDuplicateCheck.file.name}
+          duplicates={pendingDuplicateCheck.duplicates}
+          isDarkMode={isDarkMode}
+          onOpenExisting={(docId) => {
+            setPendingDuplicateCheck(null);
+            void openDocumentById(docId);
+          }}
+          onSaveCopy={() => {
+            const file = pendingDuplicateCheck.file;
+            setPendingDuplicateCheck(null);
+            void performDocumentUpload(file);
+          }}
+          onCancel={() => setPendingDuplicateCheck(null)}
+        />
+      ) : null}
     </div>
   );
 }

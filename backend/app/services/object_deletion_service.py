@@ -1,4 +1,4 @@
-"""Persistent compensation for best-effort OSS object deletions."""
+"""Persistent compensation for best-effort OSS and card vector deletions."""
 
 from __future__ import annotations
 
@@ -78,6 +78,20 @@ def _enqueue_deletion(
     return True
 
 
+def _retry_card_vector(client, device_uuid: str, card_id: str, key: str) -> bool:
+    from app.services.handwritten_card_service import card_vector_id, delete_handwritten_card_vector
+
+    if not card_id or key != card_vector_id(card_id):
+        return False
+    rows = (client.table("handwritten_index_cards").select("confirmed, allow_rag_index")
+            .eq("device_uuid", device_uuid).eq("id", card_id).limit(1).execute().data)
+    if rows and rows[0]["confirmed"] and rows[0]["allow_rag_index"]:
+        return False  # Reauthorized since the failed deletion.
+    if not delete_handwritten_card_vector(device_uuid=device_uuid, card_id=card_id):
+        raise RuntimeError("Chroma deletion failed")
+    return True
+
+
 def retry_pending_object_deletions(
     *,
     client,
@@ -87,7 +101,7 @@ def retry_pending_object_deletions(
     """Retry pending object deletions for the current device scope."""
     result = (
         client.table(PENDING_OBJECT_DELETIONS_TABLE)
-        .select("id, object_key, allowed_prefix, attempt_count")
+        .select("id, object_key, allowed_prefix, attempt_count, source_type, source_id")
         .eq("device_uuid", device_uuid)
         .eq("status", "pending")
         .order("created_at", desc=False)
@@ -109,7 +123,10 @@ def retry_pending_object_deletions(
 
         attempted += 1
         try:
-            did_delete = delete_file_by_object_key(object_key, allowed_prefix=allowed_prefix or None)
+            if row.get("source_type") == "handwritten_card_vector":
+                did_delete = _retry_card_vector(client, device_uuid, row.get("source_id"), object_key)
+            else:
+                did_delete = delete_file_by_object_key(object_key, allowed_prefix=allowed_prefix or None)
             now = _utc_now_iso()
             if did_delete:
                 deleted += 1

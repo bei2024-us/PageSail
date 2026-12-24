@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.api.v1 import documents as docs, handwritten_cards as cards
 from app.core import byok
 from app.services import handwritten_card_service as notes, vectorizer_service as vectors
+from app.services import parser_provider as providers, object_deletion_service as deletions
 from app.services.indexability_gate_service import evaluate_indexability, should_skip_vectorization
 from tests.test_source_original_and_dedup import DB, Query, BASE, DEVICE, DOC
 
@@ -100,7 +101,7 @@ def env(monkeypatch):
         markdown="# Notes\nSample", task_id="provider", batch_id="batch")))
     monkeypatch.setattr(docs, "upload_image_assets_from_task_result", Mock(return_value=SimpleNamespace(uploaded_assets=[])))
     chunk = Mock(return_value={"chunk_count": 1, "collection_count": 1})
-    monkeypatch.setattr(docs, "_chunk_and_store_with_retry", chunk)
+    monkeypatch.setattr(docs, "chunk_and_store", chunk)
     with TestClient(app) as http:
         yield SimpleNamespace(http=http, db=db, doc=db.tables["documents"][0], collection=collection,
                               clear=clear, embed=embed, chunk=chunk)
@@ -242,6 +243,14 @@ def test_drafts_never_write_or_confirm(env, monkeypatch):
     offline = env.http.post(url, json={"hint": "Linear algebra"}).json()
     assert offline == env.http.post(url, json={"hint": "Linear algebra", "use_ai": False}).json()
     assert not offline["used_ai"] and offline["summary"] == "Linear algebra" and offline["keywords"]
+    assert offline["source_origin"] == "user_note" and offline["model"] is None
+    quota = env.http.app.state.byok_quota_store = byok.FreeQuotaStore()
+    monkeypatch.setattr(cards.settings, "qwen_api_key", " ")
+    monkeypatch.setattr(cards.settings, "byok_platform_free_daily_quota", 1)
+    missing = env.http.post(url, json={"use_ai": True})
+    assert missing.status_code == 503 and quota.peek_remaining(DEVICE, 1) == 1
+    monkeypatch.setattr(cards.settings, "qwen_api_key", "platform-test")
+    monkeypatch.setattr(cards.settings, "byok_platform_free_daily_quota", 0)
     denied = env.http.post(url, json={"use_ai": True})
     assert denied.status_code == 403 and denied.json()["detail"]["code"] == "byok_required"
     complete.assert_not_called()
@@ -251,11 +260,19 @@ def test_drafts_never_write_or_confirm(env, monkeypatch):
     complete.side_effect = cards.ByokUpstreamError()
     failed = env.http.post(url, json={"use_ai": True}, headers=headers)
     assert failed.status_code == 502 and "offline-test" not in failed.text
-    monkeypatch.setattr(cards, "resolve_generative_llm_access", lambda *_: byok.ResolvedLlmAccess(None, True, 1))
+    complete.side_effect = None
+    complete.reset_mock()
+    monkeypatch.setattr(cards.settings, "byok_platform_free_daily_quota", 1)
     platform = env.http.post(url, json={"use_ai": True}).json()
-    assert platform["model"] == "platform-fallback" and platform["used_ai"]
+    complete.assert_called_once()
+    assert complete.call_args.args[0] == byok.ByokLlmConfig(
+        "openai_chat", cards.settings.qwen_compatible_base_url, "platform-test", cards.settings.qwen_text_model,
+    )
+    assert quota.peek_remaining(DEVICE, 1) == 0 and platform["title"] == "AI"
+    assert platform["model"] == cards.settings.qwen_text_model and platform["used_ai"]
+    assert ai["source_origin"] == platform["source_origin"] == "ai_verified_note"
     for draft in (ai, offline, platform):
-        assert draft["source_origin"] == "ai_verified_note" and not draft["confirmed"] and not draft["allow_rag_index"]
+        assert not draft["confirmed"] and not draft["allow_rag_index"]
     assert env.db.tables == before and not env.collection.mock_calls and not env.embed.called
 
 
@@ -270,7 +287,10 @@ def test_bad_json_and_keyword_bounds():
 
 @pytest.mark.parametrize("deleted", [False, True])
 def test_late_embedding_cannot_restore_withdrawn_card(env, deleted):
+    ids = []
+
     def withdraw_during_embed(_texts):
+        ids.append(notes.card_vector_id(env.db.tables[TABLE][0]["id"]))
         if deleted:
             env.db.tables[TABLE].clear()
         else:
@@ -280,6 +300,112 @@ def test_late_embedding_cannot_restore_withdrawn_card(env, deleted):
     env.embed.side_effect = withdraw_during_embed
     response = env.http.post(CARDS, json=INDEXED)
     assert response.status_code == (404 if deleted else 409)
-    ids = env.collection.upsert.call_args.kwargs["ids"]
+    env.collection.upsert.assert_not_called()
+    env.collection.delete.assert_called_once_with(ids=ids)
+    env.clear.assert_called_once_with(device_uuid=DEVICE)
+
+
+@pytest.mark.parametrize('provider', ['mineru', 'paddleocr'])
+def test_provider_upload_and_revectorize(env, monkeypatch, provider):
+    monkeypatch.setattr(docs.settings, 'document_parser_provider', 'auto')
+    monkeypatch.setattr(providers.paddleocr_parser_service, 'is_paddleocr_configured', lambda: provider == 'paddleocr')
+    anchor = SimpleNamespace(index=0, block_type='text', page_index=2, bbox=[1, 2, 3, 4], text_excerpt='Sample')
+    task = docs.parse_local_document.return_value
+    task.full_zip_url = 'mock'
+    monkeypatch.setattr(providers.mineru_image_service, 'inspect_image_assets_from_task_result',
+                        lambda _: SimpleNamespace(block_anchors=[anchor], image_assets=[]))
+    monkeypatch.setattr(providers.paddleocr_parser_service, 'parse_document_with_paddleocr',
+                        Mock(return_value=SimpleNamespace(markdown_text='Sample', job_id='ocr', block_anchors=[anchor])))
+    response = env.http.post(BASE + '/upload', data={'force_index': 'true'},
+                             files={'file': ('scan.png', b'\x89PNG\r\n\x1a\n' + b'x' * 100, 'image/png')})
+    state = docs._get_upload_task(response.json()['task_id'])
+    assert state['rag_status'] == 'ready'
+    job = env.db.tables['background_jobs'][0]['metadata']
+    for meta in (state, job):
+        assert meta['provider'] == provider
+        assert meta['provider_task_id'] == ('provider' if provider == 'mineru' else 'ocr')
+        assert meta.get('provider_batch_id') == ('batch' if provider == 'mineru' else None)
+    if provider == 'mineru':
+        docs.upload_image_assets_from_task_result.assert_called_once_with(task)
+    else:
+        docs.upload_image_assets_from_task_result.assert_not_called()
+        docs.parse_local_document.assert_not_called()
+    row = env.db.tables['documents'][-1]
+    url = BASE + '/' + row['id']
+    detail = env.http.get(url).json()
+    anchors = env.chunk.call_args.kwargs['block_anchors']
+    assert anchors[0].page_index == 2
+    assert detail['parser_provider'] == row['parser_provider'] == provider
+    assert detail['structured_blocks_meta'] == row['structured_blocks_meta'] == [anchors[0].to_dict()]
+    row['structured_blocks_meta'].extend([None, {'page_index': True, 'text_excerpt': 'bad'}])
+    assert env.http.post(url + '/revectorize').json()['rag_status'] == 'ready'
+    assert env.chunk.call_count == 2 and env.chunk.call_args.kwargs['block_anchors'] == anchors
+
+
+def test_worker_requires_durable_override(env, monkeypatch):
+    monkeypatch.setattr(docs.settings, 'background_worker_mode', 'pg_worker')
+    env.db.missing = 'indexability_override'
+    response = env.http.post(RETRY, json=CONFIRM)
+    assert response.status_code == 503
+    assert response.json()['detail'] == 'Unable to persist indexability override for queued revectorization'
+    assert not env.db.tables.get('background_jobs')
+    env.chunk.assert_not_called()
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_slow_edit_cannot_replace_newer_embedding(env, fail):
+    url = card_url(env.http.post(CARDS, json={'title': 'initial'}).json())
+
+    def interleave(texts):
+        if texts[0].startswith('first'):
+            assert env.http.patch(url, json={'title': 'second'}).status_code == 200
+            if fail:
+                raise RuntimeError('late failure')
+            return [[1.0]]
+        return [[2.0]]
+
+    env.embed.side_effect = interleave
+    assert env.http.patch(url, json={**INDEXED, 'title': 'first'}).status_code == 200
+    assert env.embed.call_count == 2
+    env.collection.upsert.assert_called_once()
+    args = env.collection.upsert.call_args.kwargs
+    assert args['documents'][0].startswith('second') and args['embeddings'] == [[2.0]]
+    env.collection.delete.assert_not_called()
+    assert env.http.get(CARDS).json()[0]['allow_rag_index']
+
+
+@pytest.mark.parametrize('action', ['delete', 'revoke', 'reauthorize'])
+def test_failed_vector_delete_is_retryable(env, action):
+    row = env.http.post(CARDS, json=INDEXED).json()
+    url = card_url(row)
+    env.collection.delete.side_effect = RuntimeError('offline')
+    if action == 'delete':
+        assert env.http.delete(url).status_code == 200
+    else:
+        assert env.http.patch(url, json={'confirmed': False}).status_code == 200
+    task, = env.db.tables['pending_object_deletions']
+    assert task['status'] == 'pending' and task['device_uuid'] == DEVICE
+    assert task['source_type'] == 'handwritten_card_vector' and task['source_id'] == row['id']
+    assert task['object_key'] == notes.card_vector_id(row['id']) and task['allowed_prefix'] == 'handwritten_card_'
+    if action == 'reauthorize':
+        assert env.http.patch(url, json=INDEXED).status_code == 200
+    env.collection.delete.side_effect = None
+    deletions.retry_pending_object_deletions(client=cards.scoped_client(env.db, DEVICE), device_uuid=DEVICE)
+    assert env.collection.delete.call_count == (1 if action == 'reauthorize' else 2)
+    assert task['status'] == ('skipped' if action == 'reauthorize' else 'done')
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_withdrawal_during_upsert_removes_written_vector(env, deleted):
+    def withdraw(**kwargs):
+        if deleted:
+            env.db.tables[TABLE].clear()
+        else:
+            env.db.tables[TABLE][0].update(confirmed=False, allow_rag_index=False)
+
+    env.collection.upsert.side_effect = withdraw
+    response = env.http.post(CARDS, json=INDEXED)
+    assert response.status_code == (404 if deleted else 409)
+    ids = env.collection.upsert.call_args.kwargs['ids']
     env.collection.delete.assert_called_once_with(ids=ids)
     assert env.clear.call_count == 2
