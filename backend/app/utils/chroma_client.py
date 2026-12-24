@@ -15,12 +15,49 @@ def get_chroma_client() -> chromadb.PersistentClient:
     return chromadb.PersistentClient(path=settings.chroma_persist_path)
 
 
-def get_or_create_collection(collection_name: str | None = None) -> Collection:
-    """Get or create a collection used by ReadVerse."""
+def get_active_collection_name(collection_name: str | None = None) -> str:
+    if name := (collection_name or "").strip():
+        return name
+    if settings.chroma_use_v2_cosine_collection:
+        return settings.chroma_v2_collection_name
+    return settings.chroma_collection_name or DEFAULT_COLLECTION_NAME
+
+
+def get_collection_space(collection: object) -> str | None:
+    config = getattr(collection, "configuration_json", None)
+    hnsw = config.get("hnsw") if isinstance(config, dict) else None
+    space = hnsw.get("space") if isinstance(hnsw, dict) else None
+    if isinstance(space, str) and space.strip():
+        return space.strip().lower()
+    metadata = getattr(collection, "metadata", None)
+    space = metadata.get("hnsw:space") if isinstance(metadata, dict) else None
+    if isinstance(space, str) and space.strip():
+        return space.strip().lower()
+    return None
+
+
+def get_or_create_collection(
+    collection_name: str | None = None, *, distance_space: str | None = None
+) -> Collection:
     client = get_chroma_client()
-    name = (
-        collection_name
-        or settings.chroma_collection_name
-        or DEFAULT_COLLECTION_NAME
-    )
+    name = get_active_collection_name(collection_name)
+    if distance_space is None and (
+        settings.chroma_use_v2_cosine_collection or name == settings.chroma_v2_collection_name
+    ):
+        distance_space = settings.chroma_distance_space
+    if distance_space:
+        return client.get_or_create_collection(
+            name=name, configuration={"hnsw": {"space": distance_space}}
+        )
     return client.get_or_create_collection(name=name)
+
+
+def get_or_create_cosine_collection(
+    collection_name: str | None = None, *, client: object | None = None
+) -> Collection:
+    if client is None:
+        client = get_chroma_client()
+    return client.get_or_create_collection(
+        name=(collection_name or "").strip() or settings.chroma_v2_collection_name,
+        configuration={"hnsw": {"space": "cosine"}},
+    )

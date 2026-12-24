@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     chroma_persist_path: str = "./chroma_data"
     chroma_collection_name: str = "readverse_chunks_qwen_v4_2048"
+    chroma_v2_collection_name: str = "readverse_chunks_qwen_v4_2048_cosine_v2"
+    chroma_use_v2_cosine_collection: bool = False
+    chroma_distance_space: str = "cosine"
 
     jina_api_key: str = ""
 
@@ -43,6 +46,11 @@ class Settings(BaseSettings):
     rag_min_embedding_score: float = 0.2
     rag_rerank_enabled: bool = True
     rag_rerank_top_n: int = 5
+    rag_min_rerank_score: float = 0.25
+    rag_rerank_score_gap_threshold: float = 0.15
+    rag_query_cache_enabled: bool = True
+    rag_query_cache_ttl_sec: float = 300.0
+    rag_query_cache_max_entries: int = 256
     rag_rerank_instruct: str = "Given a web search query, retrieve relevant passages that answer the query."
     qwen_summary_enable_thinking: bool = False
     qwen_reader_qa_enable_thinking: bool = False

@@ -11,6 +11,11 @@ class RagInlineRequest(BaseModel):
     )
     top_k: int = Field(default=3, ge=1, le=5)
     exclude_doc_id: str | None = Field(default=None, description="Optional doc_id to exclude from retrieval")
+    scope_doc_ids: list[str] | None = Field(
+        default=None,
+        max_length=500,
+        description="Optional allowlist of doc_ids. None=full library; []=empty scope returning no hits.",
+    )
 
 
 class RagInlineHit(BaseModel):
@@ -37,6 +42,9 @@ class RagRetrievalTrace(BaseModel):
     rerank_error: str | None = None
     degraded_note: str | None = None
     latency_ms: int
+    collection_version: str = ""
+    scope_applied: bool = False
+    cache_hit: bool = False
 
 
 class RagInlineResponse(BaseModel):
