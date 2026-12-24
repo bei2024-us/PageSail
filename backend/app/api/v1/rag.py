@@ -1,8 +1,11 @@
 """Quest 4.1 inline RAG retrieval API and Quest 9.3 vector sync APIs."""
 
+from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
 import json
+import math
+import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -23,12 +26,73 @@ from app.schemas.rag import (
 )
 from app.services.rerank_service import rerank_texts
 from app.services.vectorizer_service import embed_texts
-from app.utils.chroma_client import get_or_create_collection
+from app.utils.chroma_client import get_active_collection_name, get_collection_space, get_or_create_collection
 from app.core.config import settings
 
 router = APIRouter(prefix="/api/v1/rag", tags=["RAG"])
 
 _VECTOR_SYNC_VERSION_DIGEST_CHARS = 24
+_inline_cache: OrderedDict[tuple, tuple[float, RagInlineResponse]] = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def clear_inline_rag_cache(device_uuid: str | None = None) -> int:
+    """Invalidate one device or all devices in this process."""
+    with _cache_lock:
+        keys = [key for key in _inline_cache if device_uuid is None or key[0] == device_uuid]
+        for key in keys:
+            del _inline_cache[key]
+        return len(keys)
+
+
+def _inline_cache_key(
+    device_uuid: str, query: str, top_k: int, exclude_doc_id: str,
+    scope: list[str] | None, collection_name: str,
+) -> tuple | None:
+    if (
+        not settings.rag_query_cache_enabled
+        or settings.rag_query_cache_ttl_sec <= 0
+        or settings.rag_query_cache_max_entries <= 0
+    ):
+        return None
+    scope_hash = "__all__" if scope is None else hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    return (
+        device_uuid, hashlib.sha256(query.encode()).hexdigest(), top_k, exclude_doc_id,
+        scope_hash, collection_name, settings.embedding_provider, settings.qwen_embedding_model,
+        settings.rag_rerank_enabled, settings.qwen_rerank_model if settings.rag_rerank_enabled else None,
+        settings.rag_rerank_top_n, settings.rag_rerank_score_gap_threshold,
+        settings.rag_min_embedding_score, settings.rag_min_rerank_score,
+    )
+
+
+def _cached_response(key: tuple, started_at: float) -> RagInlineResponse | None:
+    with _cache_lock:
+        entry = _inline_cache.get(key)
+        if entry is None:
+            return None
+        expires_at, response = entry
+        if time.monotonic() >= expires_at:
+            del _inline_cache[key]
+            return None
+        _inline_cache.move_to_end(key)
+    cached = response.model_copy(deep=True)
+    if cached.trace is not None:
+        cached.trace.cache_hit = True
+        cached.trace.latency_ms = max(0, round((time.perf_counter() - started_at) * 1000))
+    return cached
+
+
+def _cache_response(key: tuple, response: RagInlineResponse) -> None:
+    snapshot = response.model_copy(deep=True)
+    with _cache_lock:
+        now = time.monotonic()
+        for old_key, (expiry, _) in list(_inline_cache.items()):
+            if expiry <= now:
+                del _inline_cache[old_key]
+        _inline_cache[key] = (now + settings.rag_query_cache_ttl_sec, snapshot)
+        _inline_cache.move_to_end(key)
+        while len(_inline_cache) > settings.rag_query_cache_max_entries:
+            _inline_cache.popitem(last=False)
 
 
 @dataclass
@@ -96,8 +160,9 @@ def _build_vector_sync_status_from_snapshot(
     metadatas: list,
 ) -> VectorSyncStatusResponse:
     device_vector_count = len(ids)
+    collection_name = get_active_collection_name()
     server_version = _build_vector_sync_version(
-        collection_name=settings.chroma_collection_name,
+        collection_name=collection_name,
         ids=ids,
         documents=documents,
         metadatas=metadatas,
@@ -106,7 +171,7 @@ def _build_vector_sync_status_from_snapshot(
         device_uuid=device_uuid,
         server_version=server_version,
         total_vectors=device_vector_count,
-        collection_name=settings.chroma_collection_name,
+        collection_name=collection_name,
     )
 
 
@@ -119,6 +184,9 @@ def _build_vector_sync_status(device_uuid: str) -> VectorSyncStatusResponse:
 def _build_trace(
     *,
     started_at: float,
+    collection_name: str,
+    scope_applied: bool,
+    space: str | None = None,
     requested_top_k: int,
     candidate_count: int,
     returned_count: int,
@@ -129,7 +197,9 @@ def _build_trace(
     return RagRetrievalTrace(
         embedding_provider=settings.embedding_provider,
         embedding_model=settings.qwen_embedding_model,
-        collection_name=settings.chroma_collection_name,
+        collection_name=collection_name,
+        collection_version=f"{collection_name}:{space}" if space else collection_name,
+        scope_applied=scope_applied,
         requested_top_k=requested_top_k,
         candidate_count=candidate_count,
         returned_count=returned_count,
@@ -163,10 +233,43 @@ def _metadata_text(metadata: dict, key: str) -> str | None:
     return text or None
 
 
+def _distance_to_similarity(raw_distance: object) -> float | None:
+    if isinstance(raw_distance, bool) or not isinstance(raw_distance, (float, int)):
+        return None
+    try:
+        distance = float(raw_distance)
+    except OverflowError:
+        return None
+    if not math.isfinite(distance):
+        return None
+    return max(0.0, min(1.0, 1.0 - distance))
+
+
+def _should_apply_rerank(
+    candidates: list[RagCandidate], *, requested_top_k: int, rerank_enabled: bool,
+    score_gap_threshold: float,
+) -> bool:
+    if not rerank_enabled or len(candidates) <= 1:
+        return False
+    if score_gap_threshold <= 0 or len(candidates) > requested_top_k:
+        return True
+    scores = sorted((c.embedding_score for c in candidates), reverse=True)
+    return scores[0] - scores[1] <= score_gap_threshold
+
+
 def _select_eligible_candidates(
-    ranked: list[RagCandidate], min_score: float
+    ranked: list[RagCandidate], min_score: float, *, rerank_applied: bool = False,
+    min_rerank_score: float | None = None,
 ) -> tuple[list[RagCandidate], str | None]:
-    """P2-1：最低分兜底——仅保留 embedding_score >= min_score 的候选；全低于阈值则返回空 + degraded_note，避免库内无相关时强行回 topK 造成假关联。"""
+    if rerank_applied and min_rerank_score is not None:
+        eligible = []
+        for candidate in ranked:
+            if candidate.rerank_score is None:
+                if candidate.embedding_score >= min_score:
+                    eligible.append(candidate)
+            elif candidate.rerank_score >= min_rerank_score:
+                eligible.append(candidate)
+        return eligible, None if eligible else f"no_candidate_above_min_rerank_score({min_rerank_score:.2f})"
     eligible = [candidate for candidate in ranked if candidate.embedding_score >= min_score]
     note = None if eligible else f"no_candidate_above_min_score({min_score:.2f})"
     return eligible, note
@@ -181,11 +284,23 @@ async def inline_rag_retrieve(
     started_at = time.perf_counter()
     try:
         query = payload.current_text.strip()
-        if not query:
+        requested_top_k = payload.top_k
+        collection_name = get_active_collection_name()
+        exclude_doc_id = (payload.exclude_doc_id or "").strip()
+        scope_applied = payload.scope_doc_ids is not None
+        allowed_doc_ids = None
+        normalized_scope = None
+        if payload.scope_doc_ids is not None:
+            allowed_doc_ids = {doc.strip() for doc in payload.scope_doc_ids} - {"", exclude_doc_id}
+            normalized_scope = sorted(allowed_doc_ids)
+        if normalized_scope == [] or not query:
             return RagInlineResponse(
                 hits=[],
                 trace=_build_trace(
                     started_at=started_at,
+                    collection_name=collection_name,
+                    scope_applied=scope_applied,
+                    degraded_note="empty_scope" if normalized_scope == [] else None,
                     requested_top_k=payload.top_k,
                     candidate_count=0,
                     returned_count=0,
@@ -194,14 +309,22 @@ async def inline_rag_retrieve(
                 ),
             )
 
+        cache_key = _inline_cache_key(
+            device_uuid, query, requested_top_k, exclude_doc_id, normalized_scope, collection_name
+        )
+        if cache_key is not None:
+            cached = _cached_response(cache_key, started_at)
+            if cached is not None:
+                return cached
+
         query_embedding = embed_texts([query])[0]
-        requested_top_k = payload.top_k
         # Pull extra candidates so we can safely filter out current reading doc.
         query_top_k = min(max(requested_top_k * 6, requested_top_k + 8), 30)
         collection = get_or_create_collection()
-        exclude_doc_id = (payload.exclude_doc_id or "").strip()
-        query_conditions = [{"device_uuid": device_uuid}, {"rag_status": "ready"}]
-        if exclude_doc_id:
+        query_conditions: list[dict] = [{"device_uuid": device_uuid}, {"rag_status": "ready"}]
+        if normalized_scope is not None:
+            query_conditions.append({"doc_id": {"$in": normalized_scope}})
+        elif exclude_doc_id:
             query_conditions.append({"doc_id": {"$ne": exclude_doc_id}})
         query_filter = {"$and": query_conditions}
         result = collection.query(
@@ -219,21 +342,30 @@ async def inline_rag_retrieve(
         ids = ids_nested[0] if ids_nested else []
         docs = docs_nested[0] if docs_nested else []
         metas = metas_nested[0] if metas_nested else []
-        distances = distances_nested[0] if distances_nested else []
+        distances = distances_nested[0] or []
 
         candidates: list[RagCandidate] = []
         seen_chunk_ids: set[str] = set()
         for idx, chunk_id in enumerate(ids):
             metadata = metas[idx] if idx < len(metas) and isinstance(metas[idx], dict) else {}
-            doc_id = str(metadata.get("doc_id", ""))
+            if metadata.get("device_uuid", device_uuid) != device_uuid:
+                continue
+            if metadata.get("rag_status", "ready") != "ready":
+                continue
+            doc_id = metadata.get("doc_id")
+            if not isinstance(doc_id, str) or not doc_id:
+                continue
+            if allowed_doc_ids is not None and doc_id not in allowed_doc_ids:
+                continue
             if exclude_doc_id and doc_id == exclude_doc_id:
+                continue
+            score = _distance_to_similarity(distances[idx] if idx < len(distances) else None)
+            if score is None:
                 continue
             normalized_chunk_id = str(chunk_id)
             if normalized_chunk_id in seen_chunk_ids:
                 continue
             seen_chunk_ids.add(normalized_chunk_id)
-            distance = float(distances[idx]) if idx < len(distances) and distances[idx] is not None else 0.0
-            score = max(0.0, 1.0 - distance)
             candidates.append(
                 RagCandidate(
                     doc_id=doc_id,
@@ -248,7 +380,12 @@ async def inline_rag_retrieve(
         rerank_applied = False
         rerank_error = None
         ranked_candidates = candidates
-        if settings.rag_rerank_enabled and len(candidates) > 1:
+        if _should_apply_rerank(
+            candidates,
+            requested_top_k=requested_top_k,
+            rerank_enabled=settings.rag_rerank_enabled,
+            score_gap_threshold=settings.rag_rerank_score_gap_threshold,
+        ):
             try:
                 rerank_top_n = min(max(settings.rag_rerank_top_n, requested_top_k), len(candidates))
                 rerank_results = rerank_texts(
@@ -274,7 +411,8 @@ async def inline_rag_retrieve(
                 rerank_error = str(exc)
 
         eligible_candidates, degraded_note = _select_eligible_candidates(
-            ranked_candidates, settings.rag_min_embedding_score
+            ranked_candidates, settings.rag_min_embedding_score,
+            rerank_applied=rerank_applied, min_rerank_score=settings.rag_min_rerank_score,
         )
 
         selected: list[RagCandidate] = []
@@ -296,10 +434,13 @@ async def inline_rag_retrieve(
                     break
 
         hits = [_candidate_to_hit(candidate) for candidate in selected[:requested_top_k]]
-        return RagInlineResponse(
+        response = RagInlineResponse(
             hits=hits,
             trace=_build_trace(
                 started_at=started_at,
+                collection_name=collection_name,
+                space=get_collection_space(collection),
+                scope_applied=scope_applied,
                 requested_top_k=requested_top_k,
                 candidate_count=len(candidates),
                 returned_count=len(hits),
@@ -308,6 +449,9 @@ async def inline_rag_retrieve(
                 degraded_note=degraded_note,
             ),
         )
+        if cache_key is not None and rerank_error is None:
+            _cache_response(cache_key, response)
+        return response
     except Exception as exc:
         raise internal_error(exc, label="Inline RAG failed") from exc
 

@@ -1,11 +1,19 @@
 import unittest
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from pydantic import ValidationError
+
+from app.api.v1 import rag
 from app.api.v1.rag import RagCandidate, _select_eligible_candidates
+from app.core.config import settings
+from app.schemas.rag import RagInlineRequest
 from app.services import rerank_service
 from app.services import vectorizer_service
 from app.services.vectorizer_service import MAX_SENTENCE_CHARS, build_markdown_chunks, chunk_and_store
+from app.utils import chroma_client
 
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -328,6 +336,248 @@ class RagQualityUpgradeTest(unittest.TestCase):
         self.assertEqual(eligible, [])
         self.assertIsNotNone(note)
         self.assertIn("min_score", note or "")
+
+
+class ChromaRoutingTest(unittest.TestCase):
+    def test_legacy_and_v2_routing(self):
+        cosine = {"hnsw": {"space": "cosine"}}
+        with (
+            patch.object(chroma_client, "get_chroma_client") as factory,
+            patch.multiple(settings, chroma_use_v2_cosine_collection=False,
+                           chroma_collection_name="legacy", chroma_v2_collection_name="new_v2",
+                           chroma_distance_space="cosine"),
+        ):
+            create = factory.return_value.get_or_create_collection
+            chroma_client.get_or_create_collection()
+            create.assert_called_once_with(name="legacy")
+            chroma_client.get_or_create_collection(" new_v2 ")
+            create.assert_called_with(name="new_v2", configuration=cosine)
+            chroma_client.get_or_create_collection("custom", distance_space="ip")
+            create.assert_called_with(name="custom", configuration={"hnsw": {"space": "ip"}})
+            chroma_client.get_or_create_cosine_collection()
+            create.assert_called_with(name="new_v2", configuration=cosine)
+            settings.chroma_use_v2_cosine_collection = True
+            chroma_client.get_or_create_collection()
+            create.assert_called_with(name="new_v2", configuration=cosine)
+            self.assertEqual(chroma_client.get_active_collection_name(" custom "), "custom")
+            status = rag._build_vector_sync_status_from_snapshot("dev", [], [], [])
+            self.assertEqual(status.collection_name, "new_v2")
+            self.assertTrue(status.server_version.startswith("new_v2:0:"))
+
+    def test_space_uses_actual_config_then_metadata(self):
+        collection = SimpleNamespace(name="example_cosine_v2")
+        self.assertIsNone(chroma_client.get_collection_space(collection))
+        collection.metadata = {"hnsw:space": " IP "}
+        self.assertEqual(chroma_client.get_collection_space(collection), "ip")
+        collection.configuration_json = {"hnsw": {"space": " L2 "}}
+        self.assertEqual(chroma_client.get_collection_space(collection), "l2")
+
+
+class InlineRagTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        rag.clear_inline_rag_cache()
+        self.enterContext(patch.multiple(
+            settings, rag_query_cache_enabled=True, rag_query_cache_ttl_sec=300,
+            rag_query_cache_max_entries=256, rag_rerank_enabled=True,
+            rag_rerank_score_gap_threshold=0.15, rag_min_embedding_score=0.2,
+            rag_min_rerank_score=0.25, chroma_use_v2_cosine_collection=False,
+            chroma_collection_name="test_legacy", qwen_embedding_model="test_model",
+        ))
+        self.embed = self.enterContext(patch.object(rag, "embed_texts", return_value=[[1.0, 0.0]]))
+        self.rerank = self.enterContext(patch.object(rag, "rerank_texts", return_value=[
+            rerank_service.RerankItem(0, 0.9), rerank_service.RerankItem(1, 0.8),
+        ]))
+        self.get_collection = self.enterContext(patch.object(rag, "get_or_create_collection"))
+        self.collection = self.get_collection.return_value
+        self.set_rows([0.1, 0.15])
+
+    def tearDown(self):
+        rag.clear_inline_rag_cache()
+
+    def set_rows(self, distances, metadata=None):
+        if metadata is None:
+            metadata = [{"doc_id": str(i)} for i in range(len(distances))]
+        ids = [f"chunk-{i}" for i in range(len(metadata))]
+        self.collection.query.return_value = {
+            "ids": [ids], "documents": [ids], "metadatas": [metadata], "distances": [distances],
+        }
+
+    async def retrieve(self, text="query", device="dev", **kwargs):
+        return await rag.inline_rag_retrieve(RagInlineRequest(current_text=text, **kwargs), device)
+
+    async def test_ephemeral_cosine_scope_before_retrieval(self):
+        import chromadb
+
+        name = f"scope_{uuid.uuid4().hex}"
+        client = chromadb.EphemeralClient()
+        collection = chroma_client.get_or_create_cosine_collection(name, client=client)
+        self.addCleanup(client.delete_collection, name)
+        self.assertEqual(chroma_client.get_collection_space(collection), "cosine")
+        self.enterContext(patch.object(settings, "chroma_v2_collection_name", name))
+        settings.chroma_use_v2_cosine_collection = True
+        settings.rag_rerank_enabled = False
+        raw_ids = []
+
+        def record_query(**kwargs):
+            rows = collection.query(**kwargs)
+            raw_ids.append(rows["ids"][0])
+            return rows
+
+        self.get_collection.return_value = SimpleNamespace(
+            query=record_query, configuration_json=collection.configuration_json
+        )
+        ids = ["a", "b", "c", "d", "foreign", "pending"]
+        collection.add(
+            ids=ids, documents=ids,
+            embeddings=[[1.0, y] for y in (0.0, 0.2, 0.4, 0.8, 0.0, 0.0)],
+            metadatas=[{
+                "doc_id": doc, "device_uuid": "other" if doc == "foreign" else "dev",
+                "rag_status": "processing" if doc == "pending" else "ready",
+            } for doc in ids],
+        )
+        full = await self.retrieve(top_k=5)
+        self.assertEqual([h.doc_id for h in full.hits], ["a", "b", "c", "d"])
+        self.assertEqual(full.trace.collection_version, f"{name}:cosine")
+        for scope in (["d"], ["d", "foreign", "pending"]):
+            scoped = await self.retrieve(scope_doc_ids=scope, top_k=1)
+            self.assertEqual([h.doc_id for h in scoped.hits], ["d"])
+            self.assertEqual(scoped.trace.candidate_count, 1)
+        self.assertEqual((await self.retrieve(scope_doc_ids=["foreign", "pending"])).hits, [])
+        self.assertEqual(raw_ids, [["a", "b", "c", "d"], ["d"], ["d"], []])
+
+    async def test_invalid_and_missing_distances_are_dropped(self):
+        bad = [None, float("nan"), float("inf"), float("-inf"), True, False, "bad"]
+        self.set_rows([0.3, *bad], [{"doc_id": "doc"}] * (len(bad) + 2))
+        result = await self.retrieve()
+        self.assertEqual(result.trace.candidate_count, 1)
+        self.assertEqual([h.score for h in result.hits], [0.7])
+        self.assertEqual(rag._distance_to_similarity(-0.1), 1.0)
+        self.assertEqual(rag._distance_to_similarity(1.5), 0.0)
+
+    async def test_empty_scope_never_queries(self):
+        for scope in ([], [" "], ["doc-x"], [" doc-x ", "", "doc-x"]):
+            result = await self.retrieve(scope_doc_ids=scope, exclude_doc_id="doc-x")
+            self.assertEqual(result.hits, [])
+            trace = result.trace
+            self.assertTrue(trace.scope_applied)
+            self.assertFalse(trace.cache_hit)
+            self.assertEqual(trace.degraded_note, "empty_scope")
+            self.assertEqual((trace.candidate_count, trace.returned_count), (0, 0))
+            self.assertEqual(trace.collection_version, "test_legacy")
+        self.embed.assert_not_called()
+        self.get_collection.assert_not_called()
+        self.rerank.assert_not_called()
+
+    async def test_scope_normalization_and_defensive_checks(self):
+        full = await self.retrieve(scope_doc_ids=None)
+        self.assertFalse(full.trace.scope_applied)
+        self.assertEqual(len(full.hits), 2)
+        self.set_rows([0.1] * 5, [
+            {"doc_id": "b", "device_uuid": "other"}, {"doc_id": "a", "rag_status": "pending"},
+            {"doc_id": "outside"}, {"doc_id": "excluded"}, {"doc_id": "a"},
+        ])
+        result = await self.retrieve(scope_doc_ids=[" b ", "a", "a", "", "excluded"], exclude_doc_id="excluded")
+        self.assertTrue(result.trace.scope_applied)
+        self.assertEqual([h.chunk_id for h in result.hits], ["chunk-4"])
+        self.assertEqual(self.collection.query.call_args.kwargs["where"], {"$and": [
+            {"device_uuid": "dev"}, {"rag_status": "ready"}, {"doc_id": {"$in": ["a", "b"]}},
+        ]})
+        same = await self.retrieve(scope_doc_ids=["a", "b"], exclude_doc_id="excluded")
+        self.assertTrue(same.trace.cache_hit)
+        with self.assertRaises(ValidationError):
+            await self.retrieve(scope_doc_ids=["a"] * 501)
+
+    async def test_rerank_threshold_and_unranked_tail(self):
+        self.set_rows([0.01, 0.3, 0.85, 0.95])
+        self.rerank.return_value = [rerank_service.RerankItem(2, 0.9), rerank_service.RerankItem(0, 0.1)]
+        result = await self.retrieve()
+        self.assertTrue(result.trace.rerank_applied)
+        self.assertEqual([(h.doc_id, h.score) for h in result.hits], [("2", 0.9), ("1", 0.7)])
+        self.set_rows([0.1, 0.2])
+        self.rerank.return_value = [rerank_service.RerankItem(i, 0.24) for i in range(2)]
+        rejected = await self.retrieve("other")
+        self.assertEqual(rejected.hits, [])
+        self.assertEqual(rejected.trace.degraded_note, "no_candidate_above_min_rerank_score(0.25)")
+
+    async def test_rerank_gate(self):
+        self.set_rows([0.7, 0.1])
+        self.assertFalse((await self.retrieve(top_k=2)).trace.rerank_applied)
+        self.rerank.assert_not_called()
+        self.assertTrue((await self.retrieve(top_k=1)).trace.rerank_applied)
+        settings.rag_rerank_score_gap_threshold = 0
+        self.assertTrue((await self.retrieve(top_k=2)).trace.rerank_applied)
+        settings.rag_rerank_score_gap_threshold = 0.125
+        self.set_rows([0.125, 0.25])
+        self.assertTrue((await self.retrieve(top_k=2)).trace.rerank_applied)
+        settings.rag_rerank_enabled = False
+        self.assertFalse((await self.retrieve(top_k=1)).trace.rerank_applied)
+        self.assertEqual(self.rerank.call_count, 3)
+
+    async def test_cache_deep_copies_and_skips_providers(self):
+        with patch.object(rag, "time", wraps=rag.time) as clock:
+            clock.perf_counter.side_effect = [1, 2, 3, 3.002]
+            first = await self.retrieve()
+            self.assertFalse(first.trace.cache_hit)
+            first.hits.clear()
+            second = await self.retrieve()
+            self.assertTrue(second.trace.cache_hit)
+            self.assertEqual(second.trace.latency_ms, 2)
+            second.hits[0].content = "mutated"
+        third = await self.retrieve()
+        self.assertEqual(third.hits[0].content, "chunk-0")
+        for provider in (self.embed, self.get_collection, self.collection.query, self.rerank):
+            provider.assert_called_once()
+
+    async def test_cache_partition_and_device_invalidation(self):
+        await self.retrieve()
+        self.assertFalse((await self.retrieve(device="other")).trace.cache_hit)
+        self.assertFalse((await self.retrieve(scope_doc_ids=["0"])).trace.cache_hit)
+        self.assertFalse((await self.retrieve(scope_doc_ids=["1"])).trace.cache_hit)
+        self.assertEqual(rag.clear_inline_rag_cache(device_uuid="dev"), 3)
+        self.assertTrue((await self.retrieve(device="other")).trace.cache_hit)
+        self.assertFalse((await self.retrieve()).trace.cache_hit)
+        self.assertFalse((await self.retrieve(top_k=2)).trace.cache_hit)
+        self.assertFalse((await self.retrieve(exclude_doc_id="0")).trace.cache_hit)
+        for field, value in (
+            ("chroma_use_v2_cosine_collection", True), ("qwen_embedding_model", "new_model"),
+            ("embedding_provider", "alternate"), ("qwen_rerank_model", "new_rerank"),
+            ("rag_rerank_top_n", settings.rag_rerank_top_n + 1), ("rag_min_embedding_score", 0.4),
+            ("rag_min_rerank_score", 0.3), ("rag_rerank_score_gap_threshold", 0.2),
+            ("rag_rerank_enabled", False),
+        ):
+            with self.subTest(field=field), patch.object(settings, field, value):
+                self.assertFalse((await self.retrieve()).trace.cache_hit)
+
+    async def test_cache_fixed_ttl(self):
+        settings.rag_query_cache_ttl_sec = 10
+        with patch.object(rag, "time", wraps=rag.time) as clock:
+            clock.monotonic.return_value = 100
+            await self.retrieve()
+            clock.monotonic.return_value = 109
+            self.assertTrue((await self.retrieve()).trace.cache_hit)
+            clock.monotonic.return_value = 110
+            self.assertFalse((await self.retrieve()).trace.cache_hit)
+
+    async def test_cache_lru_bound(self):
+        settings.rag_query_cache_max_entries = 2
+        await self.retrieve("a")
+        await self.retrieve("b")
+        self.assertTrue((await self.retrieve("a")).trace.cache_hit)
+        await self.retrieve("c")
+        self.assertTrue((await self.retrieve("a")).trace.cache_hit)
+        self.assertFalse((await self.retrieve("b")).trace.cache_hit)
+        self.assertEqual(rag.clear_inline_rag_cache(), 2)
+
+    async def test_cache_bypass_and_rerank_error_retry(self):
+        self.rerank.side_effect = RuntimeError("offline")
+        self.assertEqual((await self.retrieve()).trace.rerank_error, "offline")
+        self.rerank.side_effect = None
+        retry = await self.retrieve()
+        self.assertFalse(retry.trace.cache_hit)
+        self.assertTrue(retry.trace.rerank_applied)
+        settings.rag_query_cache_enabled = False
+        self.assertFalse((await self.retrieve()).trace.cache_hit)
+        self.assertEqual(self.embed.call_count, 3)
 
 
 if __name__ == "__main__":
