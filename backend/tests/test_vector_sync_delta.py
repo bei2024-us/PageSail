@@ -62,7 +62,7 @@ class VectorSyncDeltaTest(unittest.TestCase):
             "stable_paragraph_id": "rvp-123abcd",
             "page_index": 0,
         }
-        metadata = [{**_FAKE_VECTOR_METADATAS[0], **anchors}, _FAKE_VECTOR_METADATAS[1]]
+        metadata = [{**_FAKE_VECTOR_METADATAS[0], "rag_status": "ready", **anchors}, _FAKE_VECTOR_METADATAS[1]]
         snapshot = {
             "ids": _FAKE_VECTOR_IDS[:2], "documents": _FAKE_VECTOR_DOCUMENTS[:2], "metadatas": metadata,
         }

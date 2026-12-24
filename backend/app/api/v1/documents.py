@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 import uuid as uuid_lib
 
+import anyio
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -727,7 +728,7 @@ def _delete_background_jobs_for_document(*, client, device_uuid: str, doc_id: st
         (
             client.table("background_jobs")
             .delete()
-            .eq("job_type", _BACKGROUND_JOB_DOCUMENT_PARSE)
+            .in_("job_type", [_BACKGROUND_JOB_DOCUMENT_PARSE, "document_vectorize"])
             .eq("resource_id", doc_id)
             .eq("device_uuid", device_uuid)
             .execute()
@@ -2182,6 +2183,17 @@ async def create_document(
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentCreateResponse:
     """Create a document for current anonymous device."""
+    return await anyio.to_thread.run_sync(
+        _create_document_sync, payload, background_tasks, device_uuid, idempotency_key,
+    )
+
+
+def _create_document_sync(
+    payload: DocumentCreate,
+    background_tasks: BackgroundTasks,
+    device_uuid: str,
+    idempotency_key: str | None,
+) -> DocumentCreateResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         key = _normalize_idempotency_key(idempotency_key)
@@ -2311,6 +2323,10 @@ async def list_documents(
     device_uuid: str = Depends(get_device_uuid),
 ) -> list[DocumentItem]:
     """List documents for current anonymous device without returning full article bodies."""
+    return await anyio.to_thread.run_sync(_list_documents_sync, limit, offset, device_uuid)
+
+
+def _list_documents_sync(limit: int, offset: int, device_uuid: str) -> list[DocumentItem]:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         _retry_pending_object_deletions_best_effort(client=client, device_uuid=device_uuid)
@@ -2373,6 +2389,10 @@ async def delete_document(
     device_uuid: str = Depends(get_device_uuid),
 ) -> DocumentDeleteResponse:
     """Delete one document and its server-side derived records for this device."""
+    return await anyio.to_thread.run_sync(_delete_document_sync, doc_id, device_uuid)
+
+
+def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         existing = (
@@ -2524,6 +2544,14 @@ async def import_link_document(
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentLinkImportResponse:
     """Import a web link through Jina Reader and persist it as a link document."""
+    return await anyio.to_thread.run_sync(_import_link_document_sync, payload, device_uuid, idempotency_key)
+
+
+def _import_link_document_sync(
+    payload: DocumentLinkImportRequest,
+    device_uuid: str,
+    idempotency_key: str | None,
+) -> DocumentLinkImportResponse:
     try:
         url = _normalize_link_url_for_storage(str(payload.url))
         client = scoped_client(get_supabase_client(), device_uuid)
@@ -2648,11 +2676,9 @@ async def upload_document_for_parse(
         )
         raise HTTPException(status_code=400, detail=detail)
 
-    tmp_path: Path | None = None
     try:
         key = _normalize_idempotency_key(idempotency_key)
-        client = scoped_client(get_supabase_client(), device_uuid) if key else None
-        previous = _find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
+        previous = await anyio.to_thread.run_sync(_lookup_upload, device_uuid, key) if key else None
         if previous:
             return DocumentUploadResponse(
                 task_id=previous["id"], doc_id=previous["id"], device_uuid=device_uuid,
@@ -2661,9 +2687,28 @@ async def upload_document_for_parse(
                 created_at=previous.get("created_at") or _utc_now(),
             )
         upload = await _store_validated_document_upload(file, suffix=suffix)
-        tmp_path = upload.path
-        if client is None:
-            client = scoped_client(get_supabase_client(), device_uuid)
+        # Once the file exists, ensure the scheduler either transfers ownership or unlinks it.
+        with anyio.CancelScope(shield=True):
+            return await anyio.to_thread.run_sync(
+                _schedule_upload, background_tasks, upload.path, device_uuid, original_name, suffix, key,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise internal_error(exc, label="Upload document failed") from exc
+
+
+def _lookup_upload(device_uuid: str, key: str) -> dict | None:
+    client = scoped_client(get_supabase_client(), device_uuid)
+    return _find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
+
+
+def _schedule_upload(
+    background_tasks: BackgroundTasks, tmp_path: Path, device_uuid: str,
+    original_name: str, suffix: str, key: str | None,
+) -> DocumentUploadResponse:
+    try:
+        client = scoped_client(get_supabase_client(), device_uuid)
 
         created_doc = _insert_document_row(
             client=client,
@@ -2738,10 +2783,6 @@ async def upload_document_for_parse(
             status="pending",
             created_at=_utc_now(),
         )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise internal_error(exc, label="Upload document failed") from exc
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
@@ -2769,6 +2810,10 @@ async def get_document(
     device_uuid: str = Depends(get_device_uuid),
 ) -> DocumentItem:
     """Fetch one full document body for current anonymous device."""
+    return await anyio.to_thread.run_sync(_get_document_sync, doc_id, device_uuid)
+
+
+def _get_document_sync(doc_id: UUID, device_uuid: str) -> DocumentItem:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         try:
@@ -2815,8 +2860,20 @@ async def revectorize_document(
     device_uuid: str = Depends(get_device_uuid),
 ) -> DocumentRevectorizeResponse:
     """Retry vectorization for one readable document without bypassing quality gates."""
+    return await anyio.to_thread.run_sync(
+        _revectorize_document_sync, doc_id, device_uuid, settings.background_worker_mode == "pg_worker",
+    )
+
+
+def _revectorize_document_sync(
+    doc_id: UUID,
+    device_uuid: str,
+    enqueue: bool,
+    client=None,
+) -> DocumentRevectorizeResponse:
     try:
-        client = scoped_client(get_supabase_client(), device_uuid)
+        if client is None:
+            client = scoped_client(get_supabase_client(), device_uuid)
         result = (
             client.table("documents")
             .select("id, title, raw_content, source_url, document_type, parse_status, image_assets")
@@ -2859,6 +2916,15 @@ async def revectorize_document(
                 )
         else:
             markdown_text = _build_vector_markdown(title, raw_content)
+
+        if enqueue:
+            job_id = create_background_job(
+                client=client, device_uuid=device_uuid, job_type="document_vectorize",
+                resource_id=str(doc_id), metadata={"doc_id": str(doc_id), "source": "revectorize"},
+            )
+            if not job_id:
+                raise HTTPException(status_code=503, detail="Unable to queue vectorization")
+            return DocumentRevectorizeResponse(doc_id=doc_id, rag_status="pending")
 
         vector_result = _vectorize_document_content(
             markdown_text=markdown_text,
@@ -2903,6 +2969,14 @@ async def update_document_title(
     name is resolved client-side from the documents cache; clients pull a targeted
     delta on ``title_synced``.
     """
+    return await anyio.to_thread.run_sync(_update_document_title_sync, doc_id, payload, device_uuid)
+
+
+def _update_document_title_sync(
+    doc_id: UUID,
+    payload: DocumentTitleUpdateRequest,
+    device_uuid: str,
+) -> DocumentTitleUpdateResponse:
     new_title = payload.title.strip()
     if not new_title:
         raise HTTPException(status_code=400, detail="Document title cannot be empty")

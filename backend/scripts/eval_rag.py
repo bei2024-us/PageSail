@@ -274,9 +274,9 @@ def _int_from_trace(trace: dict[str, Any], key: str) -> int | None:
 
 def _extract_hits(response_payload: dict[str, Any]) -> list[dict[str, Any]]:
     hits = response_payload.get("hits")
-    if not isinstance(hits, list):
-        return []
-    return [hit for hit in hits if isinstance(hit, dict)]
+    if not isinstance(hits, list) or any(not isinstance(hit, dict) for hit in hits):
+        raise ValueError("Malformed hits payload: expected list of objects")
+    return hits
 
 
 def collect_trace_warnings(
@@ -605,8 +605,6 @@ def run_evaluation(
                 )
             )
             elapsed_ms = max(0, round((time.perf_counter() - started_at) * 1000))
-            if case.should_abstain and not isinstance(payload.get("hits"), list):
-                raise ValueError("Missing or invalid hits list; cannot verify abstention")
             result = evaluate_response(case, payload, fallback_latency_ms=elapsed_ms, thresholds=thresholds)
         except Exception as exc:
             result = build_error_result(case, str(exc))

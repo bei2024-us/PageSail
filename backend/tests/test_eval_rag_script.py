@@ -337,6 +337,17 @@ class GoldenEvalTest(unittest.TestCase):
         self.assertIsNone(rows[0].abstention_pass)
         self.assertIsNone(eval_rag.compute_metrics(rows)["false_positive_rate"])
 
+    @patch.object(eval_rag, "call_inline_rag_with_testclient")
+    def test_malformed_hits_are_errors_not_abstentions(self, call):
+        for hits in ([None], "invalid", [{}, "bad"]):
+            with self.subTest(hits=hits):
+                call.return_value = {"hits": hits}
+                rows = eval_rag.run_evaluation((self.negative,), device_uuid="test", api_base_url=None, timeout=1)
+                self.assertFalse(rows[0].ok)
+                self.assertEqual(rows[0].error, "Malformed hits payload: expected list of objects")
+                self.assertIsNone(rows[0].abstention_pass)
+                self.assertIsNone(eval_rag.compute_metrics(rows)["false_positive_rate"])
+
     def test_anchor_fields_and_id_boundaries(self):
         case = replace(self.b01, expected_anchors=("P-1",), required_fact_phrases=("Fact",))
         hit = dict(doc_id=case.expected_doc_ids[0], content="a FACT", chunk_id="p-10")
