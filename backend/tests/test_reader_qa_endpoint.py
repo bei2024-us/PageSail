@@ -76,9 +76,15 @@ class ReaderQaEndpointValidationTest(unittest.TestCase):
 
     def test_missing_api_key_returns_503_before_streaming(self):
         # WC-Q5：缺 QWEN_API_KEY 时在流式开始前返回 503，而非流到一半报错。
-        with patch.object(reader_qa_api.settings, "qwen_api_key", ""):
+        with patch.multiple(reader_qa_api.settings, qwen_api_key="", byok_platform_free_daily_quota=-1):
             response = self.client.post("/api/v1/reader/qa/stream", json=_qa_payload())
         self.assertEqual(response.status_code, 503)
+
+    def test_missing_byok_returns_403_when_fallback_disabled(self):
+        with patch.object(reader_qa_api.settings, "byok_platform_free_daily_quota", 0):
+            response = self.client.post("/api/v1/reader/qa/stream", json=_qa_payload())
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["detail"]["code"], "byok_required")
 
 
 if __name__ == "__main__":

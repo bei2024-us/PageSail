@@ -7,7 +7,9 @@ from collections.abc import Iterator, Sequence
 import logging
 import re
 
+from app.core.byok import ByokLlmConfig
 from app.core.config import settings
+from app.services.byok_llm_client import stream_text_completion
 from app.schemas.reader_qa import RagHitSource, ReaderQaRequest, ReaderQaSource
 from app.utils.chroma_client import get_or_create_collection
 
@@ -360,5 +362,12 @@ def build_reader_qa_context(*, client, device_uuid: str, payload: ReaderQaReques
     )
 
 
-def stream_reader_question_answer(context: ReaderQaContext) -> Iterator[str]:
+def stream_reader_question_answer(
+    context: ReaderQaContext, *, byok_config: ByokLlmConfig | None = None,
+) -> Iterator[str]:
+    if byok_config is not None:
+        return stream_text_completion(
+            byok_config, system_prompt=context.system_prompt, user_prompt=context.user_prompt,
+            max_tokens=context.max_tokens,
+        )
     return _stream_answer(context.system_prompt, context.user_prompt, context.max_tokens)

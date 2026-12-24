@@ -283,9 +283,12 @@ class PaidEndpointShortCircuitTest(unittest.TestCase):
         }
 
     def test_over_limit_short_circuits_before_downstream(self):
-        with patch.object(
-            reader_qa_api, "get_supabase_client", side_effect=RuntimeError("downstream boom"),
-        ) as mocked:
+        with (
+            patch.object(reader_qa_api.settings, "byok_platform_free_daily_quota", -1),
+            patch.object(
+                reader_qa_api, "get_supabase_client", side_effect=RuntimeError("downstream boom"),
+            ) as mocked,
+        ):
             r1 = self.client.post("/api/v1/reader/qa/stream", json=self._payload())
             r2 = self.client.post("/api/v1/reader/qa/stream", json=self._payload())
             r3 = self.client.post("/api/v1/reader/qa/stream", json=self._payload())

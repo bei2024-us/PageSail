@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     llm_provider: str = "qwen"
     embedding_provider: str = "qwen"
     tts_provider: str = "qwen"
+    # 0: require BYOK (403 byok_required); N>0: N platform calls/device/day
+    # (429 free_quota_exceeded); -1: unlimited platform fallback for local dev/tests.
+    byok_platform_free_daily_quota: int = 0
     qwen_api_key: str = ""
     qwen_compatible_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     qwen_text_model: str = "qwen3.7-max"
