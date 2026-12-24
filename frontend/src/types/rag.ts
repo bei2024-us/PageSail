@@ -12,12 +12,17 @@ export type RagInlineHit = {
   rag_hit_source?: RagHitSourceValue | null;
   section_title?: string | null;
   content_type?: string | null;
+  chunk_strategy?: string | null;
+  parent_chunk_id?: string | null;
+  stable_paragraph_id?: string | null;
+  page_index?: number | null;
 };
 
 export type RagInlineRequest = {
   current_text: string;
   top_k?: number;
   exclude_doc_id?: string;
+  scope_doc_ids?: string[] | null;
 };
 
 export type RagInlineResponse = {
@@ -38,6 +43,9 @@ export type RagRetrievalTrace = {
   rerank_error?: string | null;
   degraded_note?: string | null;
   latency_ms: number;
+  collection_version?: string;
+  scope_applied?: boolean;
+  cache_hit?: boolean;
 };
 
 export type VectorSyncStatusResponse = {
@@ -70,6 +78,10 @@ export type VectorChunkItem = {
   source_url?: string | null;
   section_title?: string | null;
   content_type?: string | null;
+  chunk_strategy?: string | null;
+  parent_chunk_id?: string | null;
+  stable_paragraph_id?: string | null;
+  page_index?: number | null;
   parse_status?: string | null;
   quality_status?: string | null;
   quality_reason_code?: string | null;

@@ -1,9 +1,130 @@
 import type { DocumentItem } from '../types/document';
+import type { RagInlineHit, RagInlineRequest, RagInlineResponse } from '../types/rag';
+import type { Filing } from './folders';
+import { fetchInlineRag } from '../api/rag';
+import { resolveDegradedNotice } from './degradedDocument';
 import { parseVoiceNoteContent } from './voiceNote';
-import type { ReaderAnnotation } from '../offline/readerAnnotations';
+import { matchesTermPhrase } from '../offline/connections';
+import { normalizeLocalRagText } from '../offline/localRagTokenizer';
+import { retrieveLocalRagHits, type RetrieveLocalRagOptions } from '../offline/localRagRetriever';
+import { readLocalEmbeddingModelState } from '../offline/localEmbeddingModelManager';
+import {
+  expandQueryWithConfirmedTerms,
+  getTerminologyVersion,
+  type ConfirmedTermMatch,
+} from '../offline/terminologyStore';
+import {
+  UNARCHIVED_SOURCE_LABEL,
+  isUnarchivedAnnotation,
+  type ReaderAnnotation,
+} from '../offline/readerAnnotations';
+import { readLocalVectorStore, type LocalVectorStoreSnapshot } from '../offline/vectorStore';
 
-export type LibraryMatch = {doc: DocumentItem; kind:string; excerpt:string; anchor:string};
-export function matchLibrary(docs:DocumentItem[], input:string, tab='全部') {
+export type LibraryMatch = {
+  doc: DocumentItem;
+  kind: string;
+  excerpt: string;
+  anchor: string;
+};
+
+export type SearchMatchType =
+  | 'literal'
+  | 'confirmed_term'
+  | 'semantic'
+  | 'relation';
+
+export type UnifiedSearchChannel = 'local_lexical' | 'local_vector' | 'cloud';
+
+export type SearchMode = 'combined' | 'literal_only';
+
+export type SearchScopeMode = 'all' | 'folder';
+
+export type UnifiedSearchHit = {
+  docId: string;
+  chunkId?: string;
+  anchorId?: string | null;
+  pageIndex?: number | null;
+  matchType: SearchMatchType;
+  evidenceText: string;
+  provenance: string;
+  channel: UnifiedSearchChannel;
+  title?: string;
+  anchorText?: string;
+  score?: number;
+  previewOnly?: boolean;
+  matchedTerm?: string;
+  expandedTerm?: string;
+  sourceDocId?: string | null;
+};
+
+export type GroupedDocumentSearchResult = {
+  docId: string;
+  doc?: DocumentItem;
+  title: string;
+  primaryHit: UnifiedSearchHit;
+  additionalHits: UnifiedSearchHit[];
+  totalHits: number;
+  topScore: number;
+  previewOnly: boolean;
+};
+
+export const SEARCH_MATCH_TYPE_LABELS: Record<SearchMatchType, string> = {
+  literal: '原词命中',
+  confirmed_term: '已确认的对应词',
+  semantic: '语义相关',
+  relation: '相关应用或分歧',
+};
+
+const MATCH_TYPE_PRIORITY_BONUS: Record<SearchMatchType, number> = {
+  literal: 1.0,
+  confirmed_term: 0.5,
+  relation: 0.25,
+  semantic: 0,
+};
+
+const RRF_K = 60;
+const MAX_SHELF_CACHE_ENTRIES = 48;
+
+export type ResolvedFolderScope = {
+  scopeDocIds: string[] | undefined;
+  scopedDocs: DocumentItem[];
+  isEmptyFolder: boolean;
+  scopeLabel: string;
+  folderMembershipKey: string;
+};
+
+export function resolveFolderScope(
+  docs: DocumentItem[],
+  filing: Filing,
+  scopeMode: SearchScopeMode,
+  folderId?: string,
+): ResolvedFolderScope {
+  if (scopeMode === 'all') {
+    return {
+      scopeDocIds: undefined,
+      scopedDocs: docs,
+      isEmptyFolder: false,
+      scopeLabel: '全部个人库',
+      folderMembershipKey: 'all',
+    };
+  }
+  const targetFolderId = folderId?.trim() || 'inbox';
+  const scopedDocs = docs.filter((doc) => (filing.locations[doc.id] || 'inbox') === targetFolderId);
+  const scopeDocIds = scopedDocs.map((doc) => doc.id).sort();
+  const folderName =
+    targetFolderId === 'inbox'
+      ? '待整理'
+      : filing.folders.find((f) => f.id === targetFolderId)?.name || '当前文件夹';
+  return {
+    scopeDocIds,
+    scopedDocs,
+    isEmptyFolder: scopeDocIds.length === 0,
+    scopeLabel: folderName,
+    folderMembershipKey: `${targetFolderId}:${scopeDocIds.join(',')}`,
+  };
+}
+
+export function matchLibrary(docs: DocumentItem[], input: string, tab = '全部'): LibraryMatch[] {
   const q = input.trim().toLowerCase();
   const result: LibraryMatch[] = [];
   if (!q || tab === '联想记录') return result;
@@ -12,25 +133,737 @@ export function matchLibrary(docs:DocumentItem[], input:string, tab='全部') {
     const body = doc.raw_content || doc.content_preview || '';
     const text = voice ? parseVoiceNoteContent(body).transcript : body;
     const fields = [
-      ['语音转写',voice ? text : ''], ['图注', (doc.image_assets || []).map(a => [a.caption,a.footnote].filter(Boolean).join(' ')).join('\n')],
-      ['正文',body], ['摘要',doc.content_preview], ['标题',doc.title], ['文件名',doc.source_file_name], ['网址',doc.source_url],
+      ['语音转写', voice ? text : ''],
+      [
+        '图注',
+        (doc.image_assets || [])
+          .map((a) => [a.caption, a.footnote].filter(Boolean).join(' '))
+          .join('\n'),
+      ],
+      ['正文', body],
+      ['摘要', doc.content_preview],
+      ['标题', doc.title],
+      ['文件名', doc.source_file_name],
+      ['网址', doc.source_url],
     ];
     for (const [kind, value] of fields) {
       if (!kind || !value || (tab !== '全部' && tab !== '资料' && tab !== kind)) continue;
       const at = value.toLowerCase().indexOf(q);
       if (at < 0) continue;
-      const start = Math.max(value.lastIndexOf('\n',at)+1, at-42);
-      const excerpt = value.slice(start,at+q.length+95).split('\n')[0].trim();
+      const start = Math.max(value.lastIndexOf('\n', at) + 1, at - 42);
+      const excerpt = value.slice(start, at + q.length + 95).split('\n')[0].trim();
       const anchor = kind === '正文' || kind === '语音转写' || kind === '摘要' ? excerpt : '';
-      result.push({doc, kind, excerpt, anchor});
+      result.push({ doc, kind, excerpt, anchor });
       break;
     }
   }
   return result;
 }
 
-export function matchMemories(items: ReaderAnnotation[], titles: Map<string,string>, input:string) {
+export function matchMemories(
+  items: ReaderAnnotation[],
+  titles: Map<string, string>,
+  input: string,
+): ReaderAnnotation[] {
   const q = input.toLowerCase().trim();
-  return items.filter(m => !q || [m.question,m.originalIdea,m.selectedText,m.paragraphPreview,m.note,m.sourceTitle,m.via,
-    titles.get(m.docId),titles.get(m.sourceDocId || '')].some(x => x?.toLowerCase().includes(q)));
+  return items.filter(
+    (m) =>
+      !q ||
+      [
+        m.question,
+        m.originalIdea,
+        m.selectedText,
+        m.paragraphPreview,
+        m.note,
+        m.sourceTitle,
+        m.via,
+        m.sourceProvenance?.fileName,
+        m.sourceProvenance?.section,
+        isUnarchivedAnnotation(m) ? UNARCHIVED_SOURCE_LABEL : undefined,
+        titles.get(m.docId),
+        titles.get(m.sourceDocId || ''),
+      ].some((x) => x?.toLowerCase().includes(q)),
+  );
+}
+
+const isPreviewOnlyDoc = (doc: DocumentItem): boolean =>
+  doc.content_is_preview === true || !doc.raw_content?.trim();
+
+const extractExcerptAround = (value: string, at: number, needleLength: number): string => {
+  const lineStart = Math.max(value.lastIndexOf('\n', at) + 1, at - 42);
+  return value.slice(lineStart, at + needleLength + 95).split('\n')[0].trim();
+};
+
+export function collectLiteralHits(
+  docs: DocumentItem[],
+  input: string,
+  tab = '全部',
+  maxPerDoc = 5,
+): UnifiedSearchHit[] {
+  const q = input.trim().toLowerCase();
+  if (!q || tab === '联想记录') return [];
+  const hits: UnifiedSearchHit[] = [];
+
+  for (const doc of docs) {
+    const voice = doc.document_type === 'voice_note';
+    const hasFullRaw = Boolean(doc.raw_content?.trim()) && doc.content_is_preview !== true;
+    const body = doc.raw_content || '';
+    const preview = doc.content_preview || '';
+    const voiceText = voice ? parseVoiceNoteContent(body || preview).transcript : '';
+    const captionText = (doc.image_assets || [])
+      .map((a) => [a.caption, a.footnote].filter(Boolean).join(' '))
+      .filter(Boolean)
+      .join('\n');
+
+    const fields: Array<[string, string, boolean]> = [
+      ['语音转写', voice ? voiceText : '', !hasFullRaw],
+      ['图注', captionText, false],
+      ['正文', body, doc.content_is_preview === true],
+      ['摘要', preview, true],
+      ['标题', doc.title || '', isPreviewOnlyDoc(doc)],
+      ['文件名', doc.source_file_name || '', isPreviewOnlyDoc(doc)],
+      ['网址', doc.source_url || '', isPreviewOnlyDoc(doc)],
+    ];
+
+    let docHits = 0;
+    const seenLines = new Set<string>();
+
+    for (const [kind, value, fieldPreviewOnly] of fields) {
+      if (!value || (tab !== '全部' && tab !== '资料' && tab !== kind)) continue;
+      const lowerValue = value.toLowerCase();
+      let fromIndex = 0;
+
+      while (fromIndex < lowerValue.length && docHits < maxPerDoc) {
+        const at = lowerValue.indexOf(q, fromIndex);
+        if (at < 0) break;
+        const excerpt = extractExcerptAround(value, at, q.length);
+        const normKey = normalizeLocalRagText(excerpt).slice(0, 80);
+        if (excerpt && !seenLines.has(normKey)) {
+          seenLines.add(normKey);
+          const anchorText = kind === '正文' || kind === '语音转写' || kind === '摘要' ? excerpt : '';
+          hits.push({
+            docId: doc.id,
+            title: doc.title,
+            matchType: 'literal',
+            evidenceText: excerpt,
+            anchorText,
+            provenance: kind,
+            channel: 'local_lexical',
+            previewOnly: fieldPreviewOnly && isPreviewOnlyDoc(doc),
+          });
+          docHits += 1;
+        }
+        const nextLineBreak = lowerValue.indexOf('\n', at + q.length);
+        if (nextLineBreak < 0) break;
+        fromIndex = nextLineBreak + 1;
+      }
+
+      if (docHits >= maxPerDoc) break;
+    }
+  }
+
+  return hits;
+}
+
+export function collectConfirmedTermHits(
+  docs: DocumentItem[],
+  query: string,
+  options?: {
+    allDocsById?: ReadonlyMap<string, DocumentItem>;
+    domain?: string;
+    includeUnscoped?: boolean;
+    deviceUuid?: string;
+    tab?: string;
+    expandTerms?: (
+      query: string,
+      opts?: { domain?: string; includeUnscoped?: boolean; deviceUuid?: string },
+    ) => ConfirmedTermMatch[];
+  },
+): UnifiedSearchHit[] {
+  const tab = options?.tab ?? '全部';
+  if (!query.trim() || tab === '联想记录') return [];
+  const expander = options?.expandTerms ?? expandQueryWithConfirmedTerms;
+  const termMatches = expander(query, {
+    domain: options?.domain,
+    includeUnscoped: options?.includeUnscoped,
+    deviceUuid: options?.deviceUuid,
+  });
+  if (termMatches.length === 0) return [];
+
+  const allDocsById = options?.allDocsById;
+  const hits: UnifiedSearchHit[] = [];
+
+  for (const doc of docs) {
+    if (resolveDegradedNotice(doc)) continue;
+    const voice = doc.document_type === 'voice_note';
+    const rawBody = doc.raw_content || doc.content_preview || '';
+    const searchableBody = voice ? parseVoiceNoteContent(rawBody).transcript : rawBody;
+    const captionText = (doc.image_assets || [])
+      .map((a) => [a.caption, a.footnote].filter(Boolean).join(' '))
+      .filter(Boolean)
+      .join('\n');
+
+    const candidateSections: Array<{ kind: string; text: string }> = [];
+    if (tab === '全部' || tab === '资料') {
+      candidateSections.push({ kind: voice ? '语音转写' : '正文', text: searchableBody });
+      if (captionText) candidateSections.push({ kind: '图注', text: captionText });
+    } else if (tab === '语音转写' && voice) {
+      candidateSections.push({ kind: '语音转写', text: searchableBody });
+    } else if (tab === '图注' && captionText) {
+      candidateSections.push({ kind: '图注', text: captionText });
+    }
+
+    const previewOnly = isPreviewOnlyDoc(doc);
+
+    for (const match of termMatches) {
+      const normalizedExpanded = normalizeLocalRagText(match.expandedTerm);
+      if (!normalizedExpanded) continue;
+      const sourceTitle = match.entry.sourceDocId
+        ? allDocsById?.get(match.entry.sourceDocId)?.title
+        : undefined;
+      const provenanceBase = sourceTitle
+        ? `词条来源：${sourceTitle}（${match.matchedTerm} → ${match.expandedTerm}）`
+        : `已确认词条：${match.matchedTerm} → ${match.expandedTerm}`;
+
+      let foundForPair = false;
+      for (const section of candidateSections) {
+        const lines = section.text.split(/\r?\n/);
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          const normalizedLine = normalizeLocalRagText(line);
+          if (!matchesTermPhrase(normalizedLine, normalizedExpanded)) continue;
+          hits.push({
+            docId: doc.id,
+            title: doc.title,
+            anchorId: match.entry.sourceDocId === doc.id ? (match.entry.sourceAnchor ?? null) : null,
+            matchType: 'confirmed_term',
+            evidenceText: line.slice(0, 220),
+            anchorText: line.slice(0, 220),
+            provenance: `${provenanceBase} · ${section.kind}`,
+            channel: 'local_lexical',
+            previewOnly,
+            matchedTerm: match.matchedTerm,
+            expandedTerm: match.expandedTerm,
+            sourceDocId: match.entry.sourceDocId ?? null,
+          });
+          foundForPair = true;
+          break;
+        }
+        if (foundForPair) break;
+      }
+    }
+  }
+
+  return hits;
+}
+
+export function collectRelationHits(
+  scopedDocs: DocumentItem[],
+  memories: ReaderAnnotation[],
+  query: string,
+): UnifiedSearchHit[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const scopedById = new Map(scopedDocs.map((doc) => [doc.id, doc]));
+  const hits: UnifiedSearchHit[] = [];
+
+  for (const memory of memories) {
+    if (memory.kind !== 'recall') continue;
+    const textBlob = [
+      memory.question,
+      memory.originalIdea,
+      memory.selectedText,
+      memory.note,
+      memory.sourceTitle,
+      memory.via,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    if (!textBlob.includes(q)) continue;
+
+    const targetDocId =
+      memory.sourceDocId && scopedById.has(memory.sourceDocId)
+        ? memory.sourceDocId
+        : scopedById.has(memory.docId)
+          ? memory.docId
+          : null;
+    if (!targetDocId) continue;
+
+    const targetDoc = scopedById.get(targetDocId)!;
+    const evidenceText = (memory.note || memory.selectedText || memory.question).trim();
+    if (!evidenceText) continue;
+
+    hits.push({
+      docId: targetDocId,
+      title: targetDoc.title,
+      anchorId: targetDocId === memory.docId ? memory.paragraphId : null,
+      pageIndex: null,
+      matchType: 'relation',
+      evidenceText,
+      anchorText: evidenceText,
+      provenance: memory.via || '已核实联想',
+      channel: 'local_lexical',
+      previewOnly: isPreviewOnlyDoc(targetDoc),
+      sourceDocId: memory.sourceDocId ?? null,
+    });
+  }
+
+  return hits;
+}
+
+const mapRagHitsToUnifiedHits = (
+  ragHits: RagInlineHit[],
+  docsById: ReadonlyMap<string, DocumentItem>,
+  channel: 'local_vector' | 'cloud',
+  allowedDocIds: ReadonlySet<string> | null,
+): UnifiedSearchHit[] => {
+  const mapped: UnifiedSearchHit[] = [];
+  for (const hit of ragHits) {
+    if (allowedDocIds !== null && !allowedDocIds.has(hit.doc_id)) {
+      continue;
+    }
+    const doc = docsById.get(hit.doc_id);
+    if (!doc) continue;
+    const evidenceText = hit.content.trim();
+    if (!evidenceText) continue;
+    const defaultProvenance = channel === 'cloud' ? '云端语义检索' : '本机向量检索';
+    mapped.push({
+      docId: hit.doc_id,
+      title: doc.title,
+      chunkId: hit.chunk_id,
+      anchorId: hit.stable_paragraph_id ?? null,
+      pageIndex:
+        typeof hit.page_index === 'number' && Number.isFinite(hit.page_index)
+          ? hit.page_index
+          : null,
+      matchType: 'semantic',
+      evidenceText,
+      anchorText: evidenceText.slice(0, 140),
+      provenance: hit.section_title?.trim() || defaultProvenance,
+      channel,
+      score: hit.rerank_score ?? hit.score,
+      previewOnly: isPreviewOnlyDoc(doc),
+    });
+  }
+  return mapped;
+};
+
+export type CloudScopeCompatibilityResult = {
+  acceptedHits: RagInlineHit[];
+  legacyScopeUnsupported: boolean;
+  notice: string | null;
+};
+
+export function evaluateCloudScopeCompatibility(
+  response: RagInlineResponse,
+  scopeDocIds: string[] | undefined,
+): CloudScopeCompatibilityResult {
+  if (scopeDocIds === undefined) {
+    return {
+      acceptedHits: response.hits || [],
+      legacyScopeUnsupported: false,
+      notice: null,
+    };
+  }
+  if (response.trace?.scope_applied !== true) {
+    return {
+      acceptedHits: [],
+      legacyScopeUnsupported: true,
+      notice: '当前后端暂不支持文件夹范围筛选，已自动仅展示本机检索结果。',
+    };
+  }
+  const allowed = new Set(scopeDocIds);
+  return {
+    acceptedHits: (response.hits || []).filter((hit) => allowed.has(hit.doc_id)),
+    legacyScopeUnsupported: false,
+    notice: null,
+  };
+}
+
+const buildTextDedupKey = (hit: UnifiedSearchHit): string =>
+  normalizeLocalRagText(hit.evidenceText).slice(0, 80);
+
+const buildAnchorDedupKey = (hit: UnifiedSearchHit): string | null =>
+  hit.anchorId && hit.anchorId.trim() ? hit.anchorId.trim() : null;
+
+const isHigherPriorityMatch = (candidate: SearchMatchType, current: SearchMatchType): boolean =>
+  MATCH_TYPE_PRIORITY_BONUS[candidate] > MATCH_TYPE_PRIORITY_BONUS[current];
+
+export function fuseAndGroupSearchHits(
+  channelLists: UnifiedSearchHit[][],
+  docsById: ReadonlyMap<string, DocumentItem>,
+): GroupedDocumentSearchResult[] {
+  type MergedHit = UnifiedSearchHit & { rrfScore: number };
+  type DocBucket = {
+    entries: MergedHit[];
+    byAnchor: Map<string, number>;
+    byText: Map<string, number>;
+  };
+  const byDoc = new Map<string, DocBucket>();
+
+  for (const list of channelLists) {
+    list.forEach((hit, index) => {
+      const rank = index + 1;
+      const rrfContribution = 1 / (RRF_K + rank);
+      let bucket = byDoc.get(hit.docId);
+      if (!bucket) {
+        bucket = { entries: [], byAnchor: new Map(), byText: new Map() };
+        byDoc.set(hit.docId, bucket);
+      }
+      const anchorKey = buildAnchorDedupKey(hit);
+      const textKey = buildTextDedupKey(hit);
+      const existingIndex =
+        (anchorKey !== null ? bucket.byAnchor.get(anchorKey) : undefined) ??
+        (textKey ? bucket.byText.get(textKey) : undefined);
+
+      if (existingIndex === undefined) {
+        const nextIndex = bucket.entries.length;
+        bucket.entries.push({ ...hit, rrfScore: rrfContribution });
+        if (anchorKey !== null) bucket.byAnchor.set(anchorKey, nextIndex);
+        if (textKey) bucket.byText.set(textKey, nextIndex);
+        return;
+      }
+
+      const existing = bucket.entries[existingIndex];
+      const nextRrf = existing.rrfScore + rrfContribution;
+      const merged: MergedHit = isHigherPriorityMatch(hit.matchType, existing.matchType)
+        ? {
+            ...hit,
+            anchorId: hit.anchorId ?? existing.anchorId ?? null,
+            pageIndex: hit.pageIndex ?? existing.pageIndex ?? null,
+            chunkId: hit.chunkId ?? existing.chunkId,
+            anchorText: hit.anchorText || existing.anchorText,
+            rrfScore: nextRrf,
+          }
+        : {
+            ...existing,
+            anchorId: existing.anchorId ?? hit.anchorId ?? null,
+            pageIndex: existing.pageIndex ?? hit.pageIndex ?? null,
+            chunkId: existing.chunkId ?? hit.chunkId,
+            anchorText: existing.anchorText || hit.anchorText,
+            previewOnly: existing.previewOnly && hit.previewOnly,
+            rrfScore: nextRrf,
+          };
+
+      bucket.entries[existingIndex] = merged;
+      if (anchorKey !== null) bucket.byAnchor.set(anchorKey, existingIndex);
+      if (textKey) bucket.byText.set(textKey, existingIndex);
+      const mergedAnchorKey = buildAnchorDedupKey(merged);
+      if (mergedAnchorKey !== null) bucket.byAnchor.set(mergedAnchorKey, existingIndex);
+      const mergedTextKey = buildTextDedupKey(merged);
+      if (mergedTextKey) bucket.byText.set(mergedTextKey, existingIndex);
+    });
+  }
+
+  const groups: GroupedDocumentSearchResult[] = [];
+  for (const [docId, bucket] of byDoc.entries()) {
+    const scoredHits = bucket.entries
+      .map((item) => {
+        const finalScore = MATCH_TYPE_PRIORITY_BONUS[item.matchType] + item.rrfScore;
+        const { rrfScore: _rrfScore, ...rest } = item;
+        void _rrfScore;
+        return {
+          ...rest,
+          score: finalScore,
+        } satisfies UnifiedSearchHit;
+      })
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+
+    if (scoredHits.length === 0) continue;
+    const doc = docsById.get(docId);
+    const primaryHit = scoredHits[0];
+    const additionalHits = scoredHits.slice(1);
+    groups.push({
+      docId,
+      doc,
+      title: doc?.title || primaryHit.title || docId,
+      primaryHit,
+      additionalHits,
+      totalHits: scoredHits.length,
+      topScore: primaryHit.score ?? 0,
+      previewOnly: Boolean(doc ? isPreviewOnlyDoc(doc) : primaryHit.previewOnly),
+    });
+  }
+
+  return groups.sort((a, b) => b.topScore - a.topScore);
+}
+
+export type ShelfSearchCacheKeyParams = {
+  deviceUuid: string;
+  query: string;
+  mode: SearchMode;
+  tab: string;
+  scopeKey: string;
+  folderMembershipKey: string;
+  terminologyVersion: number;
+  vectorStoreVersion: string;
+  allowCloud: boolean;
+};
+
+export function buildShelfSearchCacheKey(params: ShelfSearchCacheKeyParams): string {
+  return JSON.stringify([
+    params.deviceUuid,
+    normalizeLocalRagText(params.query),
+    params.mode,
+    params.tab,
+    params.scopeKey,
+    params.folderMembershipKey,
+    params.terminologyVersion,
+    params.vectorStoreVersion,
+    params.allowCloud ? 1 : 0,
+  ]);
+}
+
+export type ShelfSemanticSearchResult = {
+  groups: GroupedDocumentSearchResult[];
+  scopeLabel: string;
+  isEmptyFolder: boolean;
+  localVectorUsed: boolean;
+  cloudQueried: boolean;
+  legacyScopeUnsupported: boolean;
+  notice: string | null;
+  cacheHit: boolean;
+};
+
+const shelfSearchCache = new Map<string, ShelfSemanticSearchResult>();
+
+export function clearShelfSearchCache(): void {
+  shelfSearchCache.clear();
+}
+
+const setCacheEntry = (key: string, value: ShelfSemanticSearchResult): void => {
+  if (shelfSearchCache.has(key)) {
+    shelfSearchCache.delete(key);
+  }
+  shelfSearchCache.set(key, value);
+  while (shelfSearchCache.size > MAX_SHELF_CACHE_ENTRIES) {
+    const oldestKey = shelfSearchCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    shelfSearchCache.delete(oldestKey);
+  }
+};
+
+export type ShelfSearchDependencies = {
+  retrieveLocalRag?: (text: string, options?: RetrieveLocalRagOptions) => RagInlineHit[];
+  embedTexts?: (texts: string[]) => Promise<number[][]>;
+  isLocalEmbeddingAvailable?: () => boolean;
+  fetchCloudRag?: (
+    payload: RagInlineRequest,
+    options?: { signal?: AbortSignal },
+  ) => Promise<RagInlineResponse>;
+  getTerminologyVersion?: (deviceUuid?: string) => number;
+  readVectorStoreSnapshot?: () => LocalVectorStoreSnapshot | null;
+  expandTerms?: (
+    query: string,
+    opts?: { domain?: string; includeUnscoped?: boolean; deviceUuid?: string },
+  ) => ConfirmedTermMatch[];
+};
+
+export type RunShelfSemanticSearchInput = {
+  docs: DocumentItem[];
+  filing: Filing;
+  query: string;
+  mode: SearchMode;
+  tab: string;
+  scopeMode: SearchScopeMode;
+  folderId?: string;
+  allowCloud: boolean;
+  deviceUuid: string;
+  memories?: ReaderAnnotation[];
+  domain?: string;
+  topK?: number;
+  signal?: AbortSignal;
+  deps?: ShelfSearchDependencies;
+};
+
+export async function runShelfSemanticSearch(
+  input: RunShelfSemanticSearchInput,
+): Promise<ShelfSemanticSearchResult> {
+  const {
+    docs,
+    filing,
+    query,
+    mode,
+    tab,
+    scopeMode,
+    folderId,
+    allowCloud,
+    deviceUuid,
+    memories = [],
+    domain,
+    topK = 8,
+    signal,
+    deps,
+  } = input;
+
+  const trimmedQuery = query.trim();
+  const scope = resolveFolderScope(docs, filing, scopeMode, folderId);
+
+  if (!trimmedQuery || tab === '联想记录' || scope.isEmptyFolder) {
+    return {
+      groups: [],
+      scopeLabel: scope.scopeLabel,
+      isEmptyFolder: scope.isEmptyFolder,
+      localVectorUsed: false,
+      cloudQueried: false,
+      legacyScopeUnsupported: false,
+      notice: scope.isEmptyFolder ? `「${scope.scopeLabel}」暂无资料。` : null,
+      cacheHit: false,
+    };
+  }
+
+  const getTermVersion = deps?.getTerminologyVersion ?? getTerminologyVersion;
+  const readSnapshot = deps?.readVectorStoreSnapshot ?? readLocalVectorStore;
+  const terminologyVersion = getTermVersion(deviceUuid);
+  const vectorStoreVersion = readSnapshot()?.version ?? 'none';
+  const scopeKey = scopeMode === 'all' ? 'all' : `folder:${folderId?.trim() || 'inbox'}`;
+  const effectiveAllowCloud = mode === 'combined' && allowCloud;
+
+  const cacheKey = buildShelfSearchCacheKey({
+    deviceUuid,
+    query: trimmedQuery,
+    mode,
+    tab,
+    scopeKey,
+    folderMembershipKey: scope.folderMembershipKey,
+    terminologyVersion,
+    vectorStoreVersion,
+    allowCloud: effectiveAllowCloud,
+  });
+
+  const cached = shelfSearchCache.get(cacheKey);
+  if (cached) {
+    return { ...cached, cacheHit: true };
+  }
+
+  const allDocsById = new Map(docs.map((doc) => [doc.id, doc]));
+  const scopedDocsById = new Map(scope.scopedDocs.map((doc) => [doc.id, doc]));
+  const allowedDocIds = scope.scopeDocIds !== undefined ? new Set(scope.scopeDocIds) : null;
+
+  const literalHits = collectLiteralHits(scope.scopedDocs, trimmedQuery, tab);
+
+  if (mode === 'literal_only') {
+    const result: ShelfSemanticSearchResult = {
+      groups: fuseAndGroupSearchHits([literalHits], scopedDocsById),
+      scopeLabel: scope.scopeLabel,
+      isEmptyFolder: false,
+      localVectorUsed: false,
+      cloudQueried: false,
+      legacyScopeUnsupported: false,
+      notice: null,
+      cacheHit: false,
+    };
+    setCacheEntry(cacheKey, result);
+    return result;
+  }
+
+  const confirmedTermHits = collectConfirmedTermHits(scope.scopedDocs, trimmedQuery, {
+    allDocsById,
+    domain,
+    deviceUuid,
+    tab,
+    expandTerms: deps?.expandTerms,
+  });
+
+  const relationHits =
+    tab === '全部' || tab === '资料'
+      ? collectRelationHits(scope.scopedDocs, memories, trimmedQuery)
+      : [];
+
+  let localVectorHits: UnifiedSearchHit[] = [];
+  let localVectorUsed = false;
+  const canRunLocalRag = tab === '全部' || tab === '资料';
+  if (canRunLocalRag) {
+    try {
+      const localAvailable = deps?.isLocalEmbeddingAvailable
+        ? deps.isLocalEmbeddingAvailable()
+        : readLocalEmbeddingModelState().runtimeMode === 'hybrid_available';
+      let queryEmbedding: number[] | undefined;
+      if (localAvailable) {
+        if (deps?.embedTexts) {
+          const vectors = await deps.embedTexts([trimmedQuery.slice(0, 500)]);
+          queryEmbedding = vectors[0];
+        } else {
+          const runtime = await import('../offline/localEmbeddingRuntime');
+          const vectors = await runtime.embedTexts([trimmedQuery.slice(0, 500)]);
+          queryEmbedding = vectors[0];
+        }
+      }
+      const retrieveLocal = deps?.retrieveLocalRag ?? retrieveLocalRagHits;
+      const ragHits = retrieveLocal(trimmedQuery, {
+        topK,
+        scopeDocIds: scope.scopeDocIds,
+        maxPerDoc: 2,
+        queryEmbedding,
+      });
+      localVectorUsed = Boolean(queryEmbedding?.length) || ragHits.length > 0;
+      localVectorHits = mapRagHitsToUnifiedHits(
+        ragHits,
+        scopedDocsById,
+        'local_vector',
+        allowedDocIds,
+      );
+    } catch {
+      // Keep lexical & confirmed-term results when local vector retrieval is unavailable.
+      localVectorHits = [];
+    }
+  }
+
+  let cloudHits: UnifiedSearchHit[] = [];
+  let cloudQueried = false;
+  let legacyScopeUnsupported = false;
+  let notice: string | null = null;
+
+  if (effectiveAllowCloud && canRunLocalRag && !signal?.aborted) {
+    const fetchCloud = deps?.fetchCloudRag ?? fetchInlineRag;
+    try {
+      const cloudResponse = await fetchCloud(
+        {
+          current_text: trimmedQuery.slice(0, 4000),
+          top_k: Math.min(5, Math.max(1, topK)),
+          scope_doc_ids: scope.scopeDocIds ?? null,
+        },
+        { signal },
+      );
+      const compat = evaluateCloudScopeCompatibility(cloudResponse, scope.scopeDocIds);
+      legacyScopeUnsupported = compat.legacyScopeUnsupported;
+      notice = compat.notice;
+      if (!compat.legacyScopeUnsupported) {
+        cloudQueried = true;
+        cloudHits = mapRagHitsToUnifiedHits(
+          compat.acceptedHits,
+          scopedDocsById,
+          'cloud',
+          allowedDocIds,
+        );
+      }
+    } catch {
+      if (!signal?.aborted) {
+        notice = '云端语义检索暂不可用，当前仅展示本机结果。';
+      }
+    }
+  }
+
+  const groups = fuseAndGroupSearchHits(
+    [literalHits, confirmedTermHits, relationHits, localVectorHits, cloudHits],
+    scopedDocsById,
+  );
+
+  const result: ShelfSemanticSearchResult = {
+    groups,
+    scopeLabel: scope.scopeLabel,
+    isEmptyFolder: false,
+    localVectorUsed,
+    cloudQueried,
+    legacyScopeUnsupported,
+    notice,
+    cacheHit: false,
+  };
+
+  if (!signal?.aborted) {
+    setCacheEntry(cacheKey, result);
+  }
+  return result;
 }

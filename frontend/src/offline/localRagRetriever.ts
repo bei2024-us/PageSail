@@ -114,6 +114,10 @@ export const retrieveLocalRagHits = (
         rag_hit_source: item.vectorRank > 0 ? 'on_device_vector' : 'bm25_local',
         section_title: item.chunk.sectionTitle || null,
         content_type: item.chunk.contentType || null,
+        ...(item.chunk.stableParagraphId ? { stable_paragraph_id: item.chunk.stableParagraphId } : {}),
+        ...(typeof item.chunk.pageIndex === 'number' && Number.isFinite(item.chunk.pageIndex)
+          ? { page_index: item.chunk.pageIndex }
+          : {}),
       } satisfies RagInlineHit;
     });
 
