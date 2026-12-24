@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Any
+import re
+from typing import Any, Sequence
 
 
 BACKGROUND_JOBS_TABLE = "background_jobs"
@@ -314,3 +315,126 @@ def mark_stale_background_jobs_failed(
         )
     except Exception as exc:
         logger.warning("Background stale job reap skipped: job_type=%s error=%s", job_type, exc)
+
+
+def _timestamp(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def claim_next_pending_jobs(
+    *, client, worker_id: str, job_types: Sequence[str] | None = None,
+    max_concurrent_per_device: int = 2, limit: int = 5, now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Optimistic row claims; device counts are a snapshot, not a distributed lock."""
+    if limit <= 0 or max_concurrent_per_device <= 0 or (job_types is not None and not job_types):
+        return []
+    now = _timestamp(now) or datetime.now(timezone.utc)
+    stamp = now.isoformat()
+    active = client.table(BACKGROUND_JOBS_TABLE).select("device_uuid").eq("status", "processing")
+    counts: dict[str, int] = {}
+    for row in active.execute().data or []:
+        device = row["device_uuid"]
+        counts[device] = counts.get(device, 0) + 1
+
+    pending = client.table(BACKGROUND_JOBS_TABLE).select("*").eq("status", "pending")
+    if job_types is not None:
+        pending = pending.in_("job_type", list(job_types))
+    claimed = []
+    for row in pending.order("created_at", desc=False).execute().data or []:
+        device = row.get("device_uuid")
+        due = _timestamp(row.get("next_run_at"))
+        if not device or not row.get("id") or (due and due > now):
+            continue
+        if counts.get(device, 0) >= max_concurrent_per_device:
+            continue
+        attempt = int(row.get("attempt_count") or 0)
+        query = client.table(BACKGROUND_JOBS_TABLE).update({
+            "status": "processing", "worker_id": worker_id, "attempt_count": attempt + 1,
+            "started_at": stamp, "heartbeat_at": stamp, "updated_at": stamp, "next_run_at": None,
+        }).eq("id", row["id"]).eq("status", "pending")
+        if "attempt_count" in row:
+            query = query.eq("attempt_count", attempt)
+        updated = query.execute().data
+        if updated:
+            claimed.append(dict(updated[0]))
+            counts[device] = counts.get(device, 0) + 1
+            if len(claimed) >= limit:
+                break
+    return claimed
+
+
+def heartbeat_background_job(
+    *, client, job_id: str, worker_id: str, device_uuid: str, now: datetime | None = None,
+) -> bool:
+    stamp = (now or datetime.now(timezone.utc)).isoformat()
+    result = (
+        client.table(BACKGROUND_JOBS_TABLE).update({"heartbeat_at": stamp, "updated_at": stamp})
+        .eq("id", job_id).eq("device_uuid", device_uuid).eq("worker_id", worker_id)
+        .eq("status", "processing").execute()
+    )
+    return bool(result.data)
+
+
+def schedule_background_job_retry_or_fail(
+    *, client, job_id: str, device_uuid: str, attempt_count: int, max_attempts: int,
+    error_code: str, error_message: str, base_backoff_sec: float = 15.0,
+    now: datetime | None = None, expected_row: dict[str, Any] | None = None,
+) -> str:
+    now = now or datetime.now(timezone.utc)
+    retry = attempt_count < max_attempts
+    message = " ".join(error_message.split())
+    if re.search(r"(?i)bearer\s|sk-|api[_-]?key|password|token[=:]|secret", message):
+        message = "Job failed (sensitive details omitted)"
+    payload = {
+        "status": "pending" if retry else "failed", "worker_id": None,
+        "updated_at": now.isoformat(), "next_run_at": None,
+        "error_code": re.sub(r"[^a-zA-Z0-9_.-]", "_", error_code.strip())[:100],
+        "error_message": message[:500],
+    }
+    if retry:
+        delay = base_backoff_sec * 2 ** max(0, attempt_count - 1)
+        payload["next_run_at"] = (now + timedelta(seconds=delay)).isoformat()
+    else:
+        payload["completed_at"] = now.isoformat()
+    query = (
+        client.table(BACKGROUND_JOBS_TABLE).update(payload).eq("id", job_id)
+        .eq("device_uuid", device_uuid).eq("status", "processing")
+    )
+    if expected_row:
+        for field in ("worker_id", "attempt_count", "updated_at", "heartbeat_at"):
+            if expected_row.get(field) is not None:
+                query = query.eq(field, expected_row[field])
+    if not query.execute().data:
+        return "lease_lost"
+    return "retry_scheduled" if retry else "failed"
+
+
+def reap_stale_processing_jobs(
+    *, client, stale_minutes: int, base_backoff_sec: float = 15.0, limit: int = 20,
+    now: datetime | None = None, job_types: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    now = _timestamp(now) or datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=stale_minutes)
+    query = client.table(BACKGROUND_JOBS_TABLE).select("*").eq("status", "processing")
+    if job_types is not None:
+        query = query.in_("job_type", list(job_types))
+    results = []
+    for row in query.order("updated_at", desc=False).execute().data or []:
+        if len(results) >= limit:
+            break
+        last = _timestamp(row.get("heartbeat_at")) or _timestamp(row.get("updated_at"))
+        if not last or last >= cutoff:
+            continue
+        outcome = schedule_background_job_retry_or_fail(
+            client=client, job_id=row["id"], device_uuid=row["device_uuid"],
+            attempt_count=int(row.get("attempt_count") or 0), max_attempts=int(row.get("max_attempts", 3)),
+            error_code="stale_lock", error_message="Worker heartbeat expired",
+            base_backoff_sec=base_backoff_sec, now=now, expected_row=row,
+        )
+        if outcome != "lease_lost":
+            results.append({"id": row["id"], "device_uuid": row["device_uuid"], "outcome": outcome})
+    return results

@@ -4,10 +4,12 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
 import math
 import threading
 import time
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.deps import get_device_uuid
@@ -28,6 +30,8 @@ from app.services.rerank_service import rerank_texts
 from app.services.vectorizer_service import embed_texts
 from app.utils.chroma_client import get_active_collection_name, get_collection_space, get_or_create_collection
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/rag", tags=["RAG"])
 
@@ -322,6 +326,10 @@ async def inline_rag_retrieve(
     device_uuid: str = Depends(get_device_uuid),
 ) -> RagInlineResponse:
     """Retrieve top-k related chunks for current reading text within device sandbox."""
+    return await anyio.to_thread.run_sync(_inline_rag_retrieve_sync, payload, device_uuid)
+
+
+def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> RagInlineResponse:
     started_at = time.perf_counter()
     try:
         query = payload.current_text.strip()
@@ -390,9 +398,9 @@ async def inline_rag_retrieve(
         seen_chunk_ids: set[str] = set()
         for idx, chunk_id in enumerate(ids):
             metadata = metas[idx] if idx < len(metas) and isinstance(metas[idx], dict) else {}
-            if metadata.get("device_uuid", device_uuid) != device_uuid:
+            if str(metadata.get("device_uuid") or "").strip() != device_uuid:
                 continue
-            if metadata.get("rag_status", "ready") != "ready":
+            if metadata.get("rag_status") != "ready":
                 continue
             doc_id = metadata.get("doc_id")
             if not isinstance(doc_id, str) or not doc_id:
@@ -448,8 +456,13 @@ async def inline_rag_retrieve(
                 reranked.extend(
                     candidate for idx, candidate in enumerate(candidates) if idx not in used_indices
                 )
-                ranked_candidates = reranked
-                rerank_applied = bool(rerank_results)
+                if used_indices:
+                    ranked_candidates = reranked
+                    rerank_applied = True
+                else:
+                    rerank_applied = False
+                    rerank_error = "empty_rerank_results"
+                    logger.warning("Rerank returned no valid indices; using embedding order")
             except Exception as exc:
                 rerank_error = str(exc)
 
@@ -498,7 +511,7 @@ async def vector_sync_status(
 ) -> VectorSyncStatusResponse:
     """Return current server-side vector status for this device sandbox."""
     try:
-        return _build_vector_sync_status(device_uuid)
+        return await anyio.to_thread.run_sync(_build_vector_sync_status, device_uuid)
     except Exception as exc:
         raise internal_error(exc, label="Vector sync status failed") from exc
 
@@ -509,7 +522,7 @@ async def vector_sync_pull(
 ) -> VectorSyncPullResponse:
     """Return latest vector sync snapshot; used by client as pull-based sync skeleton."""
     try:
-        status = _build_vector_sync_status(device_uuid)
+        status = await anyio.to_thread.run_sync(_build_vector_sync_status, device_uuid)
         return VectorSyncPullResponse(
             synced=True,
             device_uuid=status.device_uuid,
@@ -532,6 +545,10 @@ async def vector_sync_pull_delta(
     - If client version matches server version, return empty delta.
     - Otherwise return a bounded full snapshot for this device.
     """
+    return await anyio.to_thread.run_sync(_vector_sync_pull_delta_sync, payload, device_uuid)
+
+
+def _vector_sync_pull_delta_sync(payload: VectorSyncDeltaRequest, device_uuid: str) -> VectorSyncDeltaResponse:
     try:
         collection = get_or_create_collection()
         ids, docs, metas = _fetch_device_vector_snapshot(collection, device_uuid)

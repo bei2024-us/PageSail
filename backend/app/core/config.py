@@ -1,6 +1,7 @@
 """Application configuration management."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -12,6 +13,13 @@ class Settings(BaseSettings):
 
     supabase_url: str
     supabase_service_key: str
+
+    background_worker_mode: Literal["inline", "pg_worker"] = "inline"
+    worker_poll_interval_sec: float = 2.0
+    worker_max_concurrent_per_device: int = 2
+    worker_heartbeat_interval_sec: float = 15.0
+    worker_stale_lock_minutes: int = 10
+    worker_retry_base_backoff_sec: float = 15.0
 
     oss_access_key_id: str = ""
     oss_access_key_secret: str = ""

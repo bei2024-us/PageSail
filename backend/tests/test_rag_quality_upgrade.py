@@ -406,6 +406,7 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
     def set_rows(self, distances, metadata=None):
         if metadata is None:
             metadata = [{"doc_id": str(i)} for i in range(len(distances))]
+        metadata = [{"device_uuid": "dev", "rag_status": "ready", **row} for row in metadata]
         ids = [f"chunk-{i}" for i in range(len(metadata))]
         self.collection.query.return_value = {
             "ids": [ids], "documents": [ids], "metadatas": [metadata], "distances": [distances],
