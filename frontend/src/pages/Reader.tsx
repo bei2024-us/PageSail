@@ -5,6 +5,9 @@ import { Fragment } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
 import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
 import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
+import { TextFoldToggle, TextFoldView } from '../components/TextFoldView';
+import type { TextFoldLevel } from '../lib/textFold';
+import { updateDocumentPurpose } from '../api/studyGuides';
 import { IndexabilityGateBanner } from '../components/IndexabilityGateBanner';
 import { HandwrittenCardViewer } from '../components/HandwrittenCardViewer';
 import { isImageOrHandwrittenDocument } from '../lib/indexabilityGate';
@@ -1383,6 +1386,8 @@ export default function Reader({
     loadReadingModePreference(getOrCreateDeviceUUID()),
   );
   const [layoutMode, setLayoutMode] = useState<ReaderLayoutMode>('markdown');
+  const [textFoldLevel, setTextFoldLevel] = useState<TextFoldLevel>('l3_full');
+  const [purposeSaving, setPurposeSaving] = useState(false);
   const [dismissedSkyKeys, setDismissedSkyKeys] = useState<Set<string>>(() => new Set());
   const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
   const effectiveOpenMode: OpenMode = 'library';
@@ -4009,6 +4014,13 @@ export default function Reader({
               isDarkMode={isDarkMode}
             />
           )}
+          {!readerReadBlockReason && currentReadingDocument && (
+            <TextFoldToggle
+              level={textFoldLevel}
+              onChange={setTextFoldLevel}
+              isDarkMode={isDarkMode}
+            />
+          )}
           <ReaderModeToolbar
             mode={effectiveReadingMode}
             lockedImmersive={effectiveOpenMode !== 'library'}
@@ -4262,6 +4274,48 @@ export default function Reader({
         ) : null}
 
         {currentReadingDocument && !degradedNotice ? (
+          <div className="mb-3 flex flex-wrap items-center gap-2 font-sans text-xs">
+            <span className="opacity-60">资料用途：</span>
+            {(['study', 'record'] as const).map((purpose) => {
+              const active = (currentReadingDocument.document_purpose || 'study') === purpose;
+              return (
+                <button
+                  key={purpose}
+                  type="button"
+                  disabled={purposeSaving}
+                  aria-pressed={active}
+                  onClick={async () => {
+                    if (active) return;
+                    setPurposeSaving(true);
+                    try {
+                      await updateDocumentPurpose(currentReadingDocument.id, purpose);
+                      setCurrentReadingDocument({
+                        ...currentReadingDocument,
+                        document_purpose: purpose,
+                      });
+                    } finally {
+                      setPurposeSaving(false);
+                    }
+                  }}
+                  className={cn(
+                    'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60',
+                    active
+                      ? isDarkMode
+                        ? 'border-[#A78BFA]/50 bg-[#6B46C1]/25 text-[#DDD6FE]'
+                        : 'border-[#6B46C1]/40 bg-[#F5F3FF] text-[#5B21B6]'
+                      : isDarkMode
+                        ? 'border-white/10 text-gray-400 hover:text-gray-200'
+                        : 'border-black/10 text-gray-500 hover:text-gray-800',
+                  )}
+                >
+                  {purpose === 'study' ? '学习主材料' : '参考记录'}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {currentReadingDocument && !degradedNotice ? (
           <IndexabilityGateBanner
             document={currentReadingDocument}
             openMode="library"
@@ -4339,7 +4393,24 @@ export default function Reader({
           </div>
         ) : null}
 
-        {!readerReadBlockReason ? <div
+        {!readerReadBlockReason && textFoldLevel !== 'l3_full' && currentReadingDocument ? (
+          <TextFoldView
+            docId={currentReadingDocument.id}
+            title={readingTitle}
+            level={textFoldLevel}
+            blocks={readingBlocks}
+            documentPurpose={currentReadingDocument.document_purpose}
+            isDarkMode={isDarkMode}
+            onJumpToAnchor={(anchorId) => {
+              setTextFoldLevel('l3_full');
+              if (!anchorId) return;
+              window.requestAnimationFrame(() => {
+                const el = document.querySelector(`[data-rag-paragraph="${anchorId}"]`);
+                el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              });
+            }}
+          />
+        ) : !readerReadBlockReason ? <div
           className={`${resolveParagraphSpacingClass(readingPreferences.paragraphSpacing)} tracking-[0.02em] transition-colors duration-700 ${isDarkMode ? 'text-[#D0D0D0]' : 'text-[#2C2C2C]'}`}
           style={{ lineHeight: readingPreferences.lineHeight }}
         >

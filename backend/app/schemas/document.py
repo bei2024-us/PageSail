@@ -6,8 +6,20 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, HttpUrl
 
+from app.schemas.study_guide import DocumentPurpose
+
+
+class DocumentPurposeUpdateRequest(BaseModel):
+    document_purpose: DocumentPurpose
+
+
+class DocumentPurposeUpdateResponse(BaseModel):
+    doc_id: UUID
+    document_purpose: DocumentPurpose
+
 
 class DocumentCreate(BaseModel):
+    document_purpose: DocumentPurpose | None = None
     title: str = Field(min_length=1, max_length=200)
     raw_content: str = Field(min_length=1, max_length=200_000)
 
@@ -52,6 +64,7 @@ class DocumentDeleteResponse(BaseModel):
 
 
 class DocumentLinkImportRequest(BaseModel):
+    document_purpose: DocumentPurpose | None = None
     url: HttpUrl
 
 
@@ -71,6 +84,7 @@ class DocumentLinkImportResponse(BaseModel):
 
 
 class DocumentItem(BaseModel):
+    document_purpose: DocumentPurpose | None = None
     indexability_level: Literal["recommended", "caution", "blocked"] | None = None
     indexability_override: bool = False
     indexability_reason: str | None = None

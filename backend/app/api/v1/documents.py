@@ -16,6 +16,7 @@ import anyio
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BeforeValidator
 
 from app.api.v1.rag import clear_inline_rag_cache
 from app.core.db import get_supabase_client
@@ -44,12 +45,15 @@ from app.schemas.document import (
     DocumentLinkImportResponse,
     DocumentItem,
     DocumentParseTaskItem,
+    DocumentPurposeUpdateRequest,
+    DocumentPurposeUpdateResponse,
     DocumentRevectorizeRequest,
     DocumentRevectorizeResponse,
     DocumentTitleUpdateRequest,
     DocumentTitleUpdateResponse,
     DocumentUploadResponse,
 )
+from app.schemas.study_guide import DocumentPurpose
 from app.schemas.document_podcast import (
     DocumentPodcastGenerateRequest,
     DocumentPodcastItem,
@@ -78,7 +82,7 @@ from app.services.object_deletion_service import (
     enqueue_pending_object_deletion_from_public_url,
     retry_pending_object_deletions,
 )
-from app.services.parser_service import fetch_clean_markdown
+from app.services.parser_service import fetch_clean_markdown, fetch_clean_markdown_with_source
 from app.services.prompt_safety import sanitize_untrusted_audio_text
 from app.services.tts_service import synthesize_measured_podcast, synthesize_podcast_to_oss
 from app.utils.oss_client import (
@@ -92,6 +96,7 @@ from app.utils.chroma_client import get_or_create_collection
 from app.services.web_content_cleaner_service import clean_web_markdown, normalize_web_document_title
 from app.services.web_quality_service import build_degraded_web_markdown, inspect_web_markdown
 
+_DEFAULT_MARKDOWN_FETCH = fetch_clean_markdown
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents"])
 logger = logging.getLogger(__name__)
 
@@ -298,7 +303,7 @@ _DOCUMENT_FIELDS = (
 _INDEX_COLUMNS = ("indexability_level", "indexability_override")
 _SOURCE_COLUMNS = (
     "source_object_key", "source_mime_type", "source_sha256", "parser_provider", "structured_blocks_meta",
-    *_INDEX_COLUMNS,
+    "document_purpose", *_INDEX_COLUMNS,
 )
 _LEVELS = ("recommended", "caution", "blocked")
 
@@ -1249,6 +1254,7 @@ def _insert_document_row(
     quality_reason: str | None = None,
     quality_reason_code: str | None = None,
     idempotency_key: str | None = None,
+    document_purpose: DocumentPurpose | None = None,
 ) -> dict:
     payload = {
         "device_uuid": device_uuid,
@@ -1266,12 +1272,20 @@ def _insert_document_row(
     }
     if idempotency_key:
         payload["idempotency_key"] = idempotency_key
+    if document_purpose is not None:
+        payload["document_purpose"] = document_purpose
     try:
-        result = client.table("documents").insert(payload).execute()
+        try:
+            result = client.table("documents").insert(payload).execute()
+        except Exception as exc:
+            if document_purpose is None or not _missing_source_columns(exc) or "document_purpose" not in str(exc).lower():
+                raise
+            del payload["document_purpose"]
+            result = client.table("documents").insert(payload).execute()
     except Exception as exc:
         if "23505" in str(exc) or "documents_device_idempotency_key" in str(exc) or "documents_device_link_source_url" in str(exc):
             replay = _find_idempotent_document(client=client, device_uuid=device_uuid, key=idempotency_key)
-            if not replay and document_type == "link" and source_url:
+            if not replay and document_type in ("link", "arxiv_html") and source_url:
                 replay = _find_existing_link_document(client=client, device_uuid=device_uuid, source_url=source_url)
             if replay:
                 return {**replay, "_idempotent_replay": True}
@@ -2336,6 +2350,7 @@ def _create_document_sync(
             raw_content=payload.raw_content,
             source_url=None,
             document_type="text",
+            document_purpose=payload.document_purpose,
             parse_status="ready",
             idempotency_key=key,
         )
@@ -2680,7 +2695,13 @@ def _import_link_document_sync(
                 rag_error_message="网页质量不足，未加入知识库" if rag_status == "skipped" else None,
             )
 
-        markdown = normalize_mineru_markdown(fetch_clean_markdown(url))
+        # Preserve the original string-only fetch hook for existing callers.
+        if fetch_clean_markdown is _DEFAULT_MARKDOWN_FETCH:
+            markdown_raw, source_kind = fetch_clean_markdown_with_source(url)
+        else:
+            markdown_raw, source_kind = fetch_clean_markdown(url), "web"
+        document_type = "arxiv_html" if source_kind == "arxiv_html" else "link"
+        markdown = normalize_mineru_markdown(markdown_raw)
         clean_result = clean_web_markdown(markdown)
         readable_markdown = clean_result.clean_markdown or markdown
         title = normalize_web_document_title(
@@ -2703,7 +2724,8 @@ def _import_link_document_sync(
             title=title,
             raw_content=stored_markdown,
             source_url=url,
-            document_type="link",
+            document_type=document_type,
+            document_purpose=payload.document_purpose,
             parse_status=parse_status,
             quality_status=quality.status,
             quality_reason=quality.reason,
@@ -2740,7 +2762,7 @@ def _import_link_document_sync(
         return DocumentLinkImportResponse(
             doc_id=created["id"],
             status=parse_status,
-            document_type="link",
+            document_type=document_type,
             source_url=url,
             quality_status=quality.status,
             quality_reason=quality.reason,
@@ -2858,6 +2880,9 @@ async def upload_document_for_parse(
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
     retain_source: bool = Form(default=True),
     force_index: Annotated[bool, Form()] = False,
+    document_purpose: Annotated[
+        DocumentPurpose | None, BeforeValidator(lambda v: v.strip().lower() if isinstance(v, str) else v), Form(),
+    ] = None,
 ) -> DocumentUploadResponse:
     """Create a parse task for a local PDF / DOC / DOCX style document."""
     original_name = (file.filename or "").strip()
@@ -2887,6 +2912,7 @@ async def upload_document_for_parse(
         with anyio.CancelScope(shield=True):
             return await anyio.to_thread.run_sync(
                 _schedule_upload, background_tasks, upload.path, device_uuid, original_name, suffix, key, retain_source, force_index,
+                document_purpose,
             )
     except HTTPException:
         raise
@@ -2941,6 +2967,7 @@ def _process_uploaded_document(
 def _schedule_upload(
     background_tasks: BackgroundTasks, tmp_path: Path, device_uuid: str,
     original_name: str, suffix: str, key: str | None, retain_source: bool = True, force_index: bool = False,
+    document_purpose: DocumentPurpose | None = None,
 ) -> DocumentUploadResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
@@ -2952,6 +2979,7 @@ def _schedule_upload(
             raw_content="",
             source_url=None,
             document_type=_infer_document_type(original_name),
+            document_purpose=document_purpose,
             parse_status="pending",
             source_file_name=original_name,
             image_assets=[],
@@ -3152,7 +3180,7 @@ def _revectorize_document_sync(
         document_type = str(doc.get("document_type") or "").strip()
         source_url = str(doc.get("source_url") or "").strip()
         markdown_text = raw_content or title
-        if document_type == "link":
+        if document_type in ("link", "arxiv_html"):
             quality = inspect_web_markdown(markdown_text, source_url)
             if quality.is_degraded:
                 raise HTTPException(
@@ -3216,6 +3244,27 @@ def _revectorize_document_sync(
         raise
     except Exception as exc:
         raise internal_error(exc, label="Revectorize document failed") from exc
+
+
+@router.patch("/{doc_id}/purpose", response_model=DocumentPurposeUpdateResponse)
+def update_document_purpose(
+    doc_id: UUID, payload: DocumentPurposeUpdateRequest, device_uuid: str = Depends(get_device_uuid),
+) -> DocumentPurposeUpdateResponse:
+    client = scoped_client(get_supabase_client(), device_uuid)
+    rows = _fetch_document(client, device_uuid, doc_id, "id, parse_status").data
+    if not rows or rows[0].get("parse_status") == "deleting":
+        raise HTTPException(404, "Document not found")
+    try:
+        result = (client.table("documents").update({
+            "document_purpose": payload.document_purpose, "updated_at": _utc_now_iso(),
+        }).eq("id", str(doc_id)).execute())
+    except Exception as exc:
+        if _missing_source_columns(exc) and "document_purpose" in str(exc).lower():
+            raise HTTPException(503, "Document purpose requires migration 017") from exc
+        raise
+    if not result.data:
+        raise HTTPException(404, "Document not found")
+    return DocumentPurposeUpdateResponse(doc_id=doc_id, document_purpose=payload.document_purpose)
 
 
 @router.patch("/{doc_id}/title", response_model=DocumentTitleUpdateResponse, dependencies=[Depends(enforce_paid_rate_limit)])
