@@ -5,6 +5,8 @@ import {
   applyCloudRagError,
   applyCloudRagResponse,
   applyCloudRagTimeout,
+  applyLocalSemanticUpgrade,
+  isLocalRagConfidenceSufficient,
   startLocalFirstRag,
 } from './readerRagLocalFirst';
 import type { RagHitSourceValue, RagInlineHit, RagInlineResponse } from '../types/rag';
@@ -240,4 +242,71 @@ test('applyCloudRagTimeout soft timeout keeps cloud loading when no local hits e
   assert.equal(next.loading, true);
   assert.equal(next.shouldRequestCloud, true);
   assert.deepEqual(next.hits, []);
+});
+
+test('startLocalFirstRag blocks automatic cloud requests for temp_view and read_later modes', () => {
+  for (const openMode of ['temp_view', 'read_later'] as const) {
+    const emptyState = startLocalFirstRag([], true, {
+      openMode,
+      readingMode: 'sky',
+      explicitRequest: true,
+    });
+    assert.equal(emptyState.shouldRequestCloud, false);
+    assert.equal(emptyState.loading, false);
+  }
+});
+
+test('startLocalFirstRag blocks passive cloud requests in immersive mode but allows explicit request', () => {
+  const passive = startLocalFirstRag([], true, {
+    openMode: 'library',
+    readingMode: 'immersive',
+    explicitRequest: false,
+  });
+  assert.equal(passive.shouldRequestCloud, false);
+  assert.equal(passive.loading, false);
+
+  const explicit = startLocalFirstRag([], true, {
+    openMode: 'library',
+    readingMode: 'immersive',
+    explicitRequest: true,
+  });
+  assert.equal(explicit.shouldRequestCloud, true);
+  assert.equal(explicit.loading, true);
+});
+
+test('startLocalFirstRag skips redundant cloud call in sky mode when local confidence is sufficient (E15)', () => {
+  const strongVectorHit: RagInlineHit = {
+    ...hit('vec-1', 0.04, 'on_device_vector'),
+    embedding_score: 0.72,
+  };
+  assert.equal(isLocalRagConfidenceSufficient([strongVectorHit]), true);
+
+  const state = startLocalFirstRag([strongVectorHit], true, {
+    openMode: 'library',
+    readingMode: 'sky',
+  });
+  assert.equal(state.shouldRequestCloud, false);
+  assert.equal(state.source, 'on_device_vector');
+
+  const weakLexical = startLocalFirstRag([hit('weak-1', 0.01, 'bm25_local')], true, {
+    openMode: 'library',
+    readingMode: 'sky',
+  });
+  assert.equal(weakLexical.shouldRequestCloud, true);
+});
+
+test('applyLocalSemanticUpgrade merges async semantic hits ahead of lexical hits without enabling cloud', () => {
+  const lexical = startLocalFirstRag([hit('lex-1', 0.02, 'bm25_local')], true, {
+    openMode: 'library',
+    readingMode: 'immersive',
+  });
+  const semanticHit: RagInlineHit = {
+    ...hit('vec-1', 0.03, 'on_device_vector'),
+    embedding_score: 0.81,
+  };
+
+  const upgraded = applyLocalSemanticUpgrade(lexical, [semanticHit]);
+  assert.equal(upgraded.source, 'on_device_vector');
+  assert.equal(upgraded.shouldRequestCloud, false);
+  assert.deepEqual(upgraded.hits.map((item) => item.chunk_id), ['vec-1', 'lex-1']);
 });

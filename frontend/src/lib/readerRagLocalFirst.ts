@@ -1,6 +1,16 @@
 import { normalizeRagHitSource } from './ragHitSource';
 import type { RagHitSourceValue, RagInlineHit, RagInlineResponse, RagRetrievalTrace } from '../types/rag';
 
+export type OpenMode = 'library' | 'temp_view' | 'read_later';
+export type ReadingMode = 'immersive' | 'sky';
+export type StartLocalFirstRagOptions = {
+  openMode?: OpenMode;
+  readingMode?: ReadingMode;
+  explicitRequest?: boolean;
+  localConfidenceSufficient?: boolean;
+  allowCloudOverride?: boolean;
+};
+
 export type ReaderRagHitSource = RagHitSourceValue | null;
 export type ReaderRagCloudTimeoutStage = 'soft' | 'hard';
 
@@ -56,10 +66,53 @@ export const resolveLocalRagHitSource = (localHits: RagInlineHit[]): ReaderRagHi
   return 'bm25_local';
 };
 
+export const isLocalRagConfidenceSufficient = (localHits: RagInlineHit[]): boolean => {
+  if (localHits.length === 0) {
+    return false;
+  }
+  const hasStrongVectorHit = localHits.some(
+    (hit) =>
+      normalizeRagHitSource(hit.rag_hit_source) === 'on_device_vector' &&
+      (hit.embedding_score ?? 0) >= 0.65,
+  );
+  if (hasStrongVectorHit) {
+    return true;
+  }
+  return localHits.length >= 2 && (localHits[0]?.score ?? 0) >= 0.03;
+};
+
 export const startLocalFirstRag = (
   localHits: RagInlineHit[],
   isOnline: boolean,
+  options?: StartLocalFirstRagOptions,
 ): ReaderRagDisplayState => {
+  const shouldRequestCloud = (() => {
+    if (!isOnline) {
+      return false;
+    }
+    if (options === undefined) {
+      return true;
+    }
+    if (options.openMode && options.openMode !== 'library') {
+      return Boolean(options.allowCloudOverride);
+    }
+    if (
+      options.readingMode === 'immersive' &&
+      !options.explicitRequest &&
+      !options.allowCloudOverride
+    ) {
+      return false;
+    }
+    const localSufficient =
+      options.localConfidenceSufficient !== undefined
+        ? options.localConfidenceSufficient
+        : isLocalRagConfidenceSufficient(localHits);
+    if (localSufficient && !options.allowCloudOverride) {
+      return false;
+    }
+    return true;
+  })();
+
   if (localHits.length > 0) {
     return {
       hits: localHits,
@@ -67,7 +120,7 @@ export const startLocalFirstRag = (
       error: null,
       loading: false,
       source: resolveLocalRagHitSource(localHits),
-      shouldRequestCloud: isOnline,
+      shouldRequestCloud,
     };
   }
 
@@ -75,9 +128,32 @@ export const startLocalFirstRag = (
     hits: [],
     trace: null,
     error: null,
-    loading: isOnline,
+    loading: shouldRequestCloud,
     source: null,
-    shouldRequestCloud: isOnline,
+    shouldRequestCloud,
+  };
+};
+
+export const applyLocalSemanticUpgrade = (
+  current: ReaderRagDisplayState,
+  semanticHits: RagInlineHit[],
+  options?: { preserveCloudDecision?: boolean },
+): ReaderRagDisplayState => {
+  if (semanticHits.length === 0) {
+    return current;
+  }
+  const maxMerged = Math.min(
+    DEFAULT_MAX_MERGED_HITS,
+    Math.max(semanticHits.length, current.hits.length, 3),
+  );
+  const merged = mergeVisibleRagHits(semanticHits, current.hits, maxMerged);
+  return {
+    ...current,
+    hits: merged,
+    error: null,
+    loading: false,
+    source: resolveLocalRagHitSource(merged),
+    shouldRequestCloud: options?.preserveCloudDecision ? current.shouldRequestCloud : false,
   };
 };
 

@@ -28,9 +28,13 @@ const isLocallyRelevant = (item: LocalRagScoredChunk): boolean => {
   );
 };
 
-type RetrieveLocalRagOptions = {
+const DEFAULT_MAX_PER_DOC = 2;
+
+export type RetrieveLocalRagOptions = {
   topK?: number;
   excludeDocId?: string;
+  scopeDocIds?: string[];
+  maxPerDoc?: number;
   queryEmbedding?: number[];
   embeddingProfile?: LocalEmbeddingProfile;
 };
@@ -52,23 +56,51 @@ export const retrieveLocalRagHits = (
   options?: RetrieveLocalRagOptions,
 ): RagInlineHit[] => {
   const topK = Math.max(1, options?.topK || 3);
-  const excludeDocId = options?.excludeDocId;
+  const excludeDocId = options?.excludeDocId?.trim() || undefined;
+  const maxPerDoc =
+    options?.maxPerDoc === undefined
+      ? DEFAULT_MAX_PER_DOC
+      : options.maxPerDoc <= 0 || !Number.isFinite(options.maxPerDoc)
+        ? Number.POSITIVE_INFINITY
+        : Math.max(1, Math.floor(options.maxPerDoc));
+  let allowedDocIds: Set<string> | null = null;
+  if (options?.scopeDocIds !== undefined) {
+    allowedDocIds = new Set(
+      options.scopeDocIds
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0 && id !== excludeDocId),
+    );
+    if (allowedDocIds.size === 0) {
+      return [];
+    }
+  }
   const snapshot = readLocalVectorStore();
   if (!snapshot || snapshot.chunks.length === 0) {
     return [];
   }
 
-  const candidateChunks = excludeDocId
-    ? snapshot.chunks.filter((chunk) => chunk.docId !== excludeDocId)
-    : snapshot.chunks;
+  const candidateChunks = snapshot.chunks.filter((chunk) => {
+    if (excludeDocId && chunk.docId === excludeDocId) {
+      return false;
+    }
+    if (allowedDocIds !== null && !allowedDocIds.has(chunk.docId)) {
+      return false;
+    }
+    return true;
+  });
+  if (candidateChunks.length === 0) {
+    return [];
+  }
   const modelState = readLocalEmbeddingModelState({ profile: options?.embeddingProfile });
   const vectorRanks =
     modelState.runtimeMode === 'hybrid_available' && Array.isArray(options?.queryEmbedding)
-      ? rankLocalEmbeddingChunksByCosine(options.queryEmbedding, candidateChunks, modelState.profile).map((item) => ({
-          chunkId: item.chunk.chunkId,
-          vectorScore: item.vectorScore,
-          vectorRank: item.vectorRank,
-        }))
+      ? rankLocalEmbeddingChunksByCosine(options.queryEmbedding, candidateChunks, modelState.profile)
+          .filter((item) => Number.isFinite(item.vectorScore) && item.vectorScore > 0)
+          .map((item) => ({
+            chunkId: item.chunk.chunkId,
+            vectorScore: item.vectorScore,
+            vectorRank: item.vectorRank,
+          }))
       : [];
   const scored = scoreLocalRagChunks(currentText, candidateChunks, { vectorRanks })
     .filter(isLocallyRelevant)
@@ -85,7 +117,19 @@ export const retrieveLocalRagHits = (
       } satisfies RagInlineHit;
     });
 
-  const topHits = scored.slice(0, topK);
+  const topHits: RagInlineHit[] = [];
+  const perDocCount = new Map<string, number>();
+  for (const hit of scored) {
+    const seen = perDocCount.get(hit.doc_id) || 0;
+    if (seen >= maxPerDoc) {
+      continue;
+    }
+    topHits.push(hit);
+    perDocCount.set(hit.doc_id, seen + 1);
+    if (topHits.length >= topK) {
+      break;
+    }
+  }
   const touchedDocIds = new Set(topHits.map((item) => item.doc_id));
   for (const docId of touchedDocIds) {
     markVectorDocAccessed(docId);

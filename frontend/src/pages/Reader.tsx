@@ -122,7 +122,11 @@ import {
   applyCloudRagError,
   applyCloudRagResponse,
   applyCloudRagTimeout,
+  applyLocalSemanticUpgrade,
+  isLocalRagConfidenceSufficient,
   startLocalFirstRag,
+  type OpenMode,
+  type ReadingMode,
   type ReaderRagDisplayState,
   type ReaderRagHitSource,
 } from '../lib/readerRagLocalFirst';
@@ -2457,46 +2461,14 @@ export default function Reader({
         let displayState: ReaderRagDisplayState | null = null;
         try {
           const isOnline = !(typeof navigator !== 'undefined' && navigator.onLine === false);
+          const openMode: OpenMode = 'library';
+          const readingMode: ReadingMode = 'immersive';
           const localVectorChunks = getLocalVectorChunkCount();
-          setRagDebugInfo({
-            stage: 'scheduled',
-            activeParagraphId: paragraphId,
-            paragraphPreview: paragraphText.slice(0, 80),
-            localVectorChunks,
-            localHits: 0,
-            cloudHits: null,
-            displayedHits: 0,
-            hitSource: null,
-            loading: isOnline,
-            error: null,
-            cloudStatus: isOnline ? 'pending' : 'skipped',
-            highlightPhrase: null,
-            noHighlightReason: localVectorChunks === 0 ? '正在执行当前文章轻量检索' : '正在执行本地检索',
-            preserveReason: null,
-            updatedAt: new Date().toLocaleTimeString(),
-          });
-          // P0-5：模型 ready 时先算 query embedding，启用端侧 hybrid（出 on_device_vector）；
-          // 未 ready 则维持纯 BM25。编码后复检请求时序，避免过期请求覆盖当前段落。
-          let queryEmbedding: number[] | undefined;
-          let embeddingProfile: LocalEmbeddingProfile | undefined;
-          const embeddingModelState = readLocalEmbeddingModelState();
-          if (embeddingModelState.runtimeMode === 'hybrid_available') {
-            try {
-              const encoded = await embedTexts([paragraphText.slice(0, 500)]);
-              queryEmbedding = encoded[0];
-              embeddingProfile = embeddingModelState.profile;
-            } catch {
-              // query 编码失败则回退纯 BM25，不阻断本地检索
-            }
-            if (!isCurrentReaderRagRequest(ragTriggerStateRef.current, requestSeq)) {
-              return;
-            }
-          }
+          // V1.2 P0-4（E17/E15 + 契约 3）：词面检索同步秒出，不等待端侧 MiniLM 编码；
+          // 默认沉浸模式被动滚动不自动发云端请求。
           let localHits = retrieveLocalRagHits(paragraphText, {
             topK: 3,
             excludeDocId: currentReadingDocumentId || undefined,
-            queryEmbedding,
-            embeddingProfile,
           });
           if (localHits.length === 0 && currentReadingDocumentId) {
             localHits = retrieveCurrentDocumentRagHits(paragraphText, {
@@ -2513,7 +2485,12 @@ export default function Reader({
             return;
           }
 
-          displayState = startLocalFirstRag(localHits, isOnline);
+          displayState = startLocalFirstRag(localHits, isOnline, {
+            openMode,
+            readingMode,
+            explicitRequest: false,
+            localConfidenceSufficient: isLocalRagConfidenceSufficient(localHits),
+          });
           applyReaderRagDisplayState(displayState, {
             setRagHits,
             setRagTrace,
@@ -2539,6 +2516,66 @@ export default function Reader({
             preserveReason: null,
             updatedAt: new Date().toLocaleTimeString(),
           });
+
+          // 阶段二：词面结果已渲染后，模型 ready 时异步静默补全端侧语义结果（E17）；
+          // 编码后复检请求时序，防止过期滚动结果覆盖当前段落。
+          const embeddingModelState = readLocalEmbeddingModelState();
+          if (embeddingModelState.runtimeMode === 'hybrid_available') {
+            try {
+              const encoded = await embedTexts([paragraphText.slice(0, 500)]);
+              if (!isCurrentReaderRagRequest(ragTriggerStateRef.current, requestSeq)) {
+                return;
+              }
+              const queryEmbedding = encoded[0];
+              const embeddingProfile: LocalEmbeddingProfile = embeddingModelState.profile;
+              const hybridHits = retrieveLocalRagHits(paragraphText, {
+                topK: 3,
+                excludeDocId: currentReadingDocumentId || undefined,
+                queryEmbedding,
+                embeddingProfile,
+              });
+              if (hybridHits.length > 0 && displayState) {
+                const upgraded = applyLocalSemanticUpgrade(displayState, hybridHits, {
+                  preserveCloudDecision: true,
+                });
+                const upgradedConfidenceSufficient = isLocalRagConfidenceSufficient(upgraded.hits);
+                displayState = upgradedConfidenceSufficient
+                  ? { ...upgraded, shouldRequestCloud: false }
+                  : upgraded;
+                localHits = upgraded.hits;
+                applyReaderRagDisplayState(displayState, {
+                  setRagHits,
+                  setRagTrace,
+                  setRagError,
+                  setRagLoading,
+                });
+                setRagDebugInfo({
+                  stage: 'local-ready',
+                  activeParagraphId: paragraphId,
+                  paragraphPreview: paragraphText.slice(0, 80),
+                  localVectorChunks,
+                  localHits: localHits.length,
+                  cloudHits: null,
+                  displayedHits: displayState.hits.length,
+                  hitSource: displayState.source,
+                  loading: displayState.loading,
+                  error: displayState.error,
+                  cloudStatus: displayState.shouldRequestCloud ? 'pending' : 'skipped',
+                  ...resolveRagDebugHighlight(paragraphText, displayState.hits, {
+                    loading: displayState.loading,
+                    error: displayState.error,
+                  }),
+                  preserveReason: null,
+                  updatedAt: new Date().toLocaleTimeString(),
+                });
+              }
+            } catch {
+              // query 编码失败时保留已渲染的词面结果
+            }
+            if (!isCurrentReaderRagRequest(ragTriggerStateRef.current, requestSeq)) {
+              return;
+            }
+          }
 
           if (!displayState.shouldRequestCloud) {
             recordRagExposure('local-ready', paragraphId, paragraphText, displayState);
