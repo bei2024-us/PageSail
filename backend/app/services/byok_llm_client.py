@@ -74,7 +74,11 @@ def _request(config, system, user, max_tokens, temperature, timeout, *, stream, 
                 for domain in ("dashscope.aliyuncs.com", "qianwenaiapi.com")
             ):
                 payload["enable_thinking"] = False
-        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=settings.ai_trust_env_proxy) as client:
+        with httpx.Client(
+            timeout=httpx.Timeout(timeout, connect=min(float(timeout), 3.0)),
+            follow_redirects=False,
+            trust_env=settings.ai_trust_env_proxy,
+        ) as client:
             with client.stream("POST", _endpoint(config), headers=headers, json=payload) as response:
                 _check_status(response.status_code)
                 yield response

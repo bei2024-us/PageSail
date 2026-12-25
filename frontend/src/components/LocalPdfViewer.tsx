@@ -26,6 +26,7 @@ export type LocalPdfViewerProps = {
   onPageChange?: (pageNumber: number, pageCount: number) => void;
   onTextSelect?: (selection: LocalPdfSelectionContext) => void;
   onLoadError?: (message: string) => void;
+  onSessionReady?: (session: LocalPdfSession | null) => void;
 };
 
 export function LocalPdfViewer({
@@ -38,6 +39,7 @@ export function LocalPdfViewer({
   onPageChange,
   onTextSelect,
   onLoadError,
+  onSessionReady,
 }: LocalPdfViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -50,10 +52,12 @@ export function LocalPdfViewer({
   const onPageChangeRef = useRef(onPageChange);
   const onTextSelectRef = useRef(onTextSelect);
   const onLoadErrorRef = useRef(onLoadError);
+  const onSessionReadyRef = useRef(onSessionReady);
 
   onPageChangeRef.current = onPageChange;
   onTextSelectRef.current = onTextSelect;
   onLoadErrorRef.current = onLoadError;
+  onSessionReadyRef.current = onSessionReady;
 
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -105,6 +109,7 @@ export function LocalPdfViewer({
     const cleanupPrevious = () => {
       const prevSession = sessionRef.current;
       sessionRef.current = null;
+      onSessionReadyRef.current?.(null);
       if (prevSession) {
         void prevSession.destroy();
       }
@@ -135,6 +140,7 @@ export function LocalPdfViewer({
           return;
         }
         sessionRef.current = session;
+        onSessionReadyRef.current?.(session);
         setPdfDoc(pdfDocument);
         const snapshot = session.getSnapshot();
         setPageCount(snapshot.pageCount);

@@ -6,9 +6,12 @@ import { AboutDialog } from './components/AboutDialog';
 import { ShareInbox } from './components/ShareInbox';
 import {
   cleanupTempReadingSession,
+  dispatchHandoffShareText,
+  OPEN_QUICK_LOOKUP_EVENT,
   OPEN_READ_LATER_INBOX_EVENT,
   OPEN_TEMP_READING_EVENT,
   setActiveTempReadingOpenMode,
+  type QuickLookupPayload,
   type TempReadingSession,
 } from './lib/tempReadingBridge';
 import { readHiddenDocumentIds } from './offline/hiddenDocuments';
@@ -32,6 +35,7 @@ import {
 
 const TempReadingWorkbench = lazy(() => import('./components/TempReadingWorkbench'));
 const ReadLaterInbox = lazy(() => import('./components/ReadLaterInbox'));
+const QuickLookupSheet = lazy(() => import('./components/QuickLookupSheet'));
 const sessionKey = (session: TempReadingSession) =>
   `${session.openMode}:${session.sessionId}:${session.nativeId ?? ''}`;
 
@@ -74,13 +78,14 @@ export default function App() {
   } = useAppStore();
   const [tempSession, setTempSession] = useState<TempReadingSession | null>(null);
   const [isReadLaterOpen, setIsReadLaterOpen] = useState(false);
+  const [quickLookup, setQuickLookup] = useState<QuickLookupPayload | null>(null);
   const activeSession = useRef<TempReadingSession | null>(null);
   const visibleDocuments = useMemo(() => {
-    if (!tempSession) return [];
+    if (!tempSession && !quickLookup) return [];
     const device = getOrCreateDeviceUUID();
     const hidden = new Set(readHiddenDocumentIds());
     return documents.filter(doc => doc.device_uuid === device && !hidden.has(doc.id));
-  }, [documents, tempSession]);
+  }, [documents, tempSession, quickLookup]);
 
   // Update synchronously: multiple shares can arrive before React commits a render.
   const replaceSession = useCallback((next: TempReadingSession | null) => {
@@ -102,11 +107,19 @@ export default function App() {
       if (detail) replaceSession(detail);
     };
     const onOpenInbox = () => setIsReadLaterOpen(true);
+    const onOpenQuickLookup = (event: Event) => {
+      const detail = (event as CustomEvent<QuickLookupPayload>).detail;
+      if (detail?.text?.trim()) {
+        setQuickLookup({ ...detail, text: detail.text.trim() });
+      }
+    };
     window.addEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
     window.addEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
+    window.addEventListener(OPEN_QUICK_LOOKUP_EVENT, onOpenQuickLookup);
     return () => {
       window.removeEventListener(OPEN_TEMP_READING_EVENT, onOpenTemp);
       window.removeEventListener(OPEN_READ_LATER_INBOX_EVENT, onOpenInbox);
+      window.removeEventListener(OPEN_QUICK_LOOKUP_EVENT, onOpenQuickLookup);
       void cleanupTempReadingSession(activeSession.current);
       activeSession.current = null;
       setActiveTempReadingOpenMode('library');
@@ -482,6 +495,30 @@ export default function App() {
             docs={visibleDocuments}
             dark={theme === 'dark'}
             onClose={() => replaceSession(null)}
+          />
+        )}
+        {quickLookup && (
+          <QuickLookupSheet
+            payload={quickLookup}
+            docs={visibleDocuments}
+            dark={theme === 'dark'}
+            onClose={() => setQuickLookup(null)}
+            onOpenDocument={(doc) => {
+              setQuickLookup(null);
+              void ensureDocumentDetail(doc)
+                .then((detailedDocument) => {
+                  if (!detailedDocument) return;
+                  setCurrentReadingDocument(detailedDocument);
+                  navigateTo('reader');
+                })
+                .catch((error) => {
+                  console.warn('[App] ensureDocumentDetail failed in QuickLookupSheet', error);
+                });
+            }}
+            onSaveAsLibraryNote={(text) => {
+              setQuickLookup(null);
+              dispatchHandoffShareText(text);
+            }}
           />
         )}
       </Suspense>

@@ -15,10 +15,11 @@ const extensions: Record<string, string> = {
 
 export const MAX_SHARE_FILE_BYTES = 25 * 1024 * 1024;
 
-export type ShareEntryType = 'view' | 'send';
+export type ShareEntryType = 'view' | 'send' | 'process_text';
 
 export type IncomingSharePayload = {
   entryType?: ShareEntryType;
+  readonly?: boolean;
   title?: string;
   text?: string;
   token?: string;
@@ -86,7 +87,9 @@ function canonical(value = '') {
 }
 
 export function normalizeShareEntryType(value: unknown): ShareEntryType {
-  return value === 'view' ? 'view' : 'send';
+  if (value === 'view') return 'view';
+  if (value === 'process_text') return 'process_text';
+  return 'send';
 }
 
 export function resolveDefaultShareAction(entryType?: ShareEntryType): 'temp_view' | 'choose' {

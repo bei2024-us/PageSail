@@ -80,6 +80,18 @@
             </intent-filter>
         </activity>
 
+        <activity-alias
+            android:name=".ProcessTextAlias"
+            android:targetActivity=".MainActivity"
+            android:label="@string/process_text_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

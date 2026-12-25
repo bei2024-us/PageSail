@@ -24,7 +24,16 @@ import { getOrCreateDeviceUUID } from '../utils/device';
 
 export const OPEN_TEMP_READING_EVENT = 'pagesail:open-temp-reading';
 export const OPEN_READ_LATER_INBOX_EVENT = 'pagesail:open-read-later-inbox';
+export const OPEN_QUICK_LOOKUP_EVENT = 'pagesail:open-quick-lookup';
+export const HANDOFF_SHARE_TEXT_EVENT = 'pagesail:handoff-share-text';
 const WEB_READ_LATER_KEY_PREFIX = 'pagesail.read-later-inbox.v1';
+
+export type QuickLookupPayload = {
+  text: string;
+  entryType?: 'process_text' | 'manual';
+  sourceLabel?: string;
+  readonly?: boolean;
+};
 
 export type TempReadingOpenMode = Exclude<OpenMode, 'library'>;
 
@@ -420,6 +429,16 @@ export function dispatchOpenTempReading(session: TempReadingSession): void {
 export function dispatchOpenReadLaterInbox(): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new Event(OPEN_READ_LATER_INBOX_EVENT));
+}
+
+export function dispatchOpenQuickLookup(payload: QuickLookupPayload): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<QuickLookupPayload>(OPEN_QUICK_LOOKUP_EVENT, { detail: payload }));
+}
+
+export function dispatchHandoffShareText(text: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<{ text: string }>(HANDOFF_SHARE_TEXT_EVENT, { detail: { text } }));
 }
 
 export { validateTempViewFileHandle, validateReadLaterInboxItem };

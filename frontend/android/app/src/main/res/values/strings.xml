@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">PageSail</string>
     <string name="title_activity_main">PageSail</string>
+    <string name="process_text_label">用页航查资料</string>
     <string name="package_name">com.readverse.app</string>
     <string name="custom_url_scheme">com.readverse.app</string>
 </resources>

@@ -143,6 +143,7 @@ def test_protocol_wire_contract(client, upstream, protocol, body, stop):
     check_request(direct, protocol, "a", "b", 120, 0.2)
     check_request(ping, protocol, "Reply OK.", "Ping", 16, 0.0)
     assert ping.extensions["timeout"]["read"] == 15.0
+    assert ping.extensions["timeout"]["connect"] == 3.0
     check_request(stream, protocol, "sys", "user", 77, 0.25, stream=True)
 
 
