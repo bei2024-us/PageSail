@@ -59,7 +59,7 @@ const EMPTY_FILING: Filing = { folders: [], locations: {} };
 const MATCH_BADGE_CLASSES: Record<SearchMatchType, string> = {
   literal: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
   translation_literal: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
-  confirmed_term: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+  confirmed_term: 'bg-[rgba(107,70,193,0.12)] text-[#5B35B5] dark:bg-[rgba(167,139,250,0.18)] dark:text-[#DDD6FE]',
   semantic: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   relation: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
 };
@@ -305,7 +305,7 @@ export default function TempReadingWorkbench({
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{session.fileName}</p>
             <div className="flex flex-wrap items-center gap-2 text-[11px] opacity-75">
-              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-medium text-violet-600 dark:text-violet-300">
+              <span className="rounded bg-[rgba(107,70,193,0.12)] px-1.5 py-0.5 font-medium text-[#5B35B5] dark:bg-[rgba(167,139,250,0.2)] dark:text-[#DDD6FE]">
                 {session.openMode === 'read_later' ? '本机收件箱' : '仅本次查看'}
               </span>
               <span>{formatByteSize(session.byteSize)}</span>
@@ -537,7 +537,7 @@ export default function TempReadingWorkbench({
               </div>
 
               {activeSelection && (
-                <div className="shrink-0 space-y-2 rounded-xl border border-violet-500/25 bg-violet-500/10 p-3 text-xs">
+                <div className="shrink-0 space-y-2 rounded-xl border border-[rgba(107,70,193,0.28)] bg-[rgba(107,70,193,0.08)] p-3 text-xs dark:border-[rgba(167,139,250,0.32)] dark:bg-[rgba(167,139,250,0.12)]">
                   <div className="flex items-start justify-between gap-2">
                     <p className="line-clamp-3 break-words font-medium">
                       「{activeSelection.selectedText}」

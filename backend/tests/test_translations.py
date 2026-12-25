@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.api.v1 import documents as docs, translations as api
 from app.services import translation_service as service
+from app.utils import chroma_client
 from tests.test_source_original_and_dedup import BASE, DEVICE, DOC, DB, Query
 
 TABLE = "document_translations"
@@ -76,6 +77,33 @@ def env(monkeypatch):
     with TestClient(app, headers={"X-Device-UUID": DEVICE}) as http:
         yield SimpleNamespace(http=http, tables=db.tables, doc=db.tables["documents"][0], get_db=get_db,
                               llm=llm, resolve=resolve)
+
+
+def test_translation_paths_never_write_vectors(env, monkeypatch):
+    collection = Mock()
+    client = Mock()
+    client.get_or_create_collection.return_value = collection
+    client.get_collection.return_value = collection
+    monkeypatch.setattr(chroma_client, "get_chroma_client", Mock(return_value=client))
+
+    assert env.http.post(BATCH, headers=HEADERS, json=BODY).json()["translated_count"] == 1
+    assert env.http.post(BATCH, headers=HEADERS, json=BODY).json()["cached_count"] == 1
+    env.llm.assert_called_once()
+    assert env.http.get(SEARCH, params={"q": "译文"}).json()["hits"][0]["doc_id"] == DOC
+    assert env.http.delete(PATH).json()["deleted"]
+    env.llm.return_value = "临时译文"
+    body = dict(text="selection", target_lang="zh-CN")
+    assert env.http.post(TEMP, headers=HEADERS, json=body).json()["translated_text"] == "临时译文"
+    assert not env.tables[TABLE]
+    for method in (collection.add, collection.upsert, collection.update, collection.delete,
+                   client.delete_collection, docs._delete_document_vectors):
+        method.assert_not_called()
+
+
+def test_math_instructions():
+    prompt = service._instructions("zh-CN")
+    assert "NEVER wrap mathematical equations or LaTeX expressions in inline code backticks" in prompt
+    assert "Preserve or emit math using $...$ for inline math and $$...$$ for display math" in prompt
 
 
 def test_batch_cache_and_force(env):
@@ -191,6 +219,30 @@ def test_disappears(env, removed):
     assert not env.tables[TABLE]
 
 
+@pytest.mark.parametrize("completed", [0, 1])
+def test_delete_before_each_anchor_upsert(env, monkeypatch, completed):
+    fetch = api._fetch_owned_doc
+    upsert = TranslationQuery.upsert
+    attempted = []
+
+    def fetch_during_delete(*args):
+        if env.llm.called and len(env.tables[TABLE]) == completed:
+            env.tables["documents"].clear()
+        return fetch(*args)
+
+    def record_upsert(query, payload, **kwargs):
+        attempted.append(payload["anchor_id"])
+        return upsert(query, payload, **kwargs)
+
+    monkeypatch.setattr(api, "_fetch_owned_doc", fetch_during_delete)
+    monkeypatch.setattr(TranslationQuery, "upsert", record_upsert)
+    response = env.http.post(BATCH, headers=HEADERS, json=BODY | dict(anchors=[A, B]))
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Document not found"}
+    assert attempted == ["a"][:completed]
+    assert [item["anchor_id"] for item in env.tables[TABLE]] == attempted
+
+
 def test_latest_and_delete(env):
     foreign = row(device_uuid=str(uuid4()))
     japanese = row(target_lang="ja")
@@ -216,8 +268,26 @@ def test_search_scope(env):
     assert env.http.get(SEARCH, params=dict(q=" ")).json() == {"query": "", "hits": []}
     assert env.http.get(SEARCH, params=dict(q="Result", scope_doc_ids="invalid")).status_code == 400
     env.get_db.assert_not_called()
-    scope = ",".join([str(uuid4()) for _ in range(500)] + [DOC])
-    assert not env.http.get(SEARCH, params=dict(q="Result", scope_doc_ids=scope)).json()["hits"]
+
+
+def test_search_scope_limit(env):
+    env.tables[TABLE].append(row())
+    scope = ",".join([str(uuid4()) for _ in range(499)] + [DOC])
+    response = env.http.get(SEARCH, params=dict(q="Result", scope_doc_ids=scope))
+    assert response.status_code == 200
+    assert response.json()["hits"][0]["doc_id"] == DOC
+    response = env.http.get(SEARCH, params=dict(q="Result", scope_doc_ids=f"{uuid4()},{scope}"))
+    assert response.status_code == 422
+    assert response.json() == {"detail": "scope_doc_ids cannot exceed 500 items"}
+
+
+def test_search_query_limit(env):
+    query = "译" * 500
+    env.tables[TABLE].append(row(translated_text=query))
+    response = env.http.get(SEARCH, params={"q": query})
+    assert response.status_code == 200
+    assert response.json()["hits"][0]["doc_id"] == DOC
+    assert env.http.get(SEARCH, params={"q": query + "文"}).status_code == 422
 
 
 def test_search_latest(env):

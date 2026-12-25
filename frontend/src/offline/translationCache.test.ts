@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clearDocumentTranslationCache,
+  clearDocumentTranslationPendingDelete,
   getTranslationCacheVersion,
+  isDocumentTranslationPendingDelete,
+  markDocumentTranslationPendingDelete,
   mergeDocumentTranslations,
   readDocumentTranslationCache,
   searchLocalTranslationCache,
@@ -163,4 +166,17 @@ test('translationCache evicts least recently used docs past capacity', () => {
     }
   }
   assert.equal(presentCount, 24);
+});
+
+test('translationCache pendingDeletes persists per device and targets doc+lang only', () => {
+  const storage = createMemoryStorage();
+  assert.equal(isDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage), false);
+
+  markDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage);
+  assert.equal(isDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage), true);
+  assert.equal(isDocumentTranslationPendingDelete('doc-1', 'en', 'dev-a', storage), false);
+  assert.equal(isDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-b', storage), false);
+
+  clearDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage);
+  assert.equal(isDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage), false);
 });

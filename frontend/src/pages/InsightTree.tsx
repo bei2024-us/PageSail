@@ -189,22 +189,42 @@ const buildNodeEvidence = (label: string, docs: DocumentItem[]): NodeEvidenceIte
 };
 
 const buildServerEvidence = async (label: string, docIds: string[]): Promise<NodeEvidenceItem[]> => {
-  if (docIds.length === 0) {
+  const uniqueDocIds = Array.from(new Set(docIds.filter(Boolean)));
+  if (uniqueDocIds.length === 0) {
     return [];
   }
-  const response = await fetchInsightTreeEvidence({
-    label,
-    doc_ids: docIds,
-  });
-  return response.evidence.map((item) => ({
-    docId: item.doc_id,
-    title: normalizeNodeLabel(item.title),
-    snippet: item.snippet,
-    relevance: item.relevance,
-    score: item.score,
-    paragraphId: item.paragraph_id ?? null,
-    paragraphIndex: item.paragraph_index ?? null,
-  }));
+  const chunkSize = 20;
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniqueDocIds.length; i += chunkSize) {
+    chunks.push(uniqueDocIds.slice(i, i + chunkSize));
+  }
+  const responses = await Promise.all(
+    chunks.map((chunk) =>
+      fetchInsightTreeEvidence({
+        label,
+        doc_ids: chunk,
+      }),
+    ),
+  );
+  const seen = new Set<string>();
+  const merged: NodeEvidenceItem[] = [];
+  for (const response of responses) {
+    for (const item of response.evidence) {
+      const key = `${item.doc_id}::${item.paragraph_id ?? ''}::${item.snippet}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({
+        docId: item.doc_id,
+        title: normalizeNodeLabel(item.title),
+        snippet: item.snippet,
+        relevance: item.relevance,
+        score: item.score,
+        paragraphId: item.paragraph_id ?? null,
+        paragraphIndex: item.paragraph_index ?? null,
+      });
+    }
+  }
+  return merged.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, 'zh-CN')).slice(0, 3);
 };
 
 const buildNodeInsight = (

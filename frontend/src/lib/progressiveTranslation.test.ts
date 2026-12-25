@@ -4,6 +4,8 @@ import {
   buildTranslationBatches,
   computeTranslationProgress,
   isSkippableTranslationBlock,
+  resolveBlockTranslationText,
+  splitTranslationBlockSegments,
 } from './progressiveTranslation';
 
 test('isSkippableTranslationBlock skips formulas, code fences, images, and punctuation only', () => {
@@ -67,4 +69,69 @@ test('computeTranslationProgress counts only translatable blocks', () => {
     translatedCount: 1,
     skippedCount: 1,
   });
+});
+
+test('splitTranslationBlockSegments handles 7999/8000/8001/17000 chars without truncation or false progress', () => {
+  const mkText = (len: number) => {
+    const base = 'A sentence about low rank adaptation. '.repeat(Math.ceil(len / 38) + 1).slice(0, len);
+    return base.endsWith(' ') ? `${base.slice(0, -1)}x` : base;
+  };
+
+  for (const len of [7999, 8000]) {
+    const segs = splitTranslationBlockSegments({ id: 'blk', markdown: mkText(len) });
+    assert.equal(segs.length, 1);
+    assert.equal(segs[0].anchor_id, 'blk');
+    assert.equal(segs[0].text.length, len);
+  }
+
+  for (const len of [8001, 17000]) {
+    const raw = mkText(len);
+    const block = { id: 'long-block', markdown: raw };
+    const segs = splitTranslationBlockSegments(block);
+    assert.ok(segs.length >= (len > 16000 ? 3 : 2));
+    for (const seg of segs) {
+      assert.ok(seg.anchor_id.length <= 128);
+      assert.ok(seg.text.length <= 8000);
+    }
+    const batches = buildTranslationBatches({ blocks: [block], activeIndex: 0, cachedAnchorIds: new Set() });
+    assert.equal(batches.flat().length, segs.length);
+
+    // Partial completion must NOT return truncated text or mark block translated.
+    const partialMap = {
+      [segs[0].anchor_id]: {
+        anchor_id: segs[0].anchor_id,
+        target_lang: 'zh-CN' as const,
+        model_version: 'm1',
+        translated_text: '仅第一段译文',
+      },
+    };
+    assert.equal(resolveBlockTranslationText(block, partialMap), null);
+    assert.deepEqual(computeTranslationProgress([block], partialMap), {
+      totalTranslatable: 1,
+      translatedCount: 0,
+      skippedCount: 0,
+    });
+
+    // Full completion reassembles all parts in order and reports translatedCount=1.
+    const fullMap = Object.fromEntries(
+      segs.map((seg, i) => [
+        seg.anchor_id,
+        {
+          anchor_id: seg.anchor_id,
+          target_lang: 'zh-CN' as const,
+          model_version: 'm1',
+          translated_text: `第 ${i + 1} 段`,
+        },
+      ]),
+    );
+    assert.equal(
+      resolveBlockTranslationText(block, fullMap),
+      segs.map((_, i) => `第 ${i + 1} 段`).join('\n\n'),
+    );
+    assert.deepEqual(computeTranslationProgress([block], fullMap), {
+      totalTranslatable: 1,
+      translatedCount: 1,
+      skippedCount: 0,
+    });
+  }
 });

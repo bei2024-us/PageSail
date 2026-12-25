@@ -989,3 +989,122 @@ test('runShelfSemanticSearch invalidates cache when translationCacheVersion bump
   assert.equal(third.cacheHit, false);
   assert.equal(localCalls, 2);
 });
+
+test('runShelfSemanticSearch handles B5 500-char query limit, B6 >500-doc scope, and translation failure notice', async () => {
+  // B5: 500 chars calls cloud translation search; 501 chars skips it with notice while still running RAG.
+  let transCalled = 0;
+  let ragCalled = 0;
+  const baseDeps = {
+    isLocalEmbeddingAvailable: () => false,
+    searchLocalTranslations: () => [],
+    fetchCloudRag: async () => {
+      ragCalled += 1;
+      return {
+        hits: [],
+        trace: {
+          embedding_provider: 'qwen',
+          embedding_model: 'v4',
+          collection_name: 'v2',
+          requested_top_k: 5,
+          candidate_count: 0,
+          returned_count: 0,
+          rerank_enabled: false,
+          rerank_applied: false,
+          latency_ms: 1,
+          scope_applied: true,
+        },
+      };
+    },
+    searchCloudTranslations: async (params: { query: string }) => {
+      transCalled += 1;
+      return { query: params.query, hits: [] };
+    },
+  };
+
+  await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '译'.repeat(500),
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: baseDeps,
+  });
+  assert.equal(ragCalled, 1);
+  assert.equal(transCalled, 1);
+
+  const overQuery = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '译'.repeat(501),
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: baseDeps,
+  });
+  assert.equal(ragCalled, 2);
+  assert.equal(transCalled, 1);
+  assert.match(overQuery.notice || '', /500 字/);
+
+  // B6: >500 docs in folder skips BOTH cloud channels consistently.
+  const manyDocs = Array.from({ length: 501 }, (_, i) => ({
+    ...baseDocs[0],
+    id: `doc-many-${i}`,
+    title: `Doc ${i}`,
+  }));
+  const manyFiling = {
+    folders: [{ id: 'huge', name: '超大文件夹' }],
+    locations: Object.fromEntries(manyDocs.map((d) => [d.id, 'huge'])),
+  };
+  let hugeRag = 0;
+  let hugeTrans = 0;
+  const overScope = await runShelfSemanticSearch({
+    docs: manyDocs,
+    filing: manyFiling,
+    query: 'LoRA',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'folder',
+    folderId: 'huge',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => false,
+      searchLocalTranslations: () => [],
+      fetchCloudRag: async () => {
+        hugeRag += 1;
+        throw new Error('should not call');
+      },
+      searchCloudTranslations: async () => {
+        hugeTrans += 1;
+        throw new Error('should not call');
+      },
+    },
+  });
+  assert.equal(hugeRag, 0);
+  assert.equal(hugeTrans, 0);
+  assert.match(overScope.notice || '', /500 篇/);
+
+  // Translation rejection surfaces notice when RAG succeeds.
+  const rejected = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: 'LoRA失败提示',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'all',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      ...baseDeps,
+      searchCloudTranslations: async () => {
+        throw new Error('network down');
+      },
+    },
+  });
+  assert.match(rejected.notice || '', /译文字面检索暂不可用/);
+});

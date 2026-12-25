@@ -21,6 +21,9 @@ import {
 } from '../api/translations';
 import {
   clearDocumentTranslationCache,
+  clearDocumentTranslationPendingDelete,
+  isDocumentTranslationPendingDelete,
+  markDocumentTranslationPendingDelete,
   mergeDocumentTranslations,
   readDocumentTranslationCache,
 } from '../offline/translationCache';
@@ -28,6 +31,8 @@ import {
   buildTranslationBatches,
   computeTranslationProgress,
   isSkippableTranslationBlock,
+  resolveBlockTranslationText,
+  splitTranslationBlockSegments,
   type TranslationViewMode,
 } from '../lib/progressiveTranslation';
 import { updateDocumentPurpose } from '../api/studyGuides';
@@ -2364,6 +2369,9 @@ export default function Reader({
     const originalByAnchor = new Map<string, string>();
     for (const block of readingBlocks) {
       originalByAnchor.set(block.id, block.markdown);
+      for (const seg of splitTranslationBlockSegments(block)) {
+        originalByAnchor.set(seg.anchor_id, seg.text);
+      }
     }
 
     const run = async () => {
@@ -2371,6 +2379,19 @@ export default function Reader({
       setTranslationStatus('loading_cache');
 
       const deviceUuid = getOrCreateDeviceUUID();
+      if (isDocumentTranslationPendingDelete(docId, lang, deviceUuid)) {
+        try {
+          await deleteDocumentTranslations(docId, lang);
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          clearDocumentTranslationPendingDelete(docId, lang, deviceUuid);
+        } catch {
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          setTranslationError('云端旧译文尚未同步清除，请联网后重试。');
+          setTranslationStatus('error');
+          return;
+        }
+      }
+
       const merged: Record<string, TranslationItem> = {
         ...readDocumentTranslationCache(docId, lang, deviceUuid),
       };
@@ -2457,12 +2478,24 @@ export default function Reader({
 
   const handleClearCurrentTranslations = useCallback(() => {
     if (!currentReadingDocumentId) return;
+    const docId = currentReadingDocumentId;
+    const lang = translationTargetLang;
+    const deviceUuid = getOrCreateDeviceUUID();
     cancelActiveTranslation();
-    clearDocumentTranslationCache(currentReadingDocumentId, translationTargetLang, getOrCreateDeviceUUID());
+    clearDocumentTranslationCache(docId, lang, deviceUuid);
+    markDocumentTranslationPendingDelete(docId, lang, deviceUuid);
     setTranslationsByAnchor({});
     setTranslationError(null);
     setTranslationStatus('paused');
-    void deleteDocumentTranslations(currentReadingDocumentId, translationTargetLang).catch(() => {});
+    void deleteDocumentTranslations(docId, lang)
+      .then(() => {
+        clearDocumentTranslationPendingDelete(docId, lang, deviceUuid);
+      })
+      .catch(() => {
+        if (currentReadingDocumentId === docId && translationTargetLang === lang) {
+          setTranslationError('已清除本机译文，但云端删除失败；联网后将自动重试同步删除。');
+        }
+      });
   }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation]);
 
   const buildReaderQaRagContext = (
@@ -4699,7 +4732,7 @@ export default function Reader({
                 onRecallJump={jumpToRecall}
                 onRemoveAnnotation={handleRemoveAnnotation}
                 translationViewMode={translationViewMode}
-                translatedText={translationsByAnchor[block.id]?.translated_text ?? null}
+                translatedText={resolveBlockTranslationText(block, translationsByAnchor)}
                 isTranslationPending={translationStatus === 'translating' || translationStatus === 'loading_cache'}
                 isTranslationSkipped={isSkippableTranslationBlock(block.markdown || '')}
               />

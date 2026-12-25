@@ -57,3 +57,33 @@ test('normalizeMathText safely handles truncated and streaming math delimiters',
 
   assert.equal(normalizeMathText(''), '');
 });
+
+test('normalizeMathText handles B7 URL parens, B8 Greek spacing, B9 English prose boundary, and B10 LaTeX backticks', () => {
+  // B7: URL with balanced parentheses stays intact.
+  const urlInput = '参考 https://example.org/a(b)/sqrt(x) 获取更多。';
+  assert.equal(normalizeMathText(urlInput), urlInput);
+
+  // B8: Greek letters followed immediately by Latin variables insert a separating space.
+  assert.equal(normalizeMathText('W = αx + βy'), '$W = \\alpha x + \\beta y$');
+
+  // B9: Bare equation stops before English prose connectors.
+  assert.equal(
+    normalizeMathText('y = x^2 where x is positive.'),
+    '$y = x^2$ where x is positive.',
+  );
+
+  // B10: Inline backticks containing explicit LaTeX commands unwrap to KaTeX math; real code stays untouched.
+  assert.equal(
+    normalizeMathText('公式为 `W = W_0 + (\\alpha / r) B A`，其中 $W_0$ 冻结。'),
+    '公式为 $W = W_0 + (\\alpha / r) B A$，其中 $W_0$ 冻结。',
+  );
+  assert.equal(normalizeMathText('代码 `const x = a_b` 与 `npm run build` 保持原样。'), '代码 `const x = a_b` 与 `npm run build` 保持原样。');
+  assert.equal(normalizeMathText('价格从 $100 涨到 $200。'), '价格从 $100 涨到 $200。');
+
+  // Spaced inline math delimiters emitted by live LLMs (`$ W = W_0 + (\alpha / r) B A $`).
+  assert.equal(
+    normalizeMathText('公式为 $ W = W_0 + (\\alpha / r) B A $，其中 $ W_0 $ 冻结，而 $ A $ 和 $ B $ 可训练。'),
+    '公式为 $W = W_0 + (\\alpha / r) B A$，其中 $W_0$ 冻结，而 $A$ 和 $B$ 可训练。',
+  );
+  assert.equal(normalizeMathText('预算 $ 100 $ 元不变。'), '预算 $ 100 $ 元不变。');
+});

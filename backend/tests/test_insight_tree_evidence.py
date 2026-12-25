@@ -1,10 +1,13 @@
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.api.v1 import insight_tree as insight_tree_api
+from app.schemas.insight_tree import InsightTreeEvidenceRequest
 
 
 _DEVICE = "11111111-1111-4111-8111-111111111111"
@@ -81,6 +84,32 @@ class InsightTreeEvidenceApiTest(unittest.TestCase):
 
     def tearDown(self):
         self.auth_patch.stop()
+
+    def test_evidence_doc_id_limits(self):
+        ids = [str(uuid4()) for _ in range(31)]
+        for count in (20, 21, 30):
+            with self.subTest(count=count):
+                request = InsightTreeEvidenceRequest(label="RAG", doc_ids=ids[:count])
+                self.assertEqual(request.doc_ids, ids[:count])
+        with self.assertRaises(ValidationError):
+            InsightTreeEvidenceRequest(label="RAG", doc_ids=ids)
+
+    def test_generated_keyword_can_request_evidence_for_all_30_documents(self):
+        ids = [str(uuid4()) for _ in range(30)]
+        fake_client = _FakeClient([
+            dict(id=doc_id, device_uuid=_DEVICE, title="RAG", raw_content="RAG retrieval")
+            for doc_id in ids
+        ])
+        with patch.object(insight_tree_api, "get_supabase_client", return_value=fake_client):
+            response = self.client.post(
+                "/api/v1/insight-tree/generate", headers={"X-Device-UUID": _DEVICE}, json={"max_nodes": 20},
+            )
+        self.assertEqual(response.status_code, 200)
+        keywords = [node for node in response.json()["nodes"] if node["id"].startswith("k")]
+        self.assertTrue(keywords)
+        for node in keywords:
+            request = InsightTreeEvidenceRequest(label=node["label"], doc_ids=node["doc_ids"])
+            self.assertCountEqual(request.doc_ids, ids)
 
     def test_evidence_uses_full_documents_for_current_device_only(self):
         fake_client = _FakeClient(

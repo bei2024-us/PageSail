@@ -107,3 +107,67 @@ test('apiFetch honors custom timeoutMs without forwarding it to fetch init', asy
 
   assert.equal('timeoutMs' in (observedInit ?? {}), false);
 });
+
+test('apiFetch times out when headers arrive immediately but JSON body stalls', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (() =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: () => new Promise(() => {}),
+      text: () => new Promise(() => {}),
+    } as unknown as Response)) as typeof fetch;
+
+  try {
+    await assert.rejects(apiFetch('/api/stalled-body', { timeoutMs: 25 }), /API request timed out/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('apiFetch aborts cleanly during delayed response body consumption', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (() =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: () => new Promise((resolve) => globalThis.setTimeout(() => resolve({ ok: true }), 200)),
+      text: () => Promise.resolve(''),
+    } as unknown as Response)) as typeof fetch;
+
+  try {
+    const controller = new AbortController();
+    const request = apiFetch('/api/delayed-body', { signal: controller.signal, timeoutMs: 500 });
+    globalThis.setTimeout(() => controller.abort(), 15);
+    await assert.rejects(
+      request,
+      (error) => error instanceof DOMException && error.name === 'AbortError',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('apiFetch preserves structured backend error message and trace_id', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (() =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({ detail: { code: 'bad_req', message: '参数无效', trace_id: 'tr-123' } }),
+        { status: 400, statusText: 'Bad Request', headers: { 'content-type': 'application/json' } },
+      ),
+    )) as typeof fetch;
+
+  try {
+    await assert.rejects(apiFetch('/api/fail'), /参数无效（trace tr-123）/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

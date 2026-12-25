@@ -97,12 +97,12 @@ def translate_batch(doc_id: UUID, payload: TranslationBatchRequest, request: Req
             translated = translate_segments_with_llm(config, pending, lang)
         except ByokUpstreamError:
             raise HTTPException(502, "Translation AI request failed") from None
-        _fetch_owned_doc(client, device_uuid, doc_id)
         now = datetime.now(timezone.utc).isoformat()
         for anchor in pending:
             key = anchor.anchor_id
             row = dict(doc_id=str(doc_id), anchor_id=key, target_lang=lang, model_version=version,
                        translated_text=translated[key], updated_at=now)
+            _fetch_owned_doc(client, device_uuid, doc_id)
             client.table(_TABLE).upsert(row, on_conflict=_CONFLICT).execute()
             items[key] = TranslationItem(**row)
     return TranslationBatchResponse(
@@ -124,7 +124,7 @@ def delete_translations(doc_id: UUID, target_lang: TargetLang | None = Query(def
 
 
 @router.get("/translations/search", response_model=TranslationSearchResponse)
-def search_translations(q: str = Query(..., min_length=1, max_length=200),
+def search_translations(q: str = Query(..., min_length=1, max_length=500),
                         target_lang: TargetLang | None = Query(default=None),
                         scope_doc_ids: str | None = Query(default=None), limit: int = Query(default=20, ge=1, le=50),
                         device_uuid: str = Depends(get_device_uuid)):
@@ -137,7 +137,9 @@ def search_translations(q: str = Query(..., min_length=1, max_length=200),
         parts = [item.strip() for item in scope_doc_ids.split(",") if item.strip()]
         if not parts:
             return response
-        ids = [ensure_uuid(item, field="scope_doc_ids") for item in parts[:500]]
+        if len(parts) > 500:
+            raise HTTPException(status_code=422, detail="scope_doc_ids cannot exceed 500 items")
+        ids = [ensure_uuid(item, field="scope_doc_ids") for item in parts]
     client = scoped_client(get_supabase_client(), device_uuid)
     docs = client.table("documents").select("id").eq("parse_status", "ready")
     if ids is not None:
