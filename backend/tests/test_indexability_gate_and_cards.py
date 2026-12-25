@@ -297,6 +297,7 @@ def test_drafts_never_write_or_confirm(env, monkeypatch):
     complete.assert_not_called()
     headers = {"X-LLM-Api-Key": "offline-test", "X-LLM-Model": "mock"}
     ai = env.http.post(url, json={"use_ai": True}, headers=headers).json()
+    assert complete.call_args.kwargs["enable_thinking"] is False
     assert ai["title"] == "AI" and ai["keywords"] == ["one"] and ai["used_ai"] and ai["model"] == "mock"
     complete.side_effect = cards.ByokUpstreamError()
     failed = env.http.post(url, json={"use_ai": True}, headers=headers)
@@ -305,6 +306,7 @@ def test_drafts_never_write_or_confirm(env, monkeypatch):
     complete.reset_mock()
     monkeypatch.setattr(cards.settings, "byok_platform_free_daily_quota", 1)
     platform = env.http.post(url, json={"use_ai": True}).json()
+    assert complete.call_args.kwargs["enable_thinking"] is False
     complete.assert_called_once()
     assert complete.call_args.args[0] == byok.ByokLlmConfig(
         "openai_chat", cards.settings.qwen_compatible_base_url, "platform-test", cards.settings.qwen_text_model,

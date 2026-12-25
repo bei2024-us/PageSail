@@ -99,8 +99,12 @@ def _extract_text(protocol: str, body: dict) -> str:
 def complete_text(
     config: ByokLlmConfig, *, system_prompt: str, user_prompt: str,
     max_tokens: int = 120, temperature: float = 0.2, timeout_sec: float = 30.0,
+    enable_thinking: bool | None = None,
 ) -> str:
-    with _request(config, system_prompt, user_prompt, max_tokens, temperature, timeout_sec, stream=False) as response:
+    with _request(
+        config, system_prompt, user_prompt, max_tokens, temperature, timeout_sec,
+        stream=False, enable_thinking=enable_thinking,
+    ) as response:
         body = bytearray()
         for chunk in response.iter_bytes():
             if len(body) + len(chunk) > _MAX_NON_STREAM_RESPONSE_BYTES:

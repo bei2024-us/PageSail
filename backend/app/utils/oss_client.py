@@ -102,18 +102,34 @@ def _bucket() -> oss2.Bucket:
     return oss2.Bucket(auth, _normalized_endpoint(), settings.oss_bucket)
 
 
+def sign_owned_document_image_url(url: str, *, expires_sec: int = 900) -> str:
+    if not url or not is_oss_configured():
+        return url
+    key = extract_object_key_from_public_url(url, allowed_prefix="mineru-images/")
+    if not key or ".." in key or not re.fullmatch(r"mineru-images/[A-Za-z0-9._/-]+", key):
+        return url
+    return _bucket().sign_url("GET", key, max(60, min(int(expires_sec), 3600)), slash_safe=True)
+
+
 def playback_url(url: str, device_uuid: str) -> str:
-    """Re-sign our own podcast objects on read, never persist a temporary signature."""
+    """Only sign audio objects owned by the requesting device."""
     if not url or not settings.oss_bucket or not settings.oss_endpoint:
         return url
     parsed = urlparse(url)
     if parsed.netloc.lower() != _public_bucket_netloc():
         return url
     key = unquote(parsed.path.lstrip("/"))
-    if not key.startswith("podcasts/"):
-        return url
-    if not re.fullmatch(r"podcasts/" + re.escape(str(device_uuid)) + r"/[A-Za-z0-9_-]+\.(?:wav|mp3)", key):
-        raise PermissionError("Audio belongs to another device or is not a podcast object")
+    if not key or ".." in key:
+        raise PermissionError("Invalid audio object key")
+    owner = re.escape(str(device_uuid))
+    if key.startswith("podcasts/"):
+        if not re.fullmatch(r"podcasts/" + owner + r"/[A-Za-z0-9_-]+\.(?:wav|mp3)", key):
+            raise PermissionError("Audio belongs to another device or is not a podcast object")
+    elif key.startswith("voice-notes/"):
+        if not re.fullmatch(r"voice-notes/" + owner + r"/[A-Za-z0-9_-]+\.(?:aac|m4a|mp3|mp4|ogg|wav|webm|flac)", key):
+            raise PermissionError("Audio belongs to another device or is not a voice note object")
+    else:
+        raise PermissionError("Object prefix is not allowed for audio playback")
     return _bucket().sign_url("GET", key, 900, slash_safe=True)
 
 

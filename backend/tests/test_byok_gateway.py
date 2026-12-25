@@ -349,12 +349,21 @@ def test_non_stream_size_limit_stops_reading(upstream):
     (RESPONSES, "dashscope.aliyuncs.com", "qwen", False, False),
     (ANTHROPIC, "qianwenaiapi.com", "qwen", False, False),
 ])
-def test_reader_thinking_payload(client, upstream, monkeypatch, protocol, host, model, setting, expected):
-    monkeypatch.setattr(settings, "qwen_reader_qa_enable_thinking", setting)
-    stop = {"type": "message_stop"} if protocol == ANTHROPIC else "[DONE]"
-    upstream.return_value = sse(delta(protocol, "answer"), stop)
-    headers = {**HEADERS, "X-LLM-Protocol": protocol, "X-LLM-Base-Url": f"https://{host}/v1", "X-LLM-Model": model}
-    assert events(client.post(STREAM, headers=headers, json=PAYLOAD))[-1][0] == "done"
+@pytest.mark.parametrize("stream", [False, True])
+def test_thinking_payload(client, upstream, monkeypatch, protocol, host, model, setting, expected, stream):
+    if stream:
+        monkeypatch.setattr(settings, "qwen_reader_qa_enable_thinking", setting)
+        stop = {"type": "message_stop"} if protocol == ANTHROPIC else "[DONE]"
+        upstream.return_value = sse(delta(protocol, "answer"), stop)
+        headers = {**HEADERS, "X-LLM-Protocol": protocol, "X-LLM-Base-Url": f"https://{host}/v1", "X-LLM-Model": model}
+        assert events(client.post(STREAM, headers=headers, json=PAYLOAD))[-1][0] == "done"
+    else:
+        upstream.return_value = httpx.Response(200, json={
+            "choices": [{"message": {"content": "OK"}}], "output_text": "OK",
+            "content": [{"type": "text", "text": "OK"}],
+        })
+        config = byok.ByokLlmConfig(protocol, f"https://{host}/v1", SECRET, model)
+        assert gateway.complete_text(config, system_prompt="a", user_prompt="b", enable_thinking=setting) == "OK"
     body = json.loads(upstream.call_args.args[0].content)
     if expected:
         assert body["enable_thinking"] is False

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import threading
 from typing import Annotated
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from uuid import UUID
 import uuid as uuid_lib
 
@@ -89,7 +89,8 @@ from app.services.prompt_safety import sanitize_untrusted_audio_text
 from app.services.tts_service import synthesize_measured_podcast, synthesize_podcast_to_oss
 from app.utils.oss_client import (
     delete_file_by_object_key, delete_file_by_public_url, is_oss_configured,
-    is_valid_source_object_key_for_device, playback_url, sign_source_url, upload_file, upload_source_original,
+    is_valid_source_object_key_for_device, playback_url, sign_owned_document_image_url,
+    sign_source_url, upload_file, upload_source_original,
 )
 from app.services.parser_provider import ParsedBlockAnchor, parse_with_provider
 from app.services.indexability_gate_service import detect_scanned_pdf, evaluate_indexability, should_skip_vectorization
@@ -422,7 +423,63 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _with_document_content_meta(item: dict, *, preview: bool) -> dict:
+_DOCUMENT_URL = re.compile(
+    r"""(?P<label>^原始语音：)?(?P<url>https?://[^\s)"'<>，。；：！？、）】]+)""", re.MULTILINE,
+)
+
+
+def _sign_document_media(data: dict, *, preview: bool, device_uuid: str | None) -> None:
+    # Reuse the same signature in the asset list and every occurrence in Markdown.
+    images: dict[str, str] = {}
+
+    def image_url(url: str) -> str:
+        if url not in images:
+            try:
+                images[url] = sign_owned_document_image_url(url)
+            except Exception:
+                logger.warning("Could not sign document image")
+                images[url] = url
+        return images[url]
+
+    assets = data.get("image_assets")
+    if isinstance(assets, list):
+        data["image_assets"] = [dict(asset) if isinstance(asset, dict) else asset for asset in assets]
+        for asset in data["image_assets"]:
+            if isinstance(asset, dict) and asset.get("image_url"):
+                asset["image_url"] = image_url(str(asset["image_url"]))
+
+    # Short list entries already contain the full body and may be played directly.
+    if (preview and data.get("content_is_preview")) or not data.get("raw_content"):
+        return
+
+    raw = str(data["raw_content"])
+    denied = set()
+
+    def replace_url(match: re.Match) -> str:
+        label = match["label"] or ""
+        token = match["url"]
+        url = token if token in images else token.rstrip(".,;:!?]")
+        tail = token[len(url):]
+        if device_uuid and (label or (
+            data.get("document_type") == "voice_note" and "/voice-notes/" in unquote(url)
+        )):
+            try:
+                return label + playback_url(url, device_uuid) + tail
+            except Exception:
+                logger.warning("Could not sign document audio")
+                denied.add(url)
+                return label + "[音频不可用]" + tail
+        return label + image_url(url) + tail
+
+    data["raw_content"] = _DOCUMENT_URL.sub(replace_url, raw)
+    if denied:
+        # Redact before truncation so even a partial foreign URL cannot escape.
+        for url in denied:
+            raw = raw.replace(url, "[音频不可用]")
+        data["content_preview"] = raw[:_DOCUMENT_LIST_PREVIEW_CHARS]
+
+
+def _with_document_content_meta(item: dict, *, preview: bool, device_uuid: str | None = None) -> dict:
     data = dict(item)
     if data.get("indexability_level") not in _LEVELS:
         data["indexability_level"] = None
@@ -443,9 +500,7 @@ def _with_document_content_meta(item: dict, *, preview: bool) -> dict:
         data["raw_content"] = stored_preview
         data["content_preview"] = stored_preview
         data["content_is_preview"] = raw_content_length > len(stored_preview)
-        data["raw_content_length"] = raw_content_length
-        return data
-    if preview:
+    elif preview:
         content_preview = raw_content[:_DOCUMENT_LIST_PREVIEW_CHARS]
         data["raw_content"] = content_preview
         data["content_preview"] = content_preview
@@ -454,6 +509,7 @@ def _with_document_content_meta(item: dict, *, preview: bool) -> dict:
         data["content_preview"] = raw_content[:_DOCUMENT_LIST_PREVIEW_CHARS]
         data["content_is_preview"] = False
     data["raw_content_length"] = raw_content_length
+    _sign_document_media(data, preview=preview, device_uuid=device_uuid)
     return data
 
 
@@ -2498,7 +2554,10 @@ def _list_documents_sync(limit: int, offset: int, device_uuid: str) -> list[Docu
                     raise
                 logger.warning("Document parse metadata missing, using minimal legacy list")
                 result = fetch("id, device_uuid, title, raw_content, created_at")
-        return [DocumentItem(**_with_document_content_meta(item, preview=True)) for item in (result.data or [])]
+        return [
+            DocumentItem(**_with_document_content_meta(item, preview=True, device_uuid=device_uuid))
+            for item in (result.data or [])
+        ]
     except Exception as exc:
         raise internal_error(exc, label="List documents failed") from exc
 
@@ -2616,6 +2675,7 @@ def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteRespo
 async def proxy_audio_download(
     url: str,
     device_uuid: str = Depends(get_device_uuid),
+    range_header: str | None = Header(default=None, alias="Range"),
 ):
     """Proxy remote podcast audio for same-origin downloads on Android/WebView."""
     try:
@@ -2623,10 +2683,19 @@ async def proxy_audio_download(
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="Audio access denied") from exc
     target_url = _validate_audio_proxy_url(url)
+    trimmed = range_header.strip() if isinstance(range_header, str) else ""
+    request_headers = None
+    if (
+        len(trimmed) <= 128
+        and re.fullmatch(r"bytes=\d*-\d*(?:,\s*\d*-\d*)*", trimmed)
+        and all(part.strip() != "-" for part in trimmed[6:].split(","))
+    ):
+        request_headers = {"Range": trimmed}
 
     try:
         stream = await open_public_stream(
             target_url,
+            headers=request_headers,
             allowed_hosts=parse_allowed_hosts(settings.outbound_http_allowed_hosts),
             timeout=httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0),
         )
@@ -2637,6 +2706,8 @@ async def proxy_audio_download(
     if upstream.status_code >= 400:
         await upstream.aclose()
         await stream.client.aclose()
+        if upstream.status_code == 416:
+            raise HTTPException(status_code=416, detail="Requested range not satisfiable")
         raise HTTPException(
             status_code=502,
             detail=f"Audio proxy upstream failed: {upstream.status_code}",
@@ -2655,6 +2726,12 @@ async def proxy_audio_download(
         "Cache-Control": "no-store",
         "Content-Disposition": 'inline; filename="podcast.mp3"',
     }
+    if accept_ranges := upstream.headers.get("accept-ranges"):
+        headers["Accept-Ranges"] = accept_ranges
+    elif upstream.status_code == 206:
+        headers["Accept-Ranges"] = "bytes"
+    if content_range := upstream.headers.get("content-range"):
+        headers["Content-Range"] = content_range
     content_length = upstream.headers.get("content-length")
     if content_length:
         try:
@@ -2669,6 +2746,7 @@ async def proxy_audio_download(
 
     return StreamingResponse(
         iter_limited_stream(stream, max_bytes=settings.audio_proxy_max_bytes),
+        status_code=206 if upstream.status_code == 206 else 200,
         media_type=resolved_content_type,
         headers=headers,
     )
@@ -3127,7 +3205,7 @@ def _get_document_sync(doc_id: UUID, device_uuid: str) -> DocumentItem:
         docs = result.data or []
         if not docs:
             raise HTTPException(status_code=404, detail="Document not found")
-        return DocumentItem(**_with_document_content_meta(docs[0], preview=False))
+        return DocumentItem(**_with_document_content_meta(docs[0], preview=False, device_uuid=device_uuid))
     except HTTPException:
         raise
     except Exception as exc:
