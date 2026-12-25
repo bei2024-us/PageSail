@@ -2536,6 +2536,10 @@ def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteRespo
         except Exception:
             logger.warning("Could not clean up study guides: doc_id=%s", doc_id)
         try:
+            client.table("document_translations").delete().eq("doc_id", str(doc_id)).execute()
+        except Exception:
+            logger.warning("Could not clean up document translations: doc_id=%s", doc_id)
+        try:
             client.table("learning_memories").update({
                 "source_doc_id": None, "source_unarchived": True,
                 "allow_rag_index": False, "updated_at": _utc_now_iso(),
