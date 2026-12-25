@@ -26,8 +26,10 @@ import {
   type IncomingSharePayload,
 } from '../lib/shareFile';
 import {
+  HANDOFF_SHARE_TEXT_EVENT,
   createSessionFromNativeHandle,
   createWebTempReadingSession,
+  dispatchOpenQuickLookup,
   dispatchOpenReadLaterInbox,
   dispatchOpenTempReading,
   pageSailSharePlugin,
@@ -68,8 +70,17 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
 
   useEffect(() => {
     const quick = () => setItems((previous) => [...previous, { text: '' }]);
+    const handoff = (event: Event) => {
+      const text = (event as CustomEvent<{ text?: string }>).detail?.text?.trim();
+      if (!text) return;
+      setItems((previous) => [...previous, { text, entryType: 'send' }]);
+    };
     window.addEventListener('pagesail:quick-text', quick);
-    return () => window.removeEventListener('pagesail:quick-text', quick);
+    window.addEventListener(HANDOFF_SHARE_TEXT_EVENT, handoff);
+    return () => {
+      window.removeEventListener('pagesail:quick-text', quick);
+      window.removeEventListener(HANDOFF_SHARE_TEXT_EVENT, handoff);
+    };
   }, []);
 
   useEffect(() => {
@@ -84,6 +95,16 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
     if (Capacitor.getPlatform() !== 'android') return;
     const listener = pageSailSharePlugin.addListener('share', (item) => {
       const entryType = normalizeShareEntryType(item.entryType);
+      if (entryType === 'process_text') {
+        const selected = (item.text ?? '').trim();
+        if (!selected) return;
+        dispatchOpenQuickLookup({
+          text: selected,
+          entryType: 'process_text',
+          readonly: item.readonly,
+        });
+        return;
+      }
       if (item.token || item.error) {
         setItems((previous) => [...previous, { ...item, entryType }]);
         return;

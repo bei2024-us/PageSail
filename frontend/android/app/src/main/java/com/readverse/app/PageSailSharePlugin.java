@@ -42,6 +42,7 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "PageSailShare")
 public class PageSailSharePlugin extends Plugin {
     private static final int LIMIT = 25 * 1024 * 1024;
+    static final int MAX_PROCESS_TEXT_CHARS = 4000;
     private static final int DEFAULT_READ_CHUNK_SIZE = 192 * 1024;
     private static final int MAX_READ_CHUNK_SIZE = 512 * 1024;
     private static final int COPY_BUFFER_SIZE = 64 * 1024;
@@ -359,9 +360,38 @@ public class PageSailSharePlugin extends Plugin {
         consumeIntent(intent);
     }
 
+    static String normalizeProcessText(CharSequence raw) {
+        if (raw == null) return null;
+        String trimmed = raw.toString().trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > MAX_PROCESS_TEXT_CHARS) {
+            int end = MAX_PROCESS_TEXT_CHARS;
+            if (Character.isHighSurrogate(trimmed.charAt(end - 1))) {
+                end -= 1;
+            }
+            trimmed = trimmed.substring(0, end).trim();
+            if (trimmed.isEmpty()) return null;
+        }
+        return trimmed;
+    }
+
     private void consumeIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
+        if (Intent.ACTION_PROCESS_TEXT.equals(action)) {
+            String selected = normalizeProcessText(intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT));
+            if (selected != null) {
+                JSObject data = new JSObject();
+                data.put("entryType", "process_text");
+                data.put("text", selected);
+                data.put("readonly", intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true));
+                notifyListeners("share", data, true);
+            }
+            intent.setAction(null);
+            intent.removeExtra(Intent.EXTRA_PROCESS_TEXT);
+            intent.removeExtra(Intent.EXTRA_PROCESS_TEXT_READONLY);
+            return;
+        }
         boolean view = Intent.ACTION_VIEW.equals(action);
         if (!view && !Intent.ACTION_SEND.equals(action)) return;
 

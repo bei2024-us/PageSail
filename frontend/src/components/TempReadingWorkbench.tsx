@@ -3,9 +3,11 @@ import {
   ArrowLeft,
   BookmarkPlus,
   Clock,
+  FileText,
   Languages,
   Search,
   ShieldCheck,
+  Sparkles,
   Upload,
   X,
   ZoomIn,
@@ -23,7 +25,20 @@ import {
   type SearchScopeMode,
   type UnifiedSearchHit,
 } from '../lib/libraryLookup';
-import type { LocalPdfSelectionContext } from '../lib/localPdfSession';
+import type { LocalPdfSelectionContext, LocalPdfSession } from '../lib/localPdfSession';
+import {
+  MAX_EPHEMERAL_PAGES,
+  MAX_EPHEMERAL_TOTAL_CHARS,
+  buildEphemeralPageExcerptInput,
+  collectSelectedPagesText,
+  parsePageSelectionSpec,
+  type CollectedPagesPreview,
+} from '../lib/ephemeralPageHelper';
+import {
+  processEphemeralPages,
+  type EphemeralPageMode,
+  type EphemeralPageResponse,
+} from '../api/ephemeralPage';
 import { describeNativeShareError } from '../lib/shareFile';
 import {
   buildStandaloneExcerptInput,
@@ -82,7 +97,10 @@ export default function TempReadingWorkbench({
   const filing = useMemo(() => loadSafeFiling(device), [device]);
   const visibleDocs = useMemo(() => docs.filter((d) => d.device_uuid === device), [docs, device]);
   const searchSeqRef = useRef(0);
+  const pdfSessionRef = useRef<LocalPdfSession | null>(null);
+  const pageProcessAbortRef = useRef<AbortController | null>(null);
 
+  const [mobilePane, setMobilePane] = useState<'source' | 'tools'>('source');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageCount, setPageCount] = useState(0);
   const [imageZoom, setImageZoom] = useState(1);
@@ -109,6 +127,16 @@ export default function TempReadingWorkbench({
   const [ephemeralError, setEphemeralError] = useState('');
   const ephemeralAbortRef = useRef<AbortController | null>(null);
 
+  const [pagePanelOpen, setPagePanelOpen] = useState(false);
+  const [pageSpec, setPageSpec] = useState('1');
+  const [pageMode, setPageMode] = useState<EphemeralPageMode>('summary');
+  const [pageTargetLang, setPageTargetLang] = useState<TargetLang>('zh-CN');
+  const [pagePreviewBusy, setPagePreviewBusy] = useState(false);
+  const [pageProcessBusy, setPageProcessBusy] = useState(false);
+  const [pageError, setPageError] = useState('');
+  const [pagePreview, setPagePreview] = useState<CollectedPagesPreview | null>(null);
+  const [pageResult, setPageResult] = useState<EphemeralPageResponse | null>(null);
+
   const byokConfig = useMemo(() => loadByokConfig(undefined, device), [device]);
   const ephemeralDestinationLabel = useMemo(() => {
     if (byokConfig.enabled && byokConfig.model.trim()) {
@@ -126,6 +154,7 @@ export default function TempReadingWorkbench({
   useEffect(
     () => () => {
       ephemeralAbortRef.current?.abort();
+      pageProcessAbortRef.current?.abort();
     },
     [],
   );
@@ -236,6 +265,84 @@ export default function TempReadingWorkbench({
     if (saved) {
       setExcerptNote('');
       setNotice('已保存独立摘录（原件未保存），关闭原件后可在书架搜索找回。');
+    } else {
+      setNotice('未能保存摘录，请检查本机存储空间。');
+    }
+  };
+
+  const handleExtractSelectedPages = async () => {
+    const sessionHandle = pdfSessionRef.current;
+    if (!sessionHandle || pageCount <= 0 || pagePreviewBusy) return;
+    pageProcessAbortRef.current?.abort();
+    setPageProcessBusy(false);
+    setPageError('');
+    setPagePreview(null);
+    const parsed = parsePageSelectionSpec(pageSpec, pageCount, MAX_EPHEMERAL_PAGES);
+    if ('error' in parsed) {
+      setPageError(parsed.error);
+      return;
+    }
+    setPagePreviewBusy(true);
+    try {
+      const collected = await collectSelectedPagesText(
+        sessionHandle,
+        parsed.pageNumbers,
+        MAX_EPHEMERAL_TOTAL_CHARS,
+      );
+      setPagePreview(collected);
+    } catch {
+      setPageError('本机提取页面文字失败，请稍后重试。');
+    } finally {
+      setPagePreviewBusy(false);
+    }
+  };
+
+  const handleConfirmProcessPages = async () => {
+    if (!pagePreview || pagePreview.pages.length === 0 || pageProcessBusy) return;
+    pageProcessAbortRef.current?.abort();
+    const controller = new AbortController();
+    pageProcessAbortRef.current = controller;
+    setPageProcessBusy(true);
+    setPageError('');
+    try {
+      const res = await processEphemeralPages(
+        {
+          mode: pageMode,
+          pages: pagePreview.pages.map((p) => ({
+            page_number: p.pageNumber,
+            text: p.text,
+          })),
+          ...(pageMode === 'translate' ? { target_lang: pageTargetLang } : {}),
+          file_name: session.fileName,
+        },
+        { userConfirmedDisclosure: true, signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setPageResult(res);
+      setPagePreview(null);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setPageError(err instanceof Error ? err.message : '选中页处理失败，请稍后重试。');
+    } finally {
+      if (!controller.signal.aborted) {
+        setPageProcessBusy(false);
+      }
+    }
+  };
+
+  const handleSavePageExcerpt = (text: string, pageNumber: number, coverageLabel: string) => {
+    if (!text.trim()) return;
+    const saved = addReaderAnnotation(
+      buildEphemeralPageExcerptInput({
+        text,
+        fileName: session.fileName,
+        contentHash: session.contentHash,
+        pageNumber,
+        coverageLabel,
+      }),
+    );
+    if (saved) {
+      setNotice(`已保存摘录（原件未保存 · ${coverageLabel}），可在书架搜索找回。`);
     } else {
       setNotice('未能保存摘录，请检查本机存储空间。');
     }
@@ -378,14 +485,74 @@ export default function TempReadingWorkbench({
         </div>
       )}
 
+      <div
+        role="tablist"
+        aria-label="移动视图切换"
+        className={
+          'grid shrink-0 grid-cols-2 gap-1 border-b p-2 text-xs md:hidden ' +
+          (dark ? 'border-slate-700/70 bg-[#1a1d24]' : 'border-slate-200 bg-white')
+        }
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'source'}
+          onClick={() => setMobilePane('source')}
+          className={
+            'flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-2 font-medium transition ' +
+            (mobilePane === 'source'
+              ? 'bg-[#6B46C1] text-white'
+              : 'bg-slate-400/10 opacity-80 hover:opacity-100')
+          }
+        >
+          <FileText size={14} />
+          <span>{pageCount > 0 ? `原页预览 (${currentPage}/${pageCount})` : '原页预览'}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobilePane === 'tools'}
+          onClick={() => setMobilePane('tools')}
+          className={
+            'flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-2 font-medium transition ' +
+            (mobilePane === 'tools'
+              ? 'bg-[#6B46C1] text-white'
+              : 'bg-slate-400/10 opacity-80 hover:opacity-100')
+          }
+        >
+          <Sparkles size={14} />
+          <span>对照与页处理</span>
+          {(groups.length > 0 || activeSelection || pageResult) && (
+            <span
+              className={
+                'rounded-full px-1.5 py-0.5 text-[10px] leading-none ' +
+                (mobilePane === 'tools'
+                  ? 'bg-white/25 text-white'
+                  : 'bg-[#6B46C1]/15 text-[#5B35B5] dark:bg-violet-400/20 dark:text-violet-200')
+              }
+            >
+              {pageResult ? '已生成' : groups.length > 0 ? groups.length : '新'}
+            </span>
+          )}
+        </button>
+      </div>
+
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden p-3 md:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.9fr)] sm:p-4">
-        {/* Left pane: source document kept mounted so currentPage survives right-pane inspection */}
-        <section className="flex min-h-[42vh] min-w-0 flex-col overflow-hidden md:min-h-0">
+        {/* Left pane: source document kept mounted so currentPage survives right-pane inspection and mobile tab switches */}
+        <section
+          className={
+            (mobilePane === 'source' ? 'flex' : 'hidden') +
+            ' min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex'
+          }
+        >
           {isPdfMime(session.mime) && session.source ? (
             <LocalPdfViewer
               source={session.source}
               fileName={session.fileName}
               dark={dark}
+              onSessionReady={(handle) => {
+                pdfSessionRef.current = handle;
+              }}
               onPageChange={(page, total) => {
                 setCurrentPage(page);
                 setPageCount(total);
@@ -443,10 +610,11 @@ export default function TempReadingWorkbench({
           )}
         </section>
 
-        {/* Right pane: local-only lookup + single-excerpt capture */}
+        {/* Right pane: local-only lookup + single-excerpt capture + selected-page processing */}
         <aside
           className={
-            'flex min-h-[38vh] min-w-0 flex-col gap-3 overflow-hidden rounded-2xl border p-3.5 md:min-h-0 ' +
+            (mobilePane === 'tools' ? 'flex' : 'hidden') +
+            ' min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden rounded-2xl border p-3.5 md:flex ' +
             (dark ? 'border-slate-700/70 bg-[#1a1d24]' : 'border-slate-200 bg-white')
           }
         >
@@ -454,6 +622,276 @@ export default function TempReadingWorkbench({
             <ShieldCheck size={14} className="shrink-0" />
             <span>仅查本机旧资料 · 零云端外发 · 原件未入书架</span>
           </div>
+
+          {isPdfMime(session.mime) && pageCount > 0 && (
+            <div
+              data-testid="selected-page-processor"
+              className={
+                'shrink-0 rounded-xl border text-xs ' +
+                (dark ? 'border-slate-700/80 bg-slate-800/40' : 'border-slate-200 bg-slate-50/80')
+              }
+            >
+              <button
+                type="button"
+                aria-expanded={pagePanelOpen}
+                onClick={() => {
+                  const next = !pagePanelOpen;
+                  setPagePanelOpen(next);
+                  if (next) {
+                    setPageSpec(String(currentPage));
+                    setPageError('');
+                  }
+                }}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 font-medium"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Sparkles size={14} className="text-[#6B46C1] dark:text-violet-300" />
+                  处理选中页（仅内存 · 最多 {MAX_EPHEMERAL_PAGES} 页）
+                </span>
+                <span className="text-[11px] opacity-70">{pagePanelOpen ? '收起' : '展开'}</span>
+              </button>
+
+              {pagePanelOpen && (
+                <div className="max-h-[46vh] space-y-2.5 overflow-y-auto border-t border-current/10 px-3 pb-3 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPageSpec(String(currentPage));
+                        setPagePreview(null);
+                        setPageError('');
+                      }}
+                      className="rounded-lg border border-current/15 px-2 py-1 hover:bg-slate-500/10"
+                    >
+                      仅当前页（第 {currentPage} 页）
+                    </button>
+                    {currentPage < pageCount && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPageSpec(`${currentPage}-${currentPage + 1}`);
+                          setPagePreview(null);
+                          setPageError('');
+                        }}
+                        className="rounded-lg border border-current/15 px-2 py-1 hover:bg-slate-500/10"
+                      >
+                        当前及下页（{currentPage}-{currentPage + 1}）
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      aria-label="选中页码范围"
+                      value={pageSpec}
+                      onChange={(e) => {
+                        setPageSpec(e.target.value);
+                        setPagePreview(null);
+                        setPageError('');
+                      }}
+                      placeholder={`例如 1 或 1-2 或 1,3（共 ${pageCount} 页）`}
+                      className="min-w-0 flex-1 rounded-lg border border-current/20 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                    {(
+                      [
+                        ['summary', '要点摘要'],
+                        ['terminology', '术语解释'],
+                        ['translate', '整页翻译'],
+                      ] as const
+                    ).map(([modeKey, label]) => (
+                      <button
+                        key={modeKey}
+                        type="button"
+                        onClick={() => {
+                          setPageMode(modeKey);
+                          setPageError('');
+                        }}
+                        className={
+                          'rounded-lg border px-2 py-1.5 font-medium transition ' +
+                          (pageMode === modeKey
+                            ? 'border-[#6B46C1] bg-[#6B46C1] text-white'
+                            : 'border-current/15 hover:bg-slate-500/10')
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {pageMode === 'translate' && (
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="opacity-75">目标语言</span>
+                      <select
+                        aria-label="选中页翻译目标语言"
+                        value={pageTargetLang}
+                        onChange={(e) => setPageTargetLang(e.target.value as TargetLang)}
+                        className="rounded-md border border-current/20 bg-transparent px-2 py-1 outline-none"
+                      >
+                        {TARGET_LANG_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={pagePreviewBusy || pageProcessBusy}
+                    onClick={() => void handleExtractSelectedPages()}
+                    className="w-full rounded-lg border border-[#6B46C1]/40 bg-[#6B46C1]/10 px-3 py-1.5 text-xs font-medium text-[#5B35B5] hover:bg-[#6B46C1]/15 disabled:opacity-45 dark:border-violet-400/40 dark:bg-violet-400/15 dark:text-violet-200"
+                  >
+                    {pagePreviewBusy ? '提取本机文字中…' : '提取本机文字并预览'}
+                  </button>
+
+                  {pageError && (
+                    <p role="alert" className="text-[11px] text-red-700 dark:text-red-300">
+                      {pageError}
+                    </p>
+                  )}
+
+                  {pagePreview && pagePreview.pages.length === 0 && (
+                    <div
+                      data-testid="selected-page-scan-warning"
+                      className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] leading-5 text-amber-800 dark:text-amber-200"
+                    >
+                      所选页面（第 {pagePreview.scannedPages.join('、')} 页）无本机可复制文字层，不支持纯文本页级处理，未伪造正文。
+                    </div>
+                  )}
+
+                  {pagePreview && pagePreview.pages.length > 0 && (
+                    <div
+                      data-testid="selected-page-disclosure"
+                      className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] leading-5"
+                    >
+                      <p className="font-semibold text-amber-800 dark:text-amber-200">
+                        发送前预览确认（确认前不会发送任何内容）
+                      </p>
+                      <p>覆盖范围：{pagePreview.coverageLabel}</p>
+                      {pagePreview.scannedPages.length > 0 && (
+                        <p className="text-amber-800 dark:text-amber-200">
+                          已跳过无文字层扫描页：第 {pagePreview.scannedPages.join('、')} 页
+                        </p>
+                      )}
+                      {pagePreview.truncated && (
+                        <p className="text-amber-800 dark:text-amber-200">
+                          所选文字超过 {MAX_EPHEMERAL_TOTAL_CHARS} 字，已按字符上限安全截断（原 {pagePreview.originalTotalChars} 字）。
+                        </p>
+                      )}
+                      <p className="opacity-90">目标服务：{ephemeralDestinationLabel}</p>
+                      <p className="opacity-80">
+                        仅发送所选页纯文本 · 不上传整份 PDF · 不写库 · 不建向量索引。
+                      </p>
+                      <details className="rounded bg-black/5 px-2 py-1 dark:bg-white/5">
+                        <summary className="cursor-pointer font-medium opacity-85">
+                          展开查看待发送纯文本预览
+                        </summary>
+                        <pre className="mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[11px] opacity-85">
+                          {pagePreview.previewText}
+                        </pre>
+                      </details>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={pageProcessBusy}
+                          onClick={() => void handleConfirmProcessPages()}
+                          className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                        >
+                          {pageProcessBusy ? '处理中…' : '确认发送处理'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            pageProcessAbortRef.current?.abort();
+                            setPagePreview(null);
+                          }}
+                          className="rounded-md border border-current/20 px-2 py-1"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {pageResult && (
+                    <div
+                      data-testid="selected-page-result"
+                      className="space-y-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-2.5 text-[11px] leading-5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-cyan-800 dark:text-cyan-200">
+                          覆盖范围：{pageResult.coverage_label} · 仅内存（未落库）
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSavePageExcerpt(
+                                pageResult.content,
+                                pageResult.page_numbers[0] ?? currentPage,
+                                pageResult.coverage_label,
+                              )
+                            }
+                            className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                          >
+                            存为独立摘录
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPageResult(null)}
+                            className="opacity-70 hover:opacity-100"
+                          >
+                            清除
+                          </button>
+                        </div>
+                      </div>
+                      <MathRichText text={pageResult.content} compact />
+                      {pageResult.mode === 'terminology' && pageResult.terminology_items.length > 0 && (
+                        <div className="space-y-1.5 border-t border-cyan-500/20 pt-2">
+                          {pageResult.terminology_items.map((item, idx) => (
+                            <div
+                              key={`${item.term}-${item.source_page}-${idx}`}
+                              className="space-y-1 rounded-lg bg-white/70 p-2 dark:bg-black/25"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold">
+                                  {item.term} · 第 {item.source_page} 页
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSavePageExcerpt(
+                                      `${item.term}：${item.explanation}`,
+                                      item.source_page,
+                                      `第 ${item.source_page} 页`,
+                                    )
+                                  }
+                                  className="shrink-0 text-[10px] font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                                >
+                                  存为摘录
+                                </button>
+                              </div>
+                              <MathRichText text={item.explanation} compact />
+                              {item.quote && (
+                                <p className="border-l-2 border-current/20 pl-2 opacity-75">
+                                  “{item.quote}”
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {activeHit ? (
             <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto">

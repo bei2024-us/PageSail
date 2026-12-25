@@ -36,12 +36,14 @@ test('通用类型使用显示名称，校验扩展名并剔除路径', () => {
   assert.equal(describeShare(generic), null);
 });
 
-test('entryType 归一化与默认动作区分 ACTION_VIEW 和 ACTION_SEND', () => {
+test('entryType 归一化与默认动作区分 ACTION_VIEW、ACTION_SEND 和 ACTION_PROCESS_TEXT', () => {
   assert.equal(normalizeShareEntryType('view'), 'view');
   assert.equal(normalizeShareEntryType('send'), 'send');
+  assert.equal(normalizeShareEntryType('process_text'), 'process_text');
   assert.equal(normalizeShareEntryType(undefined), 'send');
   assert.equal(resolveDefaultShareAction('view'), 'temp_view');
   assert.equal(resolveDefaultShareAction('send'), 'choose');
+  assert.equal(resolveDefaultShareAction('process_text'), 'choose');
   assert.equal(resolveDefaultShareAction(undefined), 'choose');
 });
 
