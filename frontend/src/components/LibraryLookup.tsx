@@ -16,6 +16,7 @@ import {
   SEARCH_MATCH_TYPE_LABELS,
   SOURCE_ORIGIN_LABELS,
   collectLiteralHits,
+  collectLocalTranslationHits,
   fuseAndGroupSearchHits,
   matchMemories,
   resolveFolderScope,
@@ -42,6 +43,7 @@ type Props = {
 
 const MATCH_BADGE_CLASSES: Record<SearchMatchType, string> = {
   literal: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  translation_literal: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
   confirmed_term: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
   semantic: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   relation: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
@@ -83,6 +85,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
   const [isSearching, setIsSearching] = useState(false);
   const [semanticResult, setSemanticResult] = useState<ShelfSemanticSearchResult | null>(null);
   const [expandedDocIds, setExpandedDocIds] = useState<Set<string>>(() => new Set());
+  const [expandedBilingualKeys, setExpandedBilingualKeys] = useState<Set<string>>(() => new Set());
   const [checking, setChecking] = useState('');
   const [feedback, setFeedback] = useState('');
   const [revision, setRevision] = useState(0);
@@ -120,8 +123,12 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
     if (!query.trim() || tab === '联想记录' || activeScope.isEmptyFolder) return [];
     const scopedDocsById = new Map(activeScope.scopedDocs.map((doc) => [doc.id, doc]));
     const literalHits = collectLiteralHits(activeScope.scopedDocs, query, tab);
-    return fuseAndGroupSearchHits([literalHits], scopedDocsById);
-  }, [activeScope, query, tab]);
+    const translationHits =
+      tab === '全部' || tab === '资料'
+        ? collectLocalTranslationHits(activeScope.scopedDocs, query, { deviceUuid: device })
+        : [];
+    return fuseAndGroupSearchHits([literalHits, translationHits], scopedDocsById);
+  }, [activeScope, device, query, tab]);
 
   const usingSemanticResult =
     Boolean(submittedQuery.trim()) &&
@@ -207,6 +214,52 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
       else next.add(docId);
       return next;
     });
+  };
+
+  const toggleExpandBilingual = (key: string) => {
+    setExpandedBilingualKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const renderBilingualToggle = (hit: UnifiedSearchHit, key: string) => {
+    if (!hit.translatedText) return null;
+    const hasDistinctOriginal =
+      Boolean(hit.originalExcerpt) && hit.originalExcerpt!.trim() !== hit.translatedText.trim();
+    if (!hasDistinctOriginal && hit.matchType !== 'translation_literal') return null;
+    const isOpen = expandedBilingualKeys.has(key);
+    return (
+      <div className="space-y-1.5 pt-1">
+        <button
+          type="button"
+          onClick={() => toggleExpandBilingual(key)}
+          className="text-[11px] font-medium text-cyan-700 hover:underline dark:text-cyan-300"
+        >
+          {isOpen ? '收起原译文对照' : '展开原译文对照'}
+        </button>
+        {isOpen && (
+          <div className="space-y-1.5 rounded-lg border border-current/10 bg-black/[0.02] p-2 text-xs dark:bg-white/[0.03]">
+            {hit.originalExcerpt && (
+              <div>
+                <span className="mr-1.5 rounded bg-slate-500/15 px-1 py-0.5 text-[10px] opacity-80">
+                  原文
+                </span>
+                <MathRichText text={hit.originalExcerpt} compact />
+              </div>
+            )}
+            <div>
+              <span className="mr-1.5 rounded bg-cyan-500/15 px-1 py-0.5 text-[10px] text-cyan-700 dark:text-cyan-300">
+                译文
+              </span>
+              <MathRichText text={hit.translatedText} compact />
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const handleOpenHit = (hit: UnifiedSearchHit) => {
@@ -541,6 +594,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                     {renderHitMeta(group.primaryHit, group.previewOnly)}
                     <span className="block break-words opacity-85"><MathRichText text={group.primaryHit.evidenceText} inline compact /></span>
                   </button>
+                  {renderBilingualToggle(group.primaryHit, `${group.docId}::primary::${group.primaryHit.anchorId || 'none'}`)}
                   {group.additionalHits.length > 0 && (
                     <div className="border-t border-current/10 pt-1.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -573,14 +627,16 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                       {expanded && (
                         <div className="mt-2 space-y-2 pl-2">
                           {group.additionalHits.map((hit, idx) => (
-                            <button
-                              key={`${hit.chunkId || hit.anchorId || idx}`}
-                              className="block w-full space-y-1 rounded-lg border border-current/10 p-2 text-left text-xs"
-                              onClick={() => handleOpenHit(hit)}
-                            >
-                              {renderHitMeta(hit, group.previewOnly)}
-                              <span className="block break-words opacity-85"><MathRichText text={hit.evidenceText} inline compact /></span>
-                            </button>
+                            <div key={`${hit.chunkId || hit.anchorId || idx}`} className="space-y-1 rounded-lg border border-current/10 p-2 text-xs">
+                              <button
+                                className="block w-full space-y-1 text-left"
+                                onClick={() => handleOpenHit(hit)}
+                              >
+                                {renderHitMeta(hit, group.previewOnly)}
+                                <span className="block break-words opacity-85"><MathRichText text={hit.evidenceText} inline compact /></span>
+                              </button>
+                              {renderBilingualToggle(hit, `${group.docId}::add::${hit.anchorId || idx}`)}
+                            </div>
                           ))}
                         </div>
                       )}

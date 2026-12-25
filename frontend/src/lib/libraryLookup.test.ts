@@ -863,3 +863,129 @@ test('fuseAndGroupSearchHits 不吞并同文档同锚点但 sourceOrigin 不同�
   assert.equal(groups[0].primaryHit.sourceOrigin, 'original_doc');
   assert.equal(groups[0].additionalHits[0].sourceOrigin, 'user_note');
 });
+
+test('runShelfSemanticSearch merges translation_literal with original semantic hit on same anchor', async () => {
+  const docsById = new Map(baseDocs.map((doc) => [doc.id, doc]));
+  let seenTransScope: string[] | undefined;
+
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs,
+    filing: baseFiling,
+    query: '参数高效微调中文译名',
+    mode: 'combined',
+    tab: '全部',
+    scopeMode: 'folder',
+    folderId: 'ml',
+    allowCloud: true,
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => false,
+      getTranslationCacheVersion: () => 42,
+      searchLocalTranslations: () => [
+        {
+          docId: 'doc-en-peft',
+          anchorId: 'rvp-en-1',
+          targetLang: 'zh-CN',
+          modelVersion: 'qwen-flash',
+          translatedText: '这是参数高效微调中文译名段落。',
+          matchedExcerpt: '这是参数高效微调中文译名段落。',
+          updatedAt: '2026-12-25T10:00:00Z',
+          originalExcerpt: 'PEFT freezes most pretrained parameters.',
+        },
+      ],
+      searchCloudTranslations: async (params) => {
+        seenTransScope = params.scopeDocIds;
+        return {
+          query: params.query,
+          hits: [
+            {
+              doc_id: 'doc-en-peft',
+              anchor_id: 'rvp-en-1',
+              target_lang: 'zh-CN',
+              model_version: 'qwen-flash',
+              translated_text: '这是参数高效微调中文译名段落。',
+              matched_excerpt: '这是参数高效微调中文译名段落。',
+              updated_at: '2026-12-25T10:00:00Z',
+            },
+            {
+              // Out-of-scope doc must be filtered defensively.
+              doc_id: 'doc-lora-only',
+              anchor_id: 'rvp-lora-1',
+              target_lang: 'zh-CN',
+              model_version: 'qwen-flash',
+              translated_text: '参数高效微调中文译名（文件夹外）',
+              matched_excerpt: '参数高效微调中文译名（文件夹外）',
+              updated_at: '2026-12-25T10:00:00Z',
+            },
+          ],
+        };
+      },
+      fetchCloudRag: async () => ({
+        hits: [
+          {
+            doc_id: 'doc-en-peft',
+            chunk_id: 'c-en-1',
+            stable_paragraph_id: 'rvp-en-1',
+            content: 'PEFT freezes most pretrained parameters.',
+            score: 0.88,
+          },
+        ],
+        trace: {
+          embedding_provider: 'qwen',
+          embedding_model: 'text-embedding-v4',
+          collection_name: 'v2',
+          requested_top_k: 5,
+          candidate_count: 1,
+          returned_count: 1,
+          rerank_enabled: false,
+          rerank_applied: false,
+          latency_ms: 8,
+          scope_applied: true,
+        },
+      }),
+    },
+  });
+
+  assert.deepEqual(seenTransScope, ['doc-en-peft', 'doc-peft-no-punct', 'doc-peft-with-punct']);
+  assert.equal(result.groups.length, 1);
+  assert.equal(result.groups[0].docId, 'doc-en-peft');
+  assert.equal(result.groups[0].totalHits, 1, 'Same (docId, anchorId) must merge into a single hit');
+  assert.equal(result.groups[0].primaryHit.matchType, 'translation_literal');
+  assert.equal(result.groups[0].primaryHit.translatedText, '这是参数高效微调中文译名段落。');
+  assert.equal(result.groups[0].primaryHit.originalExcerpt, 'PEFT freezes most pretrained parameters.');
+  assert.ok(docsById.has('doc-en-peft'));
+});
+
+test('runShelfSemanticSearch invalidates cache when translationCacheVersion bumps', async () => {
+  let version = 1;
+  let localCalls = 0;
+  const runOnce = () =>
+    runShelfSemanticSearch({
+      docs: baseDocs,
+      filing: baseFiling,
+      query: '专属缓存测试词',
+      mode: 'literal_only',
+      tab: '全部',
+      scopeMode: 'all',
+      allowCloud: false,
+      deviceUuid: DEVICE_UUID,
+      deps: {
+        getTranslationCacheVersion: () => version,
+        searchLocalTranslations: () => {
+          localCalls += 1;
+          return [];
+        },
+      },
+    });
+
+  const first = await runOnce();
+  assert.equal(first.cacheHit, false);
+  const second = await runOnce();
+  assert.equal(second.cacheHit, true);
+  assert.equal(localCalls, 1);
+
+  version = 2;
+  const third = await runOnce();
+  assert.equal(third.cacheHit, false);
+  assert.equal(localCalls, 2);
+});

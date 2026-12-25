@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   DEFAULT_BYOK_CONFIG,
   buildByokHeaders,
+  buildByokHeadersForExplicitEphemeralRequest,
   buildByokHeadersForSession,
   clearByokConfig,
   getByokStorageKey,
@@ -103,4 +104,35 @@ test('buildByokHeadersForSession blocks temporary and read-later modes (Contract
   assert.deepEqual(buildByokHeadersForSession(cfg, 'temp_view'), {});
   assert.deepEqual(buildByokHeadersForSession(cfg, 'read_later'), {});
   assert.equal(buildByokHeadersForSession(cfg, 'library')['X-LLM-Protocol'], 'openai_chat');
+});
+
+test('buildByokHeadersForExplicitEphemeralRequest requires explicit disclosure confirmation', () => {
+  const cfg: ByokConfig = {
+    enabled: true,
+    protocol: 'anthropic_messages',
+    baseUrl: 'https://api.anthropic.com',
+    apiKey: 'sk-ant-test-12345678',
+    model: 'claude-3-5-sonnet-latest',
+  };
+
+  assert.deepEqual(
+    buildByokHeadersForExplicitEphemeralRequest(cfg, { userConfirmedDisclosure: false }),
+    {},
+  );
+  assert.deepEqual(
+    buildByokHeadersForExplicitEphemeralRequest(cfg, { userConfirmedDisclosure: true }),
+    {
+      'X-LLM-Protocol': 'anthropic_messages',
+      'X-LLM-Api-Key': 'sk-ant-test-12345678',
+      'X-LLM-Model': 'claude-3-5-sonnet-latest',
+      'X-LLM-Base-Url': 'https://api.anthropic.com',
+    },
+  );
+  assert.deepEqual(
+    buildByokHeadersForExplicitEphemeralRequest(
+      { ...cfg, enabled: false },
+      { userConfirmedDisclosure: true },
+    ),
+    {},
+  );
 });

@@ -2,6 +2,18 @@ import type { DocumentItem } from '../types/document';
 import type { RagInlineHit, RagInlineRequest, RagInlineResponse, SourceOrigin } from '../types/rag';
 import type { Filing } from './folders';
 import { fetchInlineRag } from '../api/rag';
+import {
+  TARGET_LANG_LABELS,
+  searchCloudTranslations,
+  type TargetLang,
+  type TranslationSearchHit,
+  type TranslationSearchResponse,
+} from '../api/translations';
+import {
+  getTranslationCacheVersion,
+  searchLocalTranslationCache,
+  type LocalTranslationSearchHit,
+} from '../offline/translationCache';
 import { resolveDegradedNotice } from './degradedDocument';
 import { parseVoiceNoteContent } from './voiceNote';
 import { matchesTermPhrase } from '../offline/connections';
@@ -29,6 +41,7 @@ export type LibraryMatch = {
 
 export type SearchMatchType =
   | 'literal'
+  | 'translation_literal'
   | 'confirmed_term'
   | 'semantic'
   | 'relation';
@@ -56,6 +69,9 @@ export type UnifiedSearchHit = {
   expandedTerm?: string;
   sourceDocId?: string | null;
   sourceOrigin?: SourceOrigin;
+  translatedText?: string;
+  originalExcerpt?: string;
+  targetLang?: TargetLang;
 };
 
 export const SOURCE_ORIGIN_LABELS: Record<SourceOrigin, string> = {
@@ -77,6 +93,7 @@ export type GroupedDocumentSearchResult = {
 
 export const SEARCH_MATCH_TYPE_LABELS: Record<SearchMatchType, string> = {
   literal: '原词命中',
+  translation_literal: '译文字面命中',
   confirmed_term: '已确认的对应词',
   semantic: '语义相关',
   relation: '相关应用或分歧',
@@ -84,6 +101,7 @@ export const SEARCH_MATCH_TYPE_LABELS: Record<SearchMatchType, string> = {
 
 const MATCH_TYPE_PRIORITY_BONUS: Record<SearchMatchType, number> = {
   literal: 1.0,
+  translation_literal: 0.75,
   confirmed_term: 0.5,
   relation: 0.25,
   semantic: 0,
@@ -606,6 +624,9 @@ export function fuseAndGroupSearchHits(
             chunkId: hit.chunkId ?? existing.chunkId,
             anchorText: hit.anchorText || existing.anchorText,
             sourceOrigin: originKey,
+            translatedText: hit.translatedText || existing.translatedText,
+            originalExcerpt: hit.originalExcerpt || existing.originalExcerpt || (existing.matchType !== 'translation_literal' ? existing.evidenceText : undefined),
+            targetLang: hit.targetLang ?? existing.targetLang,
             rrfScore: nextRrf,
           }
         : {
@@ -616,6 +637,9 @@ export function fuseAndGroupSearchHits(
             anchorText: existing.anchorText || hit.anchorText,
             sourceOrigin: existing.sourceOrigin ?? originKey,
             previewOnly: existing.previewOnly && hit.previewOnly,
+            translatedText: existing.translatedText || hit.translatedText,
+            originalExcerpt: existing.originalExcerpt || hit.originalExcerpt || (hit.matchType !== 'translation_literal' ? hit.evidenceText : undefined),
+            targetLang: existing.targetLang ?? hit.targetLang,
             rrfScore: nextRrf,
           };
 
@@ -673,9 +697,80 @@ export type ShelfSearchCacheKeyParams = {
   folderMembershipKey: string;
   terminologyVersion: number;
   vectorStoreVersion: string;
+  translationCacheVersion?: number;
   allowCloud: boolean;
   docsRevision?: string;
 };
+
+export function collectLocalTranslationHits(
+  scopedDocs: DocumentItem[],
+  query: string,
+  options?: {
+    deviceUuid?: string;
+    targetLang?: TargetLang;
+    limit?: number;
+    searchLocalTranslations?: typeof searchLocalTranslationCache;
+  },
+): UnifiedSearchHit[] {
+  const trimmed = query.trim();
+  if (!trimmed || scopedDocs.length === 0) return [];
+  const docsById = new Map(scopedDocs.map((doc) => [doc.id, doc]));
+  const scopedDocIds = scopedDocs.map((doc) => doc.id);
+  const runLocal = options?.searchLocalTranslations ?? searchLocalTranslationCache;
+  const rawHits: LocalTranslationSearchHit[] = runLocal({
+    query: trimmed,
+    scopedDocIds,
+    targetLang: options?.targetLang,
+    limit: options?.limit ?? 20,
+    deviceUuid: options?.deviceUuid,
+  });
+  return rawHits
+    .filter((hit) => docsById.has(hit.docId))
+    .map((hit) => {
+      const doc = docsById.get(hit.docId)!;
+      return {
+        docId: hit.docId,
+        anchorId: hit.anchorId,
+        matchType: 'translation_literal' as const,
+        evidenceText: hit.matchedExcerpt || hit.translatedText,
+        provenance: `译文（${TARGET_LANG_LABELS[hit.targetLang] || hit.targetLang}）`,
+        channel: 'local_lexical' as const,
+        title: doc.title,
+        anchorText: hit.originalExcerpt || hit.translatedText,
+        sourceOrigin: 'original_doc' as const,
+        translatedText: hit.translatedText,
+        originalExcerpt: hit.originalExcerpt,
+        targetLang: hit.targetLang,
+      };
+    });
+}
+
+function mapCloudTranslationHitsToUnifiedHits(
+  hits: TranslationSearchHit[],
+  scopedDocsById: ReadonlyMap<string, DocumentItem>,
+  allowedDocIds: ReadonlySet<string> | null,
+): UnifiedSearchHit[] {
+  const mapped: UnifiedSearchHit[] = [];
+  for (const hit of hits) {
+    if (allowedDocIds && !allowedDocIds.has(hit.doc_id)) continue;
+    const doc = scopedDocsById.get(hit.doc_id);
+    if (!doc) continue;
+    mapped.push({
+      docId: hit.doc_id,
+      anchorId: hit.anchor_id,
+      matchType: 'translation_literal',
+      evidenceText: hit.matched_excerpt || hit.translated_text,
+      provenance: `云端译文（${TARGET_LANG_LABELS[hit.target_lang] || hit.target_lang}）`,
+      channel: 'cloud',
+      title: doc.title,
+      anchorText: hit.translated_text,
+      sourceOrigin: 'original_doc',
+      translatedText: hit.translated_text,
+      targetLang: hit.target_lang,
+    });
+  }
+  return mapped;
+}
 
 export function buildShelfSearchCacheKey(params: ShelfSearchCacheKeyParams): string {
   // M4: preserve punctuation differences & document revision in cache key.
@@ -688,6 +783,7 @@ export function buildShelfSearchCacheKey(params: ShelfSearchCacheKeyParams): str
     params.folderMembershipKey,
     params.terminologyVersion,
     params.vectorStoreVersion,
+    params.translationCacheVersion ?? 0,
     params.allowCloud ? 1 : 0,
     params.docsRevision ?? '',
   ]);
@@ -736,6 +832,15 @@ export type ShelfSearchDependencies = {
     query: string,
     opts?: { domain?: string; includeUnscoped?: boolean; deviceUuid?: string },
   ) => ConfirmedTermMatch[];
+  searchLocalTranslations?: typeof searchLocalTranslationCache;
+  searchCloudTranslations?: (params: {
+    query: string;
+    targetLang?: TargetLang;
+    scopeDocIds?: string[];
+    limit?: number;
+    signal?: AbortSignal;
+  }) => Promise<TranslationSearchResponse>;
+  getTranslationCacheVersion?: (deviceUuid?: string) => number;
 };
 
 export type RunShelfSemanticSearchInput = {
@@ -792,8 +897,10 @@ export async function runShelfSemanticSearch(
   }
 
   const getTermVersion = deps?.getTerminologyVersion ?? getTerminologyVersion;
+  const getTransVersion = deps?.getTranslationCacheVersion ?? getTranslationCacheVersion;
   const readSnapshot = deps?.readVectorStoreSnapshot ?? readLocalVectorStore;
   const terminologyVersion = getTermVersion(deviceUuid);
+  const translationCacheVersion = getTransVersion(deviceUuid);
   const vectorStoreVersion = readSnapshot()?.version ?? 'none';
   const scopeKey = scopeMode === 'all' ? 'all' : `folder:${folderId?.trim() || 'inbox'}`;
   const effectiveAllowCloud = mode === 'combined' && allowCloud;
@@ -812,6 +919,7 @@ export async function runShelfSemanticSearch(
     folderMembershipKey: scope.folderMembershipKey,
     terminologyVersion,
     vectorStoreVersion,
+    translationCacheVersion,
     allowCloud: effectiveAllowCloud,
     docsRevision,
   });
@@ -824,12 +932,19 @@ export async function runShelfSemanticSearch(
   const allDocsById = new Map(docs.map((doc) => [doc.id, doc]));
   const scopedDocsById = new Map(scope.scopedDocs.map((doc) => [doc.id, doc]));
   const allowedDocIds = scope.scopeDocIds !== undefined ? new Set(scope.scopeDocIds) : null;
+  const canSearchTranslations = tab === '全部' || tab === '资料';
 
   const literalHits = collectLiteralHits(scope.scopedDocs, trimmedQuery, tab);
+  const localTranslationHits = canSearchTranslations
+    ? collectLocalTranslationHits(scope.scopedDocs, trimmedQuery, {
+        deviceUuid,
+        searchLocalTranslations: deps?.searchLocalTranslations,
+      })
+    : [];
 
   if (mode === 'literal_only') {
     const result: ShelfSemanticSearchResult = {
-      groups: fuseAndGroupSearchHits([literalHits], scopedDocsById),
+      groups: fuseAndGroupSearchHits([literalHits, localTranslationHits], scopedDocsById),
       scopeLabel: scope.scopeLabel,
       isEmptyFolder: false,
       localVectorUsed: false,
@@ -887,22 +1002,33 @@ export async function runShelfSemanticSearch(
   }
 
   let cloudHits: UnifiedSearchHit[] = [];
+  let cloudTranslationHits: UnifiedSearchHit[] = [];
   let cloudQueried = false;
   let legacyScopeUnsupported = false;
   let notice: string | null = null;
 
   if (effectiveAllowCloud && canRunLocalRag && !signal?.aborted) {
     const fetchCloud = deps?.fetchCloudRag ?? fetchInlineRag;
-    try {
-      const cloudResponse = await fetchCloud(
+    const fetchCloudTrans = deps?.searchCloudTranslations ?? searchCloudTranslations;
+    const [ragSettled, transSettled] = await Promise.allSettled([
+      fetchCloud(
         {
           current_text: trimmedQuery.slice(0, 4000),
           top_k: Math.min(5, Math.max(1, topK)),
           scope_doc_ids: scope.scopeDocIds ?? null,
         },
         { signal },
-      );
-      const compat = evaluateCloudScopeCompatibility(cloudResponse, scope.scopeDocIds);
+      ),
+      fetchCloudTrans({
+        query: trimmedQuery,
+        scopeDocIds: scope.scopeDocIds,
+        limit: Math.min(20, Math.max(5, topK * 2)),
+        signal,
+      }),
+    ]);
+
+    if (ragSettled.status === 'fulfilled') {
+      const compat = evaluateCloudScopeCompatibility(ragSettled.value, scope.scopeDocIds);
       legacyScopeUnsupported = compat.legacyScopeUnsupported;
       notice = compat.notice;
       if (!compat.legacyScopeUnsupported) {
@@ -914,15 +1040,30 @@ export async function runShelfSemanticSearch(
           allowedDocIds,
         );
       }
-    } catch {
-      if (!signal?.aborted) {
-        notice = '云端语义检索暂不可用，当前仅展示本机结果。';
-      }
+    } else if (!signal?.aborted) {
+      notice = '云端语义检索暂不可用，当前仅展示本机结果。';
+    }
+
+    if (transSettled.status === 'fulfilled') {
+      cloudQueried = true;
+      cloudTranslationHits = mapCloudTranslationHitsToUnifiedHits(
+        transSettled.value.hits || [],
+        scopedDocsById,
+        allowedDocIds,
+      );
     }
   }
 
   const groups = fuseAndGroupSearchHits(
-    [literalHits, confirmedTermHits, relationHits, localVectorHits, cloudHits],
+    [
+      literalHits,
+      localTranslationHits,
+      cloudTranslationHits,
+      confirmedTermHits,
+      relationHits,
+      localVectorHits,
+      cloudHits,
+    ],
     scopedDocsById,
   );
 

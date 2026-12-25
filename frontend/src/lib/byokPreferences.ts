@@ -237,3 +237,14 @@ export const buildByokHeadersForSession = (
   }
   return buildByokHeaders(config);
 };
+
+export const buildByokHeadersForExplicitEphemeralRequest = (
+  config: ByokConfig,
+  options: { userConfirmedDisclosure: boolean },
+): Record<string, string> => {
+  // Explicit user-confirmed disclosure gate for one-shot ephemeral selection actions.
+  if (!options.userConfirmedDisclosure) {
+    return {};
+  }
+  return buildByokHeaders(config);
+};
