@@ -25,6 +25,8 @@ import type { DocumentItem } from '../types/document';
 import { buildImageEvidence } from '../lib/image-evidence';
 import { readInsightSnapshot, writeInsightSnapshot } from '../offline/insightSnapshot';
 import { readCachedDocuments } from '../offline/documentRepository';
+import { computeInsightTreeLayout, relayoutInsightRowPositions } from '../lib/insightTreeLayout';
+import { MathRichText } from '../components/MathRichText';
 
 type GraphEdgeData = {
   weight: number;
@@ -54,58 +56,18 @@ const buildEvidenceCacheKey = (label: string, docIds: string[]): string =>
   `${normalizeNodeLabel(label)}::${docIds.join('|')}`;
 
 const buildGraphLayout = (data: InsightTreeGenerateResponse): { nodes: Node[]; edges: Edge[] } => {
-  const incomingCount = new Map<string, number>();
-  const outgoing = new Map<string, string[]>();
-  for (const edge of data.edges) {
-    incomingCount.set(edge.target, (incomingCount.get(edge.target) || 0) + 1);
-    const next = outgoing.get(edge.source) || [];
-    next.push(edge.target);
-    outgoing.set(edge.source, next);
-  }
-
-  const rootId = data.nodes.find((n) => n.id === 'root')?.id || data.nodes[0]?.id || 'root';
-  const depthMap = new Map<string, number>([[rootId, 0]]);
-  const queue = [rootId];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    const nextDepth = (depthMap.get(current) || 0) + 1;
-    for (const nextId of outgoing.get(current) || []) {
-      if (!depthMap.has(nextId)) {
-        depthMap.set(nextId, nextDepth);
-        queue.push(nextId);
-      }
-    }
-  }
-
-  const depthBuckets = new Map<number, string[]>();
-  for (const node of data.nodes) {
-    const depth = depthMap.get(node.id) ?? (incomingCount.get(node.id) ? 2 : 1);
-    const bucket = depthBuckets.get(depth) || [];
-    bucket.push(node.id);
-    depthBuckets.set(depth, bucket);
-  }
-
-  const nodes: Node[] = data.nodes.map((node) => {
-    const depth = depthMap.get(node.id) ?? (incomingCount.get(node.id) ? 2 : 1);
-    const siblings = depthBuckets.get(depth) || [node.id];
-    const index = Math.max(0, siblings.indexOf(node.id));
-    const spread = 220;
-    const x = 250 + (index - (siblings.length - 1) / 2) * spread;
-    const y = 60 + depth * 160;
-    const childrenCount = (outgoing.get(node.id) || []).length;
-    return {
-      id: node.id,
-      type: 'techZen',
-      position: { x, y },
-      data: {
-        label: node.label,
-        docIds: node.doc_ids || [],
-        isRoot: node.id === rootId,
-        hasChildren: childrenCount > 0,
-        isExpanded: true,
-      },
-    };
-  });
+  const nodes: Node[] = computeInsightTreeLayout(data).map((item) => ({
+    id: item.id,
+    type: 'techZen',
+    position: { x: item.x, y: item.y },
+    data: {
+      label: item.label,
+      docIds: item.docIds,
+      isRoot: item.isRoot,
+      hasChildren: item.hasChildren,
+      isExpanded: true,
+    },
+  }));
 
   const edges: Edge[] = data.edges.map((edge, index) => ({
     id: `e-${edge.source}-${edge.target}-${index}`,
@@ -305,7 +267,10 @@ const TechZenNode = ({ id, data }: NodeProps) => {
       
       <Handle type="target" position={Position.Top} className="opacity-0" />
       
-      <span className={`text-[13px] font-medium whitespace-nowrap ${isRoot && !isDarkMode ? 'text-gray-900' : ''} ${isRoot && isDarkMode ? 'text-gray-100' : ''}`}>
+      <span
+        title={data.label as string}
+        className={`max-w-[260px] truncate text-[13px] font-medium whitespace-nowrap ${isRoot && !isDarkMode ? 'text-gray-900' : ''} ${isRoot && isDarkMode ? 'text-gray-100' : ''}`}
+      >
         {data.label as string}
       </span>
       
@@ -510,15 +475,16 @@ const InsightTreeFlow = ({
       visible.add(id);
       if (byId.get(id)?.data.isExpanded) pending.push(...(children.get(id) ?? []));
     }
+    const resolvedNodes = nodes.map(node => {
+      const ids = node.data.docIds as string[];
+      const doc = !node.data.hasChildren && ids.length === 1 ? documentsById[ids[0]] : undefined;
+      const rawLabel = String(node.data.label);
+      const label = doc?.title?.trim() || doc?.source_file_name?.trim()
+        || (/^文档\s+[0-9a-f-]{6,}$/i.test(rawLabel) ? '未命名文档' : rawLabel);
+      return { ...node, hidden: !visible.has(node.id), data: { ...node.data, label, onToggle: toggleNode } };
+    });
     return {
-      nodes: nodes.map(node => {
-        const ids = node.data.docIds as string[];
-        const doc = !node.data.hasChildren && ids.length === 1 ? documentsById[ids[0]] : undefined;
-        const rawLabel = String(node.data.label);
-        const label = doc?.title?.trim() || doc?.source_file_name?.trim()
-          || (/^文档\s+[0-9a-f-]{6,}$/i.test(rawLabel) ? '未命名文档' : rawLabel);
-        return { ...node, hidden: !visible.has(node.id), data: { ...node.data, label, onToggle: toggleNode } };
-      }),
+      nodes: relayoutInsightRowPositions(resolvedNodes),
       edges: edges.filter(edge => visible.has(edge.source) && visible.has(edge.target) && byId.get(edge.source)?.data.isExpanded),
     };
   }, [nodes, edges, documentsById, toggleNode]);
@@ -765,9 +731,9 @@ const InsightTreeFlow = ({
             <div className={cn("text-sm font-semibold mb-3", isDarkMode ? "text-gray-100" : "text-gray-900")}>
               {selectedNodeLabel}
             </div>
-            <p className={cn("text-[13px] leading-6 mb-3", isDarkMode ? "text-gray-300" : "text-gray-600")}>
-              {selectedNodeInsight}
-            </p>
+            <div className={cn("text-[13px] leading-6 mb-3", isDarkMode ? "text-gray-300" : "text-gray-600")}>
+              <MathRichText text={selectedNodeInsight} compact />
+            </div>
             {selectedNodeEvidenceLoading && (
               <div className={cn(
                 "mb-4 rounded-2xl border px-3 py-2.5 text-xs leading-5",
@@ -805,9 +771,9 @@ const InsightTreeFlow = ({
                           {item.relevance}
                         </span>
                       </div>
-                      <p className={cn("mt-1 text-xs leading-5", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-                        {item.snippet}
-                      </p>
+                      <span className={cn("mt-1 block text-xs leading-5", isDarkMode ? "text-gray-400" : "text-gray-500")}>
+                        <MathRichText text={item.snippet} inline compact />
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -835,9 +801,9 @@ const InsightTreeFlow = ({
                         )}
                       >
                         <div className="text-sm font-medium line-clamp-1">{doc.title}</div>
-                        <div className={cn("text-xs mt-1 line-clamp-2", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-                          {summarizeDocument(doc.raw_content)}
-                        </div>
+                        <span className={cn("text-xs mt-1 block line-clamp-2", isDarkMode ? "text-gray-400" : "text-gray-500")}>
+                          <MathRichText text={summarizeDocument(doc.raw_content)} inline compact />
+                        </span>
                         {imageEvidence.totalCount > 0 && (
                           <div className="mt-2 rounded-xl border border-dashed px-2.5 py-2">
                             <div className={cn("text-[10px] tracking-[0.16em] uppercase mb-1", isDarkMode ? "text-gray-400" : "text-gray-500")}>

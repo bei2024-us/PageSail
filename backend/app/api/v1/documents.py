@@ -90,7 +90,7 @@ from app.utils.oss_client import (
     is_valid_source_object_key_for_device, playback_url, sign_source_url, upload_file, upload_source_original,
 )
 from app.services.parser_provider import ParsedBlockAnchor, parse_with_provider
-from app.services.indexability_gate_service import evaluate_indexability, should_skip_vectorization
+from app.services.indexability_gate_service import detect_scanned_pdf, evaluate_indexability, should_skip_vectorization
 from app.services.vectorizer_service import chunk_and_store
 from app.utils.chroma_client import get_or_create_collection
 from app.services.web_content_cleaner_service import clean_web_markdown, normalize_web_document_title
@@ -1503,8 +1503,9 @@ def _run_document_parse_task(
         task_snapshot = _get_upload_task(task_id) or {}
         source_file_name = task_snapshot.get("source_file_name", path.name)
         document_type = _infer_document_type(str(source_file_name))
+        is_scanned_pdf = document_type == "pdf" and detect_scanned_pdf(path)
         parsed = parse_with_provider(
-            path, is_scanned_or_image=document_type == "image", data_id=doc_id,
+            path, is_scanned_or_image=(document_type == "image" or is_scanned_pdf), data_id=doc_id,
             mineru_parse_fn=parse_local_document,
         )
         normalized_markdown = normalize_mineru_markdown(parsed.markdown_text)
@@ -1545,7 +1546,7 @@ def _run_document_parse_task(
         )
         client = scoped_client(get_supabase_client(), device_uuid)
         assessment = evaluate_indexability(
-            parser_provider=parsed.provider,
+            parser_provider=parsed.provider, is_scanned_pdf=is_scanned_pdf,
             document_type=document_type, parse_status="ready", raw_content=normalized_markdown,
             source_file_name=str(source_file_name), image_assets=image_assets_metadata,
         )

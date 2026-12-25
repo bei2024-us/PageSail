@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ArrowUpRight, BookmarkPlus, GitBranch, Lightbulb } from 'lucide-react';
 import { getReadingProgressByDocId } from '../offline/readingProgress';
 import type { Connection } from '../offline/connections';
+import { MathRichText } from './MathRichText';
 
 export function Rediscovery({ hit, save, jump }: {
   hit: Connection;
@@ -35,9 +36,9 @@ export function Rediscovery({ hit, save, jump }: {
       </div>
       {revealed && <>
         {hit.via && <button onClick={() => jump(hit.via!.docId, hit.via!.excerpt)} className="mt-2 text-xs underline">
-          经由《{hit.via.title}》 · {hit.via.excerpt} ↗
+          经由《{hit.via.title}》 · <MathRichText text={hit.via.excerpt} inline compact /> ↗
         </button>}
-        <blockquote className="my-3 border-l-2 border-teal-600/50 pl-3">{hit.excerpt}</blockquote>
+        <blockquote className="my-3 border-l-2 border-teal-600/50 pl-3"><MathRichText text={hit.excerpt} compact /></blockquote>
         <label className="flex items-center gap-2 text-xs"><Lightbulb size={14} />给下次阅读的自己留个问题</label>
         <input className="my-2 w-full rounded-lg border border-current/20 bg-transparent px-3 py-2" maxLength={180}
           aria-label="留给自己的问题" placeholder={prompt} value={draft} onChange={e => setDraft(e.target.value)} />

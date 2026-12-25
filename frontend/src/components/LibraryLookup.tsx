@@ -29,6 +29,7 @@ import {
 } from '../lib/libraryLookup';
 import { buildConnections } from '../offline/connections';
 import { TerminologyManagerModal } from './TerminologyManagerModal';
+import { MathRichText } from './MathRichText';
 
 type Props = {
   docs: DocumentItem[];
@@ -452,10 +453,10 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                         : SOURCE_ORIGIN_LABELS.user_note}
                     </span>
                   </div>
-                  <b className="block break-words">{m.question}</b>
-                  {m.originalIdea && <p>{m.originalIdea}</p>}
-                  {m.selectedText && <p className="text-xs opacity-70">「{m.selectedText}」</p>}
-                  <p className="whitespace-pre-wrap break-words">{m.note}</p>
+                  <b className="block break-words"><MathRichText text={m.question} inline compact /></b>
+                  {m.originalIdea && <div className="break-words"><MathRichText text={m.originalIdea} inline compact /></div>}
+                  {m.selectedText && <p className="text-xs opacity-70">「<MathRichText text={m.selectedText} inline compact />」</p>}
+                  <div className="whitespace-pre-wrap break-words"><MathRichText text={m.note} compact /></div>
                   <div className="flex flex-wrap gap-4 text-xs font-semibold">
                     {!unarchived && (
                       <button
@@ -500,7 +501,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                           }}
                         >
                           <b>{hit.title} · 关联这段原文 ＋</b>
-                          <p className="mt-1">{hit.excerpt}</p>
+                          <span className="mt-1 block"><MathRichText text={hit.excerpt} inline compact /></span>
                         </button>
                       ))
                     ))}
@@ -538,20 +539,37 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                       <ArrowUpRight size={15} className="shrink-0" />
                     </span>
                     {renderHitMeta(group.primaryHit, group.previewOnly)}
-                    <p className="break-words opacity-85">{group.primaryHit.evidenceText}</p>
+                    <span className="block break-words opacity-85"><MathRichText text={group.primaryHit.evidenceText} inline compact /></span>
                   </button>
                   {group.additionalHits.length > 0 && (
                     <div className="border-t border-current/10 pt-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleExpandDoc(group.docId)}
-                        className="flex items-center gap-1 text-xs font-medium opacity-75 hover:opacity-100"
-                      >
-                        {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                        {expanded
-                          ? '收起其余命中'
-                          : `展开其余 ${group.additionalHits.length} 处命中`}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpandDoc(group.docId)}
+                          className="flex items-center gap-1 text-xs font-medium opacity-75 hover:opacity-100"
+                        >
+                          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          {expanded
+                            ? '收起其余命中'
+                            : `展开其余 ${group.additionalHits.length} 处命中`}
+                        </button>
+                        {(['user_note', 'ai_verified_note'] as const).map((origin) => {
+                          if ((group.primaryHit.sourceOrigin ?? 'original_doc') === origin) return null;
+                          const originCount = group.additionalHits.filter(
+                            (hit) => (hit.sourceOrigin ?? 'original_doc') === origin,
+                          ).length;
+                          if (originCount === 0) return null;
+                          return (
+                            <span
+                              key={origin}
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] ${ORIGIN_BADGE_CLASSES[origin]}`}
+                            >
+                              含 {originCount} 条{SOURCE_ORIGIN_LABELS[origin]}
+                            </span>
+                          );
+                        })}
+                      </div>
                       {expanded && (
                         <div className="mt-2 space-y-2 pl-2">
                           {group.additionalHits.map((hit, idx) => (
@@ -561,7 +579,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                               onClick={() => handleOpenHit(hit)}
                             >
                               {renderHitMeta(hit, group.previewOnly)}
-                              <p className="break-words opacity-85">{hit.evidenceText}</p>
+                              <span className="block break-words opacity-85"><MathRichText text={hit.evidenceText} inline compact /></span>
                             </button>
                           ))}
                         </div>

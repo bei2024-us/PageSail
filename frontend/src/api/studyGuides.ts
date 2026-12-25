@@ -61,6 +61,7 @@ export const generateStudyGuide = async (
   return apiFetch<StudyGuideItem>(`/api/v1/documents/${encodeURIComponent(docId)}/study-guide`, {
     method: 'POST',
     headers,
+    timeoutMs: options.useAi ? 90_000 : 30_000,
     body: JSON.stringify({
       guide_version: options.guideVersion || 'v1',
       force_regenerate: Boolean(options.forceRegenerate),

@@ -36,5 +36,6 @@ export const testByokConnection = async (
   return apiFetch<ByokTestConnectionResult>('/api/v1/llm/test-connection', {
     method: 'POST',
     headers: byokHeaders,
+    timeoutMs: 30_000,
   });
 };

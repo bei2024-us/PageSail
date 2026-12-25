@@ -176,3 +176,24 @@ export function selectSkyWhisperHits(
   }
   return selected;
 }
+
+const ANCHOR_LEAK_PATTERNS = [
+  /[（(]\s*锚点\s*=\s*(?:<<<)?\s*rvp-[0-9a-z-]+\s*(?:>>>)?\s*[）)]/gi,
+  /锚点\s*=\s*(?:<<<)?\s*rvp-[0-9a-z-]+\s*(?:>>>)?/gi,
+  /<<<\s*rvp-[0-9a-z-]+\s*>>>/gi,
+  /<<<|>>>/g,
+];
+
+export function sanitizeReaderQaDisplayAnswer(text: string): string {
+  if (!text) return '';
+  let cleaned = text;
+  for (const pattern of ANCHOR_LEAK_PATTERNS) {
+    cleaned = cleaned.replace(pattern, '');
+  }
+  return cleaned
+    .replace(/[ \t]+([，。；：、,.!?;:）)])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/（\s*）/g, '')
+    .replace(/\(\s*\)/g, '')
+    .trim();
+}

@@ -500,12 +500,15 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
 
         selected: list[RagCandidate] = []
         max_per_doc = max(1, int(settings.rag_max_per_doc))
-        per_doc_count: dict[str, int] = {}
+        per_doc_kind_count: dict[tuple[str, bool], int] = {}
         for candidate in eligible_candidates:
-            if per_doc_count.get(candidate.doc_id, 0) >= max_per_doc:
+            is_memory = candidate.content_type == "learning_memory"
+            key = (candidate.doc_id, is_memory)
+            count = per_doc_kind_count.get(key, 0)
+            if count >= (1 if is_memory else max_per_doc):
                 continue
             selected.append(candidate)
-            per_doc_count[candidate.doc_id] = per_doc_count.get(candidate.doc_id, 0) + 1
+            per_doc_kind_count[key] = count + 1
             if len(selected) >= requested_top_k:
                 break
 

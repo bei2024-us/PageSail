@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Compass, Layers, Loader2, Sparkles } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { MathRichText } from './MathRichText';
 import {
   fetchStudyGuide,
   generateStudyGuide,
@@ -160,7 +161,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
                   {seg.heading_path}
                 </div>
               ) : null}
-              <p className="whitespace-pre-wrap">{seg.brief_text}</p>
+              <MathRichText text={seg.brief_text} compact />
               <button
                 type="button"
                 onClick={() => onJumpToAnchor(seg.anchor_id)}
@@ -240,7 +241,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
                     : 'border-[#6B46C1]/25 bg-[#F5F3FF] text-[#5B21B6]',
                 )}
               >
-                {c.concept}
+                <MathRichText text={c.concept} inline compact />
               </span>
             ))}
           </div>
@@ -262,8 +263,8 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
                   : 'border-black/8 bg-slate-50/70 hover:bg-[#F5F3FF]',
               )}
             >
-              <div className="font-semibold">{item.heading}</div>
-              {item.summary ? <p className="mt-1 opacity-75">{item.summary}</p> : null}
+              <div className="font-semibold"><MathRichText text={item.heading} inline compact /></div>
+              {item.summary ? <span className="mt-1 block opacity-75"><MathRichText text={item.summary} inline compact /></span> : null}
             </button>
           ))}
         </div>
@@ -290,12 +291,12 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">{item.title}</span>
+                  <span className="font-semibold"><MathRichText text={item.title} inline compact /></span>
                   <span className="rounded-full bg-black/8 px-1.5 py-0.5 text-[10px] dark:bg-white/10">
                     {item.level === 'formula' ? '公式' : item.level === 'core' ? '核心' : '难点'}
                   </span>
                 </div>
-                <p className="mt-1 line-clamp-2 opacity-80">{item.reason}</p>
+                <span className="mt-1 block line-clamp-2 opacity-80"><MathRichText text={item.reason} inline compact /></span>
               </button>
             ))}
           </div>

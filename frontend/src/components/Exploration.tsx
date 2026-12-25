@@ -5,6 +5,7 @@ import { fetchInlineRag } from '../api/rag';
 import { useAppStore } from '../store/useAppStore';
 import { readHiddenDocumentIds } from '../offline/hiddenDocuments';
 import { angles, type Angle, explore, takeExploration } from '../lib/exploration';
+import { MathRichText } from './MathRichText';
 
 export type ConnectionProps = {
   nearby: ((text: string) => Connection[]) | null;
@@ -112,10 +113,10 @@ export function Exploration({ docId, context, question, onSave, nearby, onConnec
       {!collapsed && !!cards.length && <p className="opacity-75">{intent} · 相关原文仅供对照</p>}
       {!collapsed && cards.map(({ idea, hit, cloud }, i) => (
         <article key={i} className="rounded-2xl border border-violet-400/30 bg-violet-400/5 p-3">
-          <p className="whitespace-pre-wrap break-words text-sm leading-6">{idea}</p>
+          <div className="whitespace-pre-wrap break-words text-sm leading-6"><MathRichText text={idea} compact /></div>
           {[hit, cloud].map((hit, index) => hit && <div key={index} className="my-3 rounded-xl border-l-2 border-violet-400 bg-slate-400/10 p-3">
             <b>{hit.reason==='云端个人资料'?'云端原文':'本机原文'} · {hit.title}</b>
-            <p className="my-1">{hit.excerpt}</p>
+            <div className="my-1"><MathRichText text={hit.excerpt} compact /></div>
             <button className="py-1 font-semibold underline underline-offset-4" disabled={saved.includes(idea)}
               onClick={() => {
                 if (onConnect((lab?'本地对照':'AI 待查证') + ' · ' + intent + ' · ' + idea, hit)) setSaved(prev => [...prev, idea]);

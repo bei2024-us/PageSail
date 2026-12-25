@@ -113,6 +113,7 @@ export const uploadDocument = async (
       method: 'POST',
       headers: { 'X-Idempotency-Key': key },
       body: formData,
+      timeoutMs: 60_000,
     }), queueTaskId ? idempotencyKeyForTask(queueTaskId, 'file', fingerprint) : undefined);
 };
 
@@ -125,6 +126,7 @@ export const importLinkDocument = (payload: ImportLinkDocumentPayload, queueTask
       method: 'POST',
       headers: { 'X-Idempotency-Key': key },
       body: JSON.stringify(payload),
+      timeoutMs: 90_000,
     }), queueTaskId ? idempotencyKeyForTask(queueTaskId, 'link', payload.url) : undefined);
 
 export const uploadVoiceNote = async (payload: {
@@ -142,5 +144,6 @@ export const uploadVoiceNote = async (payload: {
       method: 'POST',
       headers: { 'X-Idempotency-Key': key },
       body: formData,
+      timeoutMs: 60_000,
     }), queueTaskId ? idempotencyKeyForTask(queueTaskId, 'voice', fingerprint) : undefined);
 };

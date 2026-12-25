@@ -104,7 +104,8 @@ class Settings(BaseSettings):
     document_upload_max_bytes: int = 25 * 1024 * 1024
     voice_note_upload_max_bytes: int = 25 * 1024 * 1024
 
-    document_parser_provider: Literal["auto", "mineru", "paddleocr"] = "auto"
+    # Accept legacy settings while PaddleOCR routing is temporarily disabled.
+    document_parser_provider: Literal["auto", "mineru", "paddleocr"] = "mineru"
     paddleocr_api_key: str = ""
     paddleocr_job_url: str = ""
     baidu_api_key: str = ""

@@ -556,26 +556,41 @@ export function fuseAndGroupSearchHits(
       }
       const anchorKey = buildAnchorDedupKey(hit);
       const textKey = buildTextDedupKey(hit);
-      // M5: text fallback must never merge two hits that carry distinct anchorIds.
+      const originKey: SourceOrigin = hit.sourceOrigin ?? 'original_doc';
+      const scopedAnchorKey = anchorKey !== null ? `${originKey}::${anchorKey}` : null;
+      // M5: text fallback must never merge two hits that carry distinct anchorIds
+      // or different source origins (preserve user_note / ai_verified_note alongside original_doc).
       let existingIndex: number | undefined;
-      if (anchorKey !== null) {
-        existingIndex = bucket.byAnchor.get(anchorKey);
+      if (scopedAnchorKey !== null) {
+        existingIndex = bucket.byAnchor.get(scopedAnchorKey);
         if (existingIndex === undefined && textKey) {
           const candidates = bucket.byText.get(textKey);
           if (candidates) {
             existingIndex = candidates.find(
-              (idx) => buildAnchorDedupKey(bucket!.entries[idx]) === null,
+              (idx) =>
+                (bucket!.entries[idx].sourceOrigin ?? 'original_doc') === originKey &&
+                buildAnchorDedupKey(bucket!.entries[idx]) === null,
             );
           }
         }
       } else if (textKey) {
-        existingIndex = bucket.byText.get(textKey)?.[0];
+        const candidates = bucket.byText.get(textKey);
+        if (candidates) {
+          existingIndex = candidates.find(
+            (idx) => (bucket!.entries[idx].sourceOrigin ?? 'original_doc') === originKey,
+          );
+        }
       }
 
       if (existingIndex === undefined) {
         const nextIndex = bucket.entries.length;
-        bucket.entries.push({ ...hit, anchorId: anchorKey, rrfScore: rrfContribution });
-        if (anchorKey !== null) bucket.byAnchor.set(anchorKey, nextIndex);
+        bucket.entries.push({
+          ...hit,
+          anchorId: anchorKey,
+          sourceOrigin: originKey,
+          rrfScore: rrfContribution,
+        });
+        if (scopedAnchorKey !== null) bucket.byAnchor.set(scopedAnchorKey, nextIndex);
         pushTextIndex(bucket.byText, textKey, nextIndex);
         return;
       }
@@ -590,7 +605,7 @@ export function fuseAndGroupSearchHits(
             pageIndex: hit.pageIndex ?? existing.pageIndex ?? null,
             chunkId: hit.chunkId ?? existing.chunkId,
             anchorText: hit.anchorText || existing.anchorText,
-            sourceOrigin: hit.sourceOrigin ?? existing.sourceOrigin,
+            sourceOrigin: originKey,
             rrfScore: nextRrf,
           }
         : {
@@ -599,16 +614,18 @@ export function fuseAndGroupSearchHits(
             pageIndex: existing.pageIndex ?? hit.pageIndex ?? null,
             chunkId: existing.chunkId ?? hit.chunkId,
             anchorText: existing.anchorText || hit.anchorText,
-            sourceOrigin: existing.sourceOrigin ?? hit.sourceOrigin,
+            sourceOrigin: existing.sourceOrigin ?? originKey,
             previewOnly: existing.previewOnly && hit.previewOnly,
             rrfScore: nextRrf,
           };
 
       bucket.entries[existingIndex] = merged;
-      if (anchorKey !== null) bucket.byAnchor.set(anchorKey, existingIndex);
+      if (scopedAnchorKey !== null) bucket.byAnchor.set(scopedAnchorKey, existingIndex);
       pushTextIndex(bucket.byText, textKey, existingIndex);
       const mergedAnchorKey = buildAnchorDedupKey(merged);
-      if (mergedAnchorKey !== null) bucket.byAnchor.set(mergedAnchorKey, existingIndex);
+      if (mergedAnchorKey !== null) {
+        bucket.byAnchor.set(`${merged.sourceOrigin ?? originKey}::${mergedAnchorKey}`, existingIndex);
+      }
       const mergedTextKey = buildTextDedupKey(merged);
       pushTextIndex(bucket.byText, mergedTextKey, existingIndex);
     });

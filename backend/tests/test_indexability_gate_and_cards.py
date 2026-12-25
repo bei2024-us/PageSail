@@ -1,3 +1,4 @@
+import zlib
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -11,7 +12,7 @@ from app.api.v1 import documents as docs, handwritten_cards as cards
 from app.core import byok
 from app.services import handwritten_card_service as notes, vectorizer_service as vectors
 from app.services import parser_provider as providers, object_deletion_service as deletions
-from app.services.indexability_gate_service import evaluate_indexability, should_skip_vectorization
+from app.services.indexability_gate_service import detect_scanned_pdf, evaluate_indexability, should_skip_vectorization
 from tests.test_source_original_and_dedup import DB, Query, BASE, DEVICE, DOC
 
 DOCUMENT = f"{BASE}/{DOC}"
@@ -78,6 +79,46 @@ class GateDB(DB):
 
     def table(self, name):
         return GateQuery(self, name)
+
+
+def pdf_bytes(content, compressed=False):
+    header = b"%PDF-1.4\n<</Type/Page>>\n<</Subtype/Image>>\n"
+    if compressed:
+        header += b"<</Filter /FlateDecode>>\n"
+        content = zlib.compress(content)
+    return header + b"stream\n" + content + b"\nendstream\n%%EOF"
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_scan_detection(tmp_path, compressed):
+    path = tmp_path / "sample.pdf"
+    path.write_bytes(pdf_bytes(b"q /Im1 Do Q BT 12 Tf ET", compressed))
+    assert detect_scanned_pdf(str(path))
+    assert not detect_scanned_pdf(path, max_bytes=10)
+    result = evaluate_indexability(document_type="pdf", is_scanned_pdf=True)
+    assert (result.level, result.reason_code) == ("caution", "scanned_pdf")
+    for operator in (b"Tj", b"TJ", b"'", b'"'):
+        path.write_bytes(pdf_bytes(b"BT (text) " + operator + b" ET", compressed))
+        assert not detect_scanned_pdf(path)
+
+
+def test_invalid_scan_inputs(tmp_path):
+    path = tmp_path / "bad.pdf"
+    assert not detect_scanned_pdf(path)
+    for data in (b"not a PDF", b"%PDF-broken", pdf_bytes(b"x", True).replace(zlib.compress(b"x"), b"broken"),
+                 pdf_bytes(b"x" * (8 * 1024 * 1024 + 1), True)):
+        path.write_bytes(data)
+        assert not detect_scanned_pdf(path)
+
+
+def test_scan_upload(env, monkeypatch):
+    docs.parse_local_document.return_value.markdown = "Recognized paragraph. " * 5
+    parse = Mock(wraps=docs.parse_with_provider)
+    monkeypatch.setattr(docs, "parse_with_provider", parse)
+    response = env.http.post(BASE + "/upload", files={"file": ("scan.pdf", pdf_bytes(b"/Im1 Do"), "application/pdf")})
+    assert response.status_code == 202, response.text
+    assert parse.call_args.kwargs["is_scanned_or_image"] is True
+    assert env.db.tables["documents"][-1]["indexability_level"] == "caution"
 
 
 @pytest.fixture
@@ -305,10 +346,10 @@ def test_late_embedding_cannot_restore_withdrawn_card(env, deleted):
     env.clear.assert_called_once_with(device_uuid=DEVICE)
 
 
-@pytest.mark.parametrize('provider', ['mineru', 'paddleocr'])
-def test_provider_upload_and_revectorize(env, monkeypatch, provider):
-    monkeypatch.setattr(docs.settings, 'document_parser_provider', 'auto')
-    monkeypatch.setattr(providers.paddleocr_parser_service, 'is_paddleocr_configured', lambda: provider == 'paddleocr')
+@pytest.mark.parametrize('preference', ['auto', 'paddleocr'])
+def test_provider_upload_and_revectorize(env, monkeypatch, preference):
+    monkeypatch.setattr(docs.settings, 'document_parser_provider', preference)
+    monkeypatch.setattr(providers.paddleocr_parser_service, 'is_paddleocr_configured', lambda: True)
     anchor = SimpleNamespace(index=0, block_type='text', page_index=2, bbox=[1, 2, 3, 4], text_excerpt='Sample')
     task = docs.parse_local_document.return_value
     task.full_zip_url = 'mock'
@@ -322,20 +363,17 @@ def test_provider_upload_and_revectorize(env, monkeypatch, provider):
     assert state['rag_status'] == 'ready'
     job = env.db.tables['background_jobs'][0]['metadata']
     for meta in (state, job):
-        assert meta['provider'] == provider
-        assert meta['provider_task_id'] == ('provider' if provider == 'mineru' else 'ocr')
-        assert meta.get('provider_batch_id') == ('batch' if provider == 'mineru' else None)
-    if provider == 'mineru':
-        docs.upload_image_assets_from_task_result.assert_called_once_with(task)
-    else:
-        docs.upload_image_assets_from_task_result.assert_not_called()
-        docs.parse_local_document.assert_not_called()
+        assert meta['provider'] == 'mineru'
+        assert meta['provider_task_id'] == 'provider'
+        assert meta.get('provider_batch_id') == 'batch'
+    docs.upload_image_assets_from_task_result.assert_called_once_with(task)
+    providers.paddleocr_parser_service.parse_document_with_paddleocr.assert_not_called()
     row = env.db.tables['documents'][-1]
     url = BASE + '/' + row['id']
     detail = env.http.get(url).json()
     anchors = env.chunk.call_args.kwargs['block_anchors']
     assert anchors[0].page_index == 2
-    assert detail['parser_provider'] == row['parser_provider'] == provider
+    assert detail['parser_provider'] == row['parser_provider'] == 'mineru'
     assert detail['structured_blocks_meta'] == row['structured_blocks_meta'] == [anchors[0].to_dict()]
     row['structured_blocks_meta'].extend([None, {'page_index': True, 'text_excerpt': 'bad'}])
     assert env.http.post(url + '/revectorize').json()['rag_status'] == 'ready'

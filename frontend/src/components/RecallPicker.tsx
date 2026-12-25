@@ -3,6 +3,7 @@ import { Exploration, type ConnectionProps } from './Exploration';
 import { useState } from 'react';
 import { searchRecall, type RecallSource } from '../offline/recall';
 import type { DocumentItem } from '../types/document';
+import { MathRichText } from './MathRichText';
 
 type Props = ConnectionProps & {
   documents: DocumentItem[];
@@ -36,7 +37,7 @@ export function RecallPicker({ documents, docId, text, onSave, onQuestion, onIde
         <button key={hit.docId} className="mt-3 block w-full rounded-xl bg-teal-500/10 p-3 text-left"
           onClick={() => onConnect(question || hit.reason, hit)}>
           <strong className="block">{hit.reason} · 经由《{hit.via!.title}》</strong>
-          {hit.excerpt}
+          <MathRichText text={hit.excerpt} inline compact />
           <span className="block font-semibold">留下双向联想 ＋</span>
         </button>
       ))}
@@ -52,7 +53,7 @@ export function RecallPicker({ documents, docId, text, onSave, onQuestion, onIde
                 <span className="truncate">{hit.title}</span>
                 <span className="shrink-0 text-violet-500">保存联想 ＋</span>
               </span>
-              <span className="block break-words opacity-85">{hit.excerpt}</span>
+              <span className="block break-words opacity-85"><MathRichText text={hit.excerpt} inline compact /></span>
             </button>
           ))}
       </div>
