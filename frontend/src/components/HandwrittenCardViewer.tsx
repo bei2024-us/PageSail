@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
@@ -58,7 +58,13 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
   );
   const [imageLoading, setImageLoading] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
+  const [imageRefreshToken, setImageRefreshToken] = useState(0);
+  const imageRetryCountRef = useRef(0);
   const [zoom, setZoom] = useState(1);
+
+  useEffect(() => {
+    imageRetryCountRef.current = 0;
+  }, [document.id]);
 
   const [cards, setCards] = useState<HandwrittenCardItem[]>([]);
   const [cardsLoading, setCardsLoading] = useState(false);
@@ -76,7 +82,12 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
     const fallbackUrl = document.image_assets?.[0]?.image_url ?? null;
     setImageUrl(fallbackUrl);
     setImageError(null);
-    if (!document.has_source_original) return () => { active = false; };
+    if (!document.has_source_original) {
+      setImageLoading(false);
+      return () => {
+        active = false;
+      };
+    }
 
     setImageLoading(true);
     fetchDocumentSourceUrl(document.id)
@@ -96,7 +107,24 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
     return () => {
       active = false;
     };
-  }, [document.id, document.has_source_original, document.image_assets]);
+  }, [document.id, document.has_source_original, document.image_assets, imageRefreshToken]);
+
+  const handleImageError = useCallback(() => {
+    if (document.has_source_original && imageRetryCountRef.current < 1) {
+      imageRetryCountRef.current += 1;
+      setImageError(null);
+      setImageRefreshToken((n) => n + 1);
+      return;
+    }
+    setImageUrl(null);
+    setImageError('原图加载失败，签名可能已过期或网络异常。');
+  }, [document.has_source_original]);
+
+  const handleRetryImage = useCallback(() => {
+    imageRetryCountRef.current = 0;
+    setImageError(null);
+    setImageRefreshToken((n) => n + 1);
+  }, []);
 
   const loadCards = useCallback(async () => {
     setCardsLoading(true);
@@ -267,13 +295,24 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
             <img
               src={imageUrl}
               alt={document.title || '手写笔记原图'}
+              onError={handleImageError}
               style={{ width: `${zoom * 100}%`, maxWidth: 'none' }}
               className="mx-auto block rounded-lg object-contain"
             />
           ) : (
-            <p className="py-10 text-center text-xs opacity-70">
-              {imageError || '暂无可展示的原图（若未保留原件或尚未上传至私有存储，请重新导入）。'}
-            </p>
+            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center text-xs opacity-80">
+              <p>{imageError || '暂无可展示的原图（若未保留原件或尚未上传至私有存储，请重新导入）。'}</p>
+              {document.has_source_original ? (
+                <button
+                  type="button"
+                  onClick={handleRetryImage}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-current/20 px-3 py-1.5 font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  重新加载原图
+                </button>
+              ) : null}
+            </div>
           )}
         </div>
       </section>

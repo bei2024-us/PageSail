@@ -199,7 +199,7 @@ def draft_card(doc_id: UUID, payload: HandwrittenCardDraftRequest, request: Requ
             text = complete_text(
                 config, system_prompt="根据用户提供的资料拟一张手写索引卡。只返回 JSON 对象，包含 title、keywords 字符串数组和 summary。",
                 user_prompt=json.dumps({"title": title, "hint": payload.hint, "content": raw[:6000]}, ensure_ascii=False),
-                max_tokens=600, temperature=0.2, timeout_sec=30,
+                max_tokens=600, temperature=0.2, timeout_sec=30, enable_thinking=False,
             )
         except ByokUpstreamError:
             raise HTTPException(502, "Unable to generate card draft") from None

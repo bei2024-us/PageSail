@@ -90,9 +90,11 @@ export function DualPaneReaderShell({
   const [error, setError] = useState('');
   const [retryToken, setRetryToken] = useState(0);
   const loadedDocIdRef = useRef<string | null>(null);
+  const expiresAtMsRef = useRef<number>(0);
 
   useEffect(() => {
     loadedDocIdRef.current = null;
+    expiresAtMsRef.current = 0;
     setSource(null);
     setError('');
     setLoading(false);
@@ -100,7 +102,7 @@ export function DualPaneReaderShell({
 
   useEffect(() => {
     if (layoutMode === 'markdown' || !docId) return;
-    if (loadedDocIdRef.current === docId) return;
+    if (loadedDocIdRef.current === docId && Date.now() < expiresAtMsRef.current - 60_000) return;
 
     let active = true;
     setLoading(true);
@@ -109,6 +111,8 @@ export function DualPaneReaderShell({
       .then((res) => {
         if (!active) return;
         loadedDocIdRef.current = docId;
+        const ttlSec = typeof res.expires_in_sec === 'number' && res.expires_in_sec > 0 ? res.expires_in_sec : 900;
+        expiresAtMsRef.current = Date.now() + ttlSec * 1000;
         setSource({ url: res.signed_url });
       })
       .catch(() => {
@@ -125,6 +129,7 @@ export function DualPaneReaderShell({
 
   const handleRetry = useCallback(() => {
     loadedDocIdRef.current = null;
+    expiresAtMsRef.current = 0;
     setSource(null);
     setError('');
     setRetryToken((n) => n + 1);
