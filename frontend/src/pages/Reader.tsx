@@ -22,6 +22,7 @@ import {
 import {
   clearDocumentTranslationCache,
   clearDocumentTranslationPendingDelete,
+  flushPendingDocumentTranslationDeletes,
   isDocumentTranslationPendingDelete,
   markDocumentTranslationPendingDelete,
   mergeDocumentTranslations,
@@ -2497,6 +2498,32 @@ export default function Reader({
         }
       });
   }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation]);
+
+  useEffect(() => {
+    if (!currentReadingDocumentId) return;
+    let active = true;
+    const flush = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const deviceUuid = getOrCreateDeviceUUID();
+      void flushPendingDocumentTranslationDeletes(
+        (docId, targetLang) => deleteDocumentTranslations(docId, targetLang),
+        { deviceUuid, isOnline: true },
+      ).then((stats) => {
+        if (!active) return;
+        if (stats.flushed > 0 && stats.failed === 0) {
+          setTranslationError((prev) =>
+            prev && prev.includes('云端删除失败') ? null : prev,
+          );
+        }
+      });
+    };
+    flush();
+    window.addEventListener('online', flush);
+    return () => {
+      active = false;
+      window.removeEventListener('online', flush);
+    };
+  }, [currentReadingDocumentId]);
 
   const buildReaderQaRagContext = (
     paragraphId: string | null,

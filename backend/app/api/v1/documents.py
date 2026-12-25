@@ -69,9 +69,11 @@ from app.services.mineru_parser_service import (
 from app.services.mineru_image_service import rewrite_markdown_image_urls, upload_image_assets_from_task_result
 from app.services.asr_service import summarize_voice_note_transcript, transcribe_voice_note
 from app.services.background_job_service import (
+    BACKGROUND_JOBS_TABLE,
     claim_stale_background_jobs_for_replay,
     create_background_job,
     get_latest_background_job,
+    is_stale_resource,
     mark_background_job_failed,
     mark_background_job_processing,
     mark_background_job_ready,
@@ -2191,22 +2193,21 @@ def _reap_stale_document_podcasts(
         else set()
     )
     try:
-        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=_DOC_PODCAST_STALE_MINUTES)).isoformat()
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=_DOC_PODCAST_STALE_MINUTES)
         for status in ("pending", "processing"):
             stale_query = (
                 client.table("document_podcasts")
-                .select("id")
+                .select("id, status, updated_at, created_at")
                 .eq("device_uuid", device_uuid)
                 .eq("status", status)
-                .lt("created_at", cutoff)
             )
             if doc_id:
                 stale_query = stale_query.eq("doc_id", doc_id)
             for row in stale_query.execute().data or []:
                 podcast_id = str(row.get("id") or "").strip()
-                if podcast_id in recovered:
+                if podcast_id in recovered or not is_stale_resource(row, cutoff):
                     continue
-                (
+                update = (
                     client.table("document_podcasts")
                     .update(
                         {
@@ -2218,8 +2219,11 @@ def _reap_stale_document_podcasts(
                     )
                     .eq("id", podcast_id)
                     .eq("device_uuid", device_uuid)
-                    .execute()
+                    .eq("status", status)
                 )
+                if row.get("updated_at"):
+                    update = update.eq("updated_at", row["updated_at"])
+                update.execute()
         mark_stale_background_jobs_failed(
             client=client,
             device_uuid=device_uuid,
@@ -3227,13 +3231,19 @@ def _revectorize_document_sync(
                 raise HTTPException(503, "Unable to persist indexability override for queued revectorization")
         response_fields = {"doc_id": doc_id, "indexability_level": level, "indexability_override": overridden}
         if enqueue:
-            job_id = create_background_job(
+            existing = (
+                client.table(BACKGROUND_JOBS_TABLE).select("id")
+                .eq("device_uuid", device_uuid).eq("job_type", "document_vectorize")
+                .eq("resource_id", str(doc_id)).in_("status", ["pending", "processing"])
+                .limit(1).execute().data
+            )
+            job_id = existing[0]["id"] if existing else create_background_job(
                 client=client, device_uuid=device_uuid, job_type="document_vectorize",
                 resource_id=str(doc_id), metadata={"doc_id": str(doc_id), "source": "revectorize"},
             )
             if not job_id:
                 raise HTTPException(status_code=503, detail="Unable to queue vectorization")
-            return DocumentRevectorizeResponse(**response_fields, rag_status="pending")
+            return DocumentRevectorizeResponse(**response_fields, rag_status="pending", job_id=str(job_id))
 
         vector_result = _vectorize_document_content(
             markdown_text=markdown_text,

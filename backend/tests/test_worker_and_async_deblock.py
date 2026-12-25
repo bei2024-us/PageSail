@@ -98,6 +98,13 @@ class Routes(unittest.IsolatedAsyncioTestCase):
             vectorize.assert_not_called()
             add.assert_not_called()
             job, = db.tables["background_jobs"]
+            self.assertEqual(response.job_id, job["id"])
+            for status in ("pending", "processing"):
+                job["status"] = status
+                repeat = await documents.revectorize_document(doc_id, "A")
+                self.assertEqual((repeat.rag_status, repeat.job_id), ("pending", job["id"]))
+                self.assertEqual(len(db.tables["background_jobs"]), 1)
+            job["status"] = "pending"
             self.assertEqual((job["job_type"], job["status"], job["resource_id"]),
                              ("document_vectorize", "pending", str(doc_id)))
             self.assertEqual(job["metadata"], {"doc_id": str(doc_id), "source": "revectorize"})
@@ -111,6 +118,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
             settings.background_worker_mode = "inline"
             response = await documents.revectorize_document(doc_id, "A")
             self.assertEqual((response.rag_status, response.vector_chunk_count), ("ready", 2))
+            self.assertIsNone(response.job_id)
             self.assertEqual(vectorize.call_count, 2)
             self.assertEqual(len(db.tables["background_jobs"]), 1)
             with patch.object(db, "next_id", return_value=str(uuid4())):
@@ -129,6 +137,27 @@ def row(key, device="A", **fields):
 
 
 class Queue(unittest.TestCase):
+    def test_resource_exclusion_across_and_within_claims(self):
+        db = _FakeDB({"background_jobs": [
+            row("active", resource_id="x", status="processing"), row("blocked", resource_id="x"),
+            row("first", resource_id="y"), row("duplicate", resource_id="y"),
+            row("other-device", "B", resource_id="x"),
+            row("other-type", resource_id="x", job_type="document_parse"),
+            row("empty1", resource_id=""), row("empty2", resource_id=""),
+        ]})
+        claims = jobs.claim_next_pending_jobs(client=db, worker_id="w", max_concurrent_per_device=10, limit=10)
+        self.assertEqual([item["id"] for item in claims], ["first", "other-device", "other-type", "empty1", "empty2"])
+
+    def test_inline_jobs_do_not_consume_vector_worker_capacity(self):
+        db = _FakeDB({"background_jobs": [
+            row("parse", job_type="document_parse", status="processing"),
+            row("podcast", job_type="document_podcast", status="processing"),
+            row("vector"), row("over-cap"),
+        ]})
+        claims = jobs.claim_next_pending_jobs(client=db, worker_id="w", job_types=["document_vectorize"],
+                                              max_concurrent_per_device=1)
+        self.assertEqual([item["id"] for item in claims], ["vector"])
+
     def test_cap_and_existing_processing(self):
         db = _FakeDB({"background_jobs": [row("1"), row("2"), row("3", "B")]})
         for worker, expected in (("first", ["1", "3"]), ("second", [])):

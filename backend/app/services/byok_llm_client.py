@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -47,7 +48,7 @@ def _endpoint(config: ByokLlmConfig) -> str:
 
 
 @contextmanager
-def _request(config, system, user, max_tokens, temperature, timeout, *, stream):
+def _request(config, system, user, max_tokens, temperature, timeout, *, stream, enable_thinking: bool | None = None):
     headers = {"Content-Type": "application/json"}
     payload = {"model": config.model}
     if config.protocol == "anthropic_messages":
@@ -66,6 +67,13 @@ def _request(config, system, user, max_tokens, temperature, timeout, *, stream):
     if stream:
         payload["stream"] = True
     try:
+        if enable_thinking is False and config.protocol == "openai_chat":
+            host = urlsplit(config.base_url).hostname or ""
+            if config.model.lower().startswith("qwen") or any(
+                host == domain or host.endswith("." + domain)
+                for domain in ("dashscope.aliyuncs.com", "qianwenaiapi.com")
+            ):
+                payload["enable_thinking"] = False
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=settings.ai_trust_env_proxy) as client:
             with client.stream("POST", _endpoint(config), headers=headers, json=payload) as response:
                 _check_status(response.status_code)
@@ -149,10 +157,14 @@ def _deltas(response: httpx.Response, protocol: str) -> Iterator[str]:
 def stream_text_completion(
     config: ByokLlmConfig, *, system_prompt: str, user_prompt: str,
     max_tokens: int = 340, temperature: float = 0.25, timeout_sec: float = 30.0,
+    enable_thinking: bool | None = None,
 ) -> Iterator[str]:
     secret = config.api_key
     pending = ""
-    with _request(config, system_prompt, user_prompt, max_tokens, temperature, timeout_sec, stream=True) as response:
+    with _request(
+        config, system_prompt, user_prompt, max_tokens, temperature, timeout_sec,
+        stream=True, enable_thinking=enable_thinking,
+    ) as response:
         for delta in _deltas(response, config.protocol):
             text = sanitize_secret_text(pending + delta, secret)
             # Hold only a possible key prefix across SSE boundaries.

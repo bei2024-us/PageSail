@@ -193,3 +193,99 @@ test('formatReaderQaErrorMessage formats byok_required (403) and free_quota_exce
   assert.equal(formatReaderQaErrorMessage(403, { detail: { code: 'other' } }), null);
   assert.equal(formatReaderQaErrorMessage(500, { detail: { code: 'internal_error' } }), null);
 });
+
+test('SSE keepalive ping comments keep stream alive and parse meta/delta/done cleanly', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(': ping\n\n'));
+        controller.enqueue(encoder.encode('event: meta\ndata: {"sources":[],"used_rag":false}\n\n'));
+        controller.enqueue(encoder.encode(': ping\n\n'));
+        controller.enqueue(encoder.encode('event: delta\ndata: {"content":"回答"}\n\n'));
+        controller.enqueue(encoder.encode('event: done\ndata: {"answer":"回答"}\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  }) as typeof fetch;
+  try {
+    const deltas: string[] = [];
+    const result = await askReaderQaStream(
+      createPayload(),
+      { onDelta: (c) => deltas.push(c) },
+      { connectTimeoutMs: 500, idleTimeoutMs: 500 },
+    );
+    assert.equal(result.answer, '回答');
+    assert.deepEqual(deltas, ['回答']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('connect timeout and idle timeout report timeout errors instead of offline', async () => {
+  installWindowShim();
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const originalFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+
+  // Connect timeout
+  globalThis.fetch = ((_url, init) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => {
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
+    });
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      askReaderQaStream(createPayload(), {}, { connectTimeoutMs: 25, idleTimeoutMs: 500 }),
+      (err: unknown) => err instanceof Error && err.name === 'ReaderQaTimeoutError' && /连接超时/.test(err.message) && !/需要联网/.test(err.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Idle timeout after response headers arrived
+  globalThis.fetch = (async (_url, init) => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: meta\ndata: {"sources":[],"used_rag":false}\n\n'));
+        init?.signal?.addEventListener('abort', () => {
+          controller.error(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      askReaderQaStream(createPayload(), {}, { connectTimeoutMs: 500, idleTimeoutMs: 25 }),
+      (err: unknown) => err instanceof Error && err.name === 'ReaderQaTimeoutError' && /响应超时/.test(err.message) && !/需要联网/.test(err.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});
+
+test('non-network runtime TypeError is not misclassified as offline in askReaderQaLocalFirst', async () => {
+  installWindowShim();
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const originalFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  globalThis.fetch = (async () => {
+    throw new TypeError("Cannot read properties of undefined (reading 'foo')");
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      askReaderQaLocalFirst(createPayload()),
+      (err: unknown) => err instanceof TypeError && err.message.includes("reading 'foo'"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  }
+});

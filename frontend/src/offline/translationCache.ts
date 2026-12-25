@@ -278,6 +278,95 @@ export function isDocumentTranslationPendingDelete(
   return Boolean(store.pendingDeletes?.[pendingDeleteKey(docId, targetLang)]);
 }
 
+export type PendingTranslationDelete = {
+  docId: string;
+  targetLang: TargetLang;
+  markedAt: number;
+};
+
+const VALID_TARGET_LANGS = new Set<TargetLang>(['zh-CN', 'en', 'ja']);
+const inFlightPendingDeleteFlushes = new Map<
+  string,
+  Promise<{ attempted: number; flushed: number; failed: number }>
+>();
+
+export function listPendingDocumentTranslationDeletes(
+  deviceUuid?: string,
+  storage: StorageLike | null = getDefaultStorage(),
+): PendingTranslationDelete[] {
+  const deviceKey = resolveDeviceKey(deviceUuid);
+  const store = readStore(storage, deviceKey);
+  const pending = store.pendingDeletes;
+  if (!pending) return [];
+  const items: PendingTranslationDelete[] = [];
+  for (const [rawKey, markedAt] of Object.entries(pending)) {
+    const sepIdx = rawKey.lastIndexOf('::');
+    if (sepIdx <= 0) continue;
+    const docId = rawKey.slice(0, sepIdx);
+    const lang = rawKey.slice(sepIdx + 2) as TargetLang;
+    if (!docId || !VALID_TARGET_LANGS.has(lang)) continue;
+    items.push({
+      docId,
+      targetLang: lang,
+      markedAt: typeof markedAt === 'number' && Number.isFinite(markedAt) ? markedAt : 0,
+    });
+  }
+  return items.sort((a, b) => a.markedAt - b.markedAt);
+}
+
+export async function flushPendingDocumentTranslationDeletes(
+  deleteFn: (docId: string, targetLang: TargetLang) => Promise<unknown>,
+  options?: {
+    deviceUuid?: string;
+    storage?: StorageLike | null;
+    isOnline?: boolean;
+  },
+): Promise<{ attempted: number; flushed: number; failed: number }> {
+  const isOnline =
+    options?.isOnline ?? (typeof navigator === 'undefined' ? true : navigator.onLine !== false);
+  if (!isOnline) {
+    return { attempted: 0, flushed: 0, failed: 0 };
+  }
+  const storage = options?.storage ?? getDefaultStorage();
+  const deviceKey = resolveDeviceKey(options?.deviceUuid);
+  const existing = inFlightPendingDeleteFlushes.get(deviceKey);
+  if (existing && storage === getDefaultStorage()) {
+    return existing;
+  }
+  const task = (async () => {
+    const entries = listPendingDocumentTranslationDeletes(options?.deviceUuid, storage);
+    let attempted = 0;
+    let flushed = 0;
+    let failed = 0;
+    for (const entry of entries) {
+      attempted += 1;
+      try {
+        await deleteFn(entry.docId, entry.targetLang);
+        clearDocumentTranslationPendingDelete(
+          entry.docId,
+          entry.targetLang,
+          options?.deviceUuid,
+          storage,
+        );
+        flushed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    return { attempted, flushed, failed };
+  })();
+
+  if (storage === getDefaultStorage()) {
+    inFlightPendingDeleteFlushes.set(deviceKey, task);
+    void task.finally(() => {
+      if (inFlightPendingDeleteFlushes.get(deviceKey) === task) {
+        inFlightPendingDeleteFlushes.delete(deviceKey);
+      }
+    });
+  }
+  return task;
+}
+
 function buildExcerpt(text: string, query: string, maxLen = 220): string {
   if (text.length <= maxLen) return text;
   const lowerText = text.toLowerCase();

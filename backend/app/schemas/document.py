@@ -47,6 +47,7 @@ class DocumentRevectorizeRequest(BaseModel):
 
 
 class DocumentRevectorizeResponse(BaseModel):
+    job_id: str | None = None
     indexability_level: str | None = None
     indexability_override: bool | None = None
     doc_id: UUID

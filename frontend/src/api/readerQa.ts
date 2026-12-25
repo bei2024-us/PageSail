@@ -61,12 +61,39 @@ const parseSseBlock = (block: string): { event: string; data: unknown } | null =
   };
 };
 
+const READER_QA_CONNECT_TIMEOUT_MS = 45_000;
+const READER_QA_IDLE_TIMEOUT_MS = 45_000;
+
+export const isLikelyNetworkFetchError = (error: unknown): boolean => {
+  if (!(error instanceof TypeError)) return false;
+  const message = error.message.trim();
+  if (!message) return true;
+  return /failed to fetch|networkerror|load failed|network request failed|\bfetch\b/i.test(message);
+};
+
+const createReaderQaTimeoutError = (kind: 'connect_timeout' | 'idle_timeout'): Error => {
+  const err = new Error(
+    kind === 'connect_timeout'
+      ? 'AI 问答连接超时，请稍后重试或切换到「快速解释」'
+      : 'AI 问答响应超时，请稍后重试或切换到「快速解释」',
+  );
+  err.name = 'ReaderQaTimeoutError';
+  return err;
+};
+
 export const askReaderQaStream = async (
   payload: ReaderQaRequest,
   handlers: ReaderQaStreamHandlers = {},
+  options?: { connectTimeoutMs?: number; idleTimeoutMs?: number },
 ): Promise<ReaderQaResponse> => {
+  const connectTimeoutMs = options?.connectTimeoutMs ?? READER_QA_CONNECT_TIMEOUT_MS;
+  const idleTimeoutMs = options?.idleTimeoutMs ?? READER_QA_IDLE_TIMEOUT_MS;
   const connectController = new AbortController();
-  const connectTimeoutId = window.setTimeout(() => connectController.abort(), 45_000);
+  let abortReason: 'connect_timeout' | 'idle_timeout' | null = null;
+  const connectTimeoutId = window.setTimeout(() => {
+    abortReason = 'connect_timeout';
+    connectController.abort();
+  }, connectTimeoutMs);
   const byokHeaders = buildByokHeaders(loadByokConfig());
   let response: Response;
   try {
@@ -81,6 +108,11 @@ export const askReaderQaStream = async (
       body: JSON.stringify(payload),
       signal: connectController.signal,
     });
+  } catch (error) {
+    if (abortReason !== null && (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError') {
+      throw createReaderQaTimeoutError(abortReason);
+    }
+    throw error;
   } finally {
     window.clearTimeout(connectTimeoutId);
   }
@@ -167,7 +199,10 @@ export const askReaderQaStream = async (
 
   try {
     while (!receivedDone) {
-      const idleTimer = window.setTimeout(() => connectController.abort(), 45_000);
+      const idleTimer = window.setTimeout(() => {
+        abortReason = 'idle_timeout';
+        connectController.abort();
+      }, idleTimeoutMs);
       try {
         const { done, value } = await reader.read();
         buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
@@ -175,6 +210,11 @@ export const askReaderQaStream = async (
         buffer = blocks.pop() ?? '';
         blocks.forEach(handleEvent);
         if (done) break;
+      } catch (error) {
+        if (abortReason !== null && (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError') {
+          throw createReaderQaTimeoutError(abortReason);
+        }
+        throw error;
       } finally {
         window.clearTimeout(idleTimer);
       }
@@ -217,8 +257,12 @@ export const askReaderQaLocalFirst = async (
     return await askReaderQaStream(payload, handlers);
   } catch (error) {
     // Android WebView may report navigator.onLine=true even after its radios
-    // are disabled. Fetch failures still need an actionable offline message.
-    if (error instanceof TypeError || (error instanceof DOMException && error.name === 'AbortError')) {
+    // are disabled. Only classify genuine network fetch errors as offline;
+    // preserve timeouts and unrelated JS runtime TypeErrors as-is.
+    if (error instanceof Error && error.name === 'ReaderQaTimeoutError') {
+      throw error;
+    }
+    if (isLikelyNetworkFetchError(error)) {
       throw new Error('AI 问答需要联网；当前无法连接服务，请检查网络或后端。已缓存资料仍可阅读和本地检索');
     }
     throw error;
