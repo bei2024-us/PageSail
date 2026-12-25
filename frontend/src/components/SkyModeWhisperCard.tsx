@@ -1,5 +1,6 @@
 import { ArrowUpRight, Sparkles, X } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { MathRichText } from './MathRichText';
 import type { RagInlineHit } from '../types/rag';
 import { buildSkyWhisperKey } from '../lib/readerTieredQa';
 
@@ -66,9 +67,9 @@ export function SkyModeWhisperCard({
                       {sourceLabel}
                     </span>
                   </div>
-                  <p className={cn('mt-1 line-clamp-2 text-[11px] leading-4', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
-                    {hit.content}
-                  </p>
+                  <span className={cn('mt-1 block line-clamp-2 text-[11px] leading-4', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+                    <MathRichText text={hit.content} inline compact />
+                  </span>
                 </button>
                 <div className="flex shrink-0 flex-col gap-1">
                   <button

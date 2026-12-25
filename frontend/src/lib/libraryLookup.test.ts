@@ -828,3 +828,38 @@ test('离线向量缺少 source_origin 时，learning_memory 与 memory: 绝不�
   assert.equal(attached?.primaryHit.sourceOrigin, 'user_note');
   assert.equal(standalone?.primaryHit.sourceOrigin, 'user_note');
 });
+
+test('fuseAndGroupSearchHits 不吞并同文档同锚点但 sourceOrigin 不同的 user_note 与 original_doc', () => {
+  const docsById = new Map(baseDocs.map((doc) => [doc.id, doc]));
+  const literalOriginal = [
+    {
+      docId: 'doc-peft-no-punct',
+      title: 'PEFT 讲义',
+      anchorId: 'rvp-same-anchor',
+      matchType: 'literal' as const,
+      evidenceText: '参数高效微调冻结基础权重',
+      anchorText: '参数高效微调冻结基础权重',
+      provenance: '正文',
+      channel: 'local_lexical' as const,
+      sourceOrigin: 'original_doc' as const,
+    },
+  ];
+  const cloudUserNote = [
+    {
+      docId: 'doc-peft-no-punct',
+      title: 'PEFT 讲义',
+      anchorId: 'rvp-same-anchor',
+      matchType: 'semantic' as const,
+      evidenceText: '参数高效微调冻结基础权重',
+      anchorText: '参数高效微调冻结基础权重',
+      provenance: '云端语义检索',
+      channel: 'cloud' as const,
+      sourceOrigin: 'user_note' as const,
+    },
+  ];
+  const groups = fuseAndGroupSearchHits([literalOriginal, cloudUserNote], docsById);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].totalHits, 2);
+  assert.equal(groups[0].primaryHit.sourceOrigin, 'original_doc');
+  assert.equal(groups[0].additionalHits[0].sourceOrigin, 'user_note');
+});

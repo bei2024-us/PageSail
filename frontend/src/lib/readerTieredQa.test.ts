@@ -6,6 +6,7 @@ import {
   recommendQaTier,
   resolveEffectiveReadingMode,
   resolveReaderFolderScope,
+  sanitizeReaderQaDisplayAnswer,
   saveReadingModePreference,
   selectSkyWhisperHits,
 } from './readerTieredQa';
@@ -102,5 +103,18 @@ test('selectSkyWhisperHits enforces per-doc diversity and respects dismissals', 
   assert.deepEqual(
     selectSkyWhisperHits(hits, new Set(['chunk:c1']), 2).map((item) => item.chunk_id),
     ['c2', 'c3'],
+  );
+});
+
+test('sanitizeReaderQaDisplayAnswer removes leaked internal anchor markers cleanly', () => {
+  assert.equal(
+    sanitizeReaderQaDisplayAnswer(
+      '缩放可以避免 softmax 饱和。来源：论文 （锚点=<<<rvp-0yy3wzn>>>）；讲义（锚点=<<<rvp-0hz19va>>>）。',
+    ),
+    '缩放可以避免 softmax 饱和。来源：论文；讲义。',
+  );
+  assert.equal(
+    sanitizeReaderQaDisplayAnswer('参见 <<<rvp-abc1234>>>，且 $a < b$ 不受影响。'),
+    '参见，且 $a < b$ 不受影响。',
   );
 });

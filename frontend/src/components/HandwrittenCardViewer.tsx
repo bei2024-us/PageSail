@@ -10,6 +10,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { MathRichText } from './MathRichText';
 import type { DocumentItem } from '../types/document';
 import { fetchDocumentSourceUrl } from '../api/documentSource';
 import {
@@ -489,7 +490,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
                         ))}
                       </div>
                     ) : null}
-                    {card.summary ? <p className="opacity-85">{card.summary}</p> : null}
+                    {card.summary ? <div className="opacity-85"><MathRichText text={card.summary} compact /></div> : null}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button

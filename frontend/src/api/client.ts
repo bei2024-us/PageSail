@@ -3,6 +3,10 @@ import { getOrCreateDeviceSecret, getOrCreateDeviceUUID } from '../utils/device'
 const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL?.trim() ?? '';
 const API_REQUEST_TIMEOUT_MS = 12_000;
 
+export type ApiFetchInit = RequestInit & {
+  timeoutMs?: number;
+};
+
 export const buildApiUrl = (path: string): string => {
   if (!API_BASE_URL) {
     return path;
@@ -11,22 +15,23 @@ export const buildApiUrl = (path: string): string => {
   return new URL(path, API_BASE_URL).toString();
 };
 
-export const apiFetch = async <T>(path: string, init?: RequestInit): Promise<T> => {
+export const apiFetch = async <T>(path: string, init?: ApiFetchInit): Promise<T> => {
+  const { timeoutMs = API_REQUEST_TIMEOUT_MS, ...fetchInit } = init ?? {};
   const deviceUUID = getOrCreateDeviceUUID();
   const deviceSecret = getOrCreateDeviceSecret();
 
-  const headers = new Headers(init?.headers);
+  const headers = new Headers(fetchInit.headers);
   headers.set('X-Device-UUID', deviceUUID);
   headers.set('X-Device-Secret', deviceSecret);
 
-  const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
-  if (!headers.has('Content-Type') && init?.body && !isFormData) {
+  const isFormData = typeof FormData !== 'undefined' && fetchInit.body instanceof FormData;
+  if (!headers.has('Content-Type') && fetchInit.body && !isFormData) {
     headers.set('Content-Type', 'application/json');
   }
 
   const timeoutController = new AbortController();
   const requestController = new AbortController();
-  const externalSignal = init?.signal;
+  const externalSignal = fetchInit.signal;
   let timedOut = false;
   const abortRequest = () => {
     if (!requestController.signal.aborted) {
@@ -46,12 +51,12 @@ export const apiFetch = async <T>(path: string, init?: RequestInit): Promise<T> 
   timeoutController.signal.addEventListener('abort', abortByTimeout, { once: true });
   const timeoutId = window.setTimeout(() => {
     timeoutController.abort();
-  }, API_REQUEST_TIMEOUT_MS);
+  }, timeoutMs);
 
   let response: Response;
   try {
     response = await fetch(buildApiUrl(path), {
-      ...init,
+      ...fetchInit,
       headers,
       signal: requestController.signal,
     });

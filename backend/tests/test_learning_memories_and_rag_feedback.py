@@ -334,6 +334,33 @@ def test_authorization_at_read_time(env, monkeypatch, change):
     assert qa_ids() == {"doc"}
 
 
+def test_inline_memory_has_separate_document_limit(env, monkeypatch):
+    monkeypatch.setattr(rag.settings, "rag_max_per_doc", 2)
+    for index in range(3):
+        env.collection.rows[f"doc{index}"] = ("reviewed paper", dict(
+            device_uuid=DEVICE, doc_id=DOC, rag_status="ready", content_type="original_doc"))
+    mid = create(env, **INDEXED, source_doc_id=DOC)
+    key = vectors.memory_vector_id(mid)
+
+    # Return unfiltered candidates to exercise the API's own scope checks.
+    query_all = env.collection.query
+    monkeypatch.setattr(env.collection, "query", lambda **kwargs: query_all())
+
+    def hits(limit, scope=DOC):
+        query = {"current_text": "reviewed", "top_k": limit, "scope_doc_ids": [scope]}
+        return [hit["chunk_id"] for hit in env.http.post(INLINE, json=query).json()["hits"]]
+
+    assert hits(3) == ["doc0", "doc1", key]
+    assert hits(2) == ["doc0", "doc1"]
+    assert hits(3, str(uuid4())) == []
+    other = create(env, **INDEXED, source_doc_id=DOC)
+    assert hits(4) == ["doc0", "doc1", key]
+    assert env.http.patch(f"{BASE}/{other}", json={"status": "revoked"}).status_code == 200
+    monkeypatch.setattr(env.collection, "delete", Mock(side_effect=RuntimeError("offline")))
+    assert env.http.patch(f"{BASE}/{mid}", json={"status": "revoked"}).status_code == 200
+    assert key in env.collection.rows and hits(3) == ["doc0", "doc1"]
+
+
 def test_legacy_and_normalized_revisions_and_synthetic_titles(env, monkeypatch):
     lookup = Mock(return_value=env.db)
     monkeypatch.setattr(vectors, "get_supabase_client", lookup)

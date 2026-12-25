@@ -3,6 +3,7 @@ import { scheduledFor } from '../lib/exploration';
 import { Ellipsis as ReaderMore, ChevronDown as ExpandIdeas } from 'lucide-react';
 import { Fragment } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
+import { MathRichText } from '../components/MathRichText';
 import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
 import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
 import { TextFoldToggle, TextFoldView } from '../components/TextFoldView';
@@ -24,6 +25,7 @@ import {
   loadReadingModePreference,
   resolveEffectiveReadingMode,
   resolveReaderFolderScope,
+  sanitizeReaderQaDisplayAnswer,
   saveReadingModePreference,
   selectSkyWhisperHits,
   type ReaderQaScope,
@@ -745,10 +747,10 @@ const ReaderBlockView = memo(function ReaderBlockView({
           <div className="min-w-0 flex-1 break-words">
             {annotation.kind === 'recall' ? (
               <details>
-                <summary className="cursor-pointer font-medium">先回忆一下 · {annotation.question}</summary>
-                {annotation.originalIdea && <p>{annotation.originalIdea}</p>}
+                <summary className="cursor-pointer font-medium">先回忆一下 · <MathRichText text={annotation.question} inline compact /></summary>
+                {annotation.originalIdea && <div className="break-words"><MathRichText text={annotation.originalIdea} inline compact /></div>}
                 <span className="block opacity-75">「{annotation.selectedText}」{annotation.via && ' · ' + annotation.via}</span>
-                <p className="my-2 border-l-2 border-current/30 pl-3">{annotation.note}</p>
+                <div className="my-2 border-l-2 border-current/30 pl-3"><MathRichText text={annotation.note} compact /></div>
                 <button type="button" className="text-left font-semibold underline underline-offset-4"
                   onClick={() => annotation.sourceDocId && onRecallJump(annotation.sourceDocId, annotation.note)}>
                   回到原文 · {annotation.sourceTitle || '来源文档'} ↗
@@ -756,9 +758,9 @@ const ReaderBlockView = memo(function ReaderBlockView({
               </details>
             ) : annotation.kind === 'qa_excerpt' ? (
               <>
-                <span className="font-medium">Q：{annotation.question}</span>
+                <span className="font-medium">Q：<MathRichText text={annotation.question} inline compact /></span>
                 <br />
-                {annotation.note}
+                <MathRichText text={annotation.note} inline compact />
               </>
             ) : (
               <>
@@ -767,7 +769,7 @@ const ReaderBlockView = memo(function ReaderBlockView({
                     「{annotation.selectedText}」
                   </span>
                 )}
-                {annotation.note && <span className="font-medium">{annotation.note}</span>}
+                {annotation.note && <span className="font-medium"><MathRichText text={annotation.note} inline compact /></span>}
               </>
             )}
           </div>
@@ -4654,9 +4656,9 @@ export default function Reader({
                   <h3 className="text-xs font-bold text-gradient-ai uppercase tracking-widest">AI Insight</h3>
                 </div>
                 
-                <p className={`leading-[1.7] text-[15px] mb-8 transition-colors duration-700 ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-                  {currentInsight.text}
-                </p>
+                <div className={`leading-[1.7] text-[15px] mb-8 transition-colors duration-700 ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
+                  <MathRichText text={currentInsight.text} />
+                </div>
 
                 <div className={`mt-auto pt-5 border-t transition-colors duration-700 ${isDarkMode ? 'border-gray-800' : 'border-gray-200/60'}`}>
                   <h4 className={`text-[11px] font-bold mb-3 uppercase tracking-widest ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>溯源参考</h4>
@@ -4729,11 +4731,13 @@ export default function Reader({
                     {qaStreamingItem && (
                       <div className="space-y-1.5">
                         <p className={cn("text-xs font-medium", isDarkMode ? "text-[#D9E2F6]" : "text-[#2F3B4F]")}>
-                          Q: {qaStreamingItem.question}
+                          Q: <MathRichText text={qaStreamingItem.question} inline compact />
                         </p>
-                        <p className={cn("text-xs leading-5", isDarkMode ? "text-gray-300" : "text-gray-700")}>
-                          {qaStreamingItem.answer || '正在组织回答...'}
-                        </p>
+                        <div className={cn("text-xs leading-5", isDarkMode ? "text-gray-300" : "text-gray-700")}>
+                          {sanitizeReaderQaDisplayAnswer(qaStreamingItem.answer)
+                            ? <MathRichText text={sanitizeReaderQaDisplayAnswer(qaStreamingItem.answer)} compact />
+                            : '正在组织回答...'}
+                        </div>
                         {renderReaderQaSources(qaStreamingItem.id, qaStreamingItem.sources, qaStreamingItem.ragContext)}
                         <ReaderQaMetaBadges
                           resolvedTier={qaStreamingItem.resolvedTier}
@@ -4751,11 +4755,11 @@ export default function Reader({
                     {currentReaderQaHistory.slice().reverse().map((item) => (
                       <div key={item.id} className="space-y-1.5">
                         <p className={cn("text-xs font-medium", isDarkMode ? "text-[#D9E2F6]" : "text-[#2F3B4F]")}>
-                          Q: {item.question}
+                          Q: <MathRichText text={item.question} inline compact />
                         </p>
-                        <p className={cn("text-xs leading-5", isDarkMode ? "text-gray-300" : "text-gray-700")}>
-                          {item.answer}
-                        </p>
+                        <div className={cn("text-xs leading-5", isDarkMode ? "text-gray-300" : "text-gray-700")}>
+                          <MathRichText text={sanitizeReaderQaDisplayAnswer(item.answer)} compact />
+                        </div>
                         <div className="flex items-center justify-end gap-2 pt-1">
                           <button
                             type="button"

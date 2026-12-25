@@ -66,7 +66,7 @@ export const askReaderQaStream = async (
   handlers: ReaderQaStreamHandlers = {},
 ): Promise<ReaderQaResponse> => {
   const connectController = new AbortController();
-  const connectTimeoutId = window.setTimeout(() => connectController.abort(), 20_000);
+  const connectTimeoutId = window.setTimeout(() => connectController.abort(), 45_000);
   const byokHeaders = buildByokHeaders(loadByokConfig());
   let response: Response;
   try {

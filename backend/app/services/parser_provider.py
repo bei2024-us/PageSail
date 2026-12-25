@@ -85,22 +85,15 @@ class PaddleOCRParserProvider:
 def resolve_parser_provider(
     preferred: str | None = None, *, is_scanned_or_image: bool = False,
 ) -> tuple[DocumentParserProvider, str | None]:
-    requested = (preferred or settings.document_parser_provider).strip().lower()
-    mineru, paddle = MinerUParserProvider(), PaddleOCRParserProvider()
-    if requested == "paddleocr":
-        return (paddle, None) if paddle.is_available() else (mineru, "paddleocr_unconfigured")
-    if requested == "auto" and is_scanned_or_image and paddle.is_available():
-        return paddle, None
-    if not mineru.is_available() and paddle.is_available():
-        return paddle, "mineru_unconfigured"
-    return mineru, None
+    requested = (settings.document_parser_provider if preferred is None else preferred).strip().lower()
+    return MinerUParserProvider(), "paddleocr_disabled" if requested == "paddleocr" else None
 
 
 def parse_with_provider(
     source: str | Path, *, preferred: str | None = None, is_scanned_or_image: bool = False,
     data_id: str | None = None, mineru_parse_fn=None,
 ) -> ParsedDocumentResult:
-    requested = (preferred or settings.document_parser_provider).strip().lower()
+    requested = (settings.document_parser_provider if preferred is None else preferred).strip().lower()
     provider, reason = resolve_parser_provider(requested, is_scanned_or_image=is_scanned_or_image)
     if isinstance(provider, MinerUParserProvider):
         result = provider.parse(source, data_id=data_id, parse_fn=mineru_parse_fn)

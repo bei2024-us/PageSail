@@ -55,7 +55,7 @@ def test_mineru_zip_and_graceful_fallback(tmp_path, monkeypatch):
     result = providers.parse_with_provider("file", preferred="paddleocr", data_id="abc")
     parse.assert_called_once_with("file", data_id="abc")
     assert (result.provider, result.requested_provider, result.fallback_reason) == (
-        "mineru", "paddleocr", "paddleocr_unconfigured")
+        "mineru", "paddleocr", "paddleocr_disabled")
     assert len(result.block_anchors) == 6
     assert result.block_anchors[1].to_dict()["bbox"] == [0, 1, 2, 3]
     assert result.image_assets[0]["relative_path"] == "a.jpg"
@@ -111,16 +111,16 @@ def done(**urls):
 
 
 def test_auto_and_fallback(jobs, monkeypatch):
-    assert providers.resolve_parser_provider()[0].name == "mineru"
-    assert providers.resolve_parser_provider(is_scanned_or_image=True)[0].name == "paddleocr"
+    monkeypatch.delenv("DOCUMENT_PARSER_PROVIDER", raising=False)
+    assert Settings(_env_file=None).document_parser_provider == "mineru"
+    assert ocr.is_paddleocr_configured()
+    assert providers.resolve_parser_provider(is_scanned_or_image=True)[0].name == "mineru"
     monkeypatch.setattr(settings, "mineru_api_key", "")
-    for preference in ("mineru", "auto"):
-        provider, reason = providers.resolve_parser_provider(preference)
-        assert provider.name == "paddleocr" and reason == "mineru_unconfigured"
-    jobs[1].extend([done(jsonUrl=RESULT), httpx.Response(200, json=[PAGE])])
-    result = providers.parse_with_provider(RESULT, preferred="mineru")
-    assert result.fallback_reason == "mineru_unconfigured"
-    assert result.block_anchors[0].page_index == 0
+    monkeypatch.setattr(settings, "document_parser_provider", "paddleocr")
+    for preference in (None, "paddleocr", "mineru", "auto", ""):
+        provider, reason = providers.resolve_parser_provider(preference, is_scanned_or_image=True)
+        assert isinstance(provider, providers.MinerUParserProvider)
+        assert reason == ("paddleocr_disabled" if preference in (None, "paddleocr") else None)
 
 
 def test_remote_poll_and_jsonl(jobs):

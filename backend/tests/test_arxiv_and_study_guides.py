@@ -174,6 +174,9 @@ def test_ai(env, monkeypatch, platform):
     assert data["model_name"] == (api.settings.qwen_text_model if platform else "test-model")
     assert env.http.post(GUIDE, json={"use_ai": True}).json() == data
     api.complete_text.assert_called_once()
+    system_prompt = api.complete_text.call_args.kwargs["system_prompt"]
+    assert "LaTeX" in system_prompt
+    assert "$...$" in system_prompt
     api.complete_text.side_effect = api.ByokUpstreamError()
     error = env.http.post(GUIDE, json={"use_ai": True, "force_regenerate": True}, headers=headers)
     assert error.status_code == 502 and secret not in error.text and env.http.get(GUIDE).json() == data

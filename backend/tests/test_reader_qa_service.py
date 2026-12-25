@@ -3,12 +3,15 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from app.schemas.reader_qa import ReaderQaRequest
+from app.schemas.reader_qa import ReaderQaRequest, ReaderQaSource
 from app.services.reader_qa_service import (
     _build_prompt,
     _build_sources,
     _resolve_reader_qa_max_tokens,
     build_reader_qa_context,
+    answer_reader_qa,
+    sanitize_reader_qa_answer,
+    stream_reader_question_answer,
 )
 
 
@@ -74,6 +77,38 @@ RELATED_DOC_ID = "22222222-2222-4222-8222-222222222222"
 
 
 class ReaderQaServiceTest(unittest.TestCase):
+    def test_prompt_keeps_page_without_internal_ids(self):
+        payload = ReaderQaRequest(question="为什么？", current_doc_id=CURRENT_DOC_ID,
+                                  current_paragraph_id="rvp-current", current_paragraph_text="当前内容")
+        source = ReaderQaSource(source_type="rag_doc", doc_id=RELATED_DOC_ID, title="材料",
+                                snippet="证据", page_index=1, anchor_id="rvp-source")
+        system, user = _build_prompt(payload, [source], True)
+        self.assertIn("严禁输出", system)
+        self.assertIn("材料 第2页", user)
+        self.assertIn("当前段：", user)
+        self.assertNotIn("锚点=", user)
+        self.assertNotIn("rvp-", user)
+
+    def test_clean_complete_answer(self):
+        normal = "**result** (r < 2)  \n    x >> 1，锚点说明"
+        self.assertEqual(sanitize_reader_qa_answer(normal), normal)
+        raw = "材料 （锚点=<<<rvp-a-1>>>） ，(锚点 = rvp-b)说明\n<<<标题>>> 锚点=rvp-2  结束。"
+        expected = "材料，说明\n标题 结束。"
+        self.assertEqual(sanitize_reader_qa_answer(raw), expected)
+        with patch("app.services.reader_qa_service._answer_chunks", return_value=iter([raw])):
+            self.assertEqual(answer_reader_qa(None), expected)
+
+    def test_clean_stream_at_every_split(self):
+        raw = "开始（锚点 = <<<rvp-a12-3>>>），正<<< rvp-b >>>文。\n来源：rvp-id。r"
+        expected = "开始，正文。\n来源：。r"
+        for parts in [list(raw)] + [[raw[:i], raw[i:]] for i in range(len(raw))]:
+            with patch("app.services.reader_qa_service._answer_chunks", return_value=iter(parts)):
+                visible = ""
+                for delta in stream_reader_question_answer(None):
+                    visible += delta
+                    self.assertTrue(expected.startswith(visible), (parts, visible))
+                self.assertEqual(visible, expected)
+
     def test_build_context_verifies_rag_hit_content_from_vector_store(self):
         payload = ReaderQaRequest(
             question="这段和历史材料有什么关系？",

@@ -38,6 +38,7 @@ import { addReaderAnnotation } from '../offline/readerAnnotations';
 import { enqueuePendingFileUpload } from '../offline/uploadQueue';
 import { useAppStore } from '../store/useAppStore';
 import { LocalPdfViewer } from './LocalPdfViewer';
+import { MathRichText } from './MathRichText';
 
 export type TempReadingWorkbenchProps = {
   session: TempReadingSession;
@@ -396,7 +397,7 @@ export default function TempReadingWorkbench({
                   </span>
                   <span className="opacity-70">{activeHit.provenance}</span>
                 </div>
-                <p className="whitespace-pre-wrap break-words pt-1 text-sm">{activeHit.evidenceText}</p>
+                <div className="whitespace-pre-wrap break-words pt-1 text-sm"><MathRichText text={activeHit.evidenceText} compact /></div>
               </div>
               {activeDoc?.raw_content && (
                 <div className="space-y-1 rounded-xl border border-current/10 p-3 text-xs leading-6 opacity-85">
@@ -502,9 +503,9 @@ export default function TempReadingWorkbench({
                       </span>
                       <span className="opacity-70">{group.primaryHit.provenance}</span>
                     </div>
-                    <p className="line-clamp-3 break-words opacity-85">
-                      {group.primaryHit.evidenceText}
-                    </p>
+                    <span className="block line-clamp-3 break-words opacity-85">
+                      <MathRichText text={group.primaryHit.evidenceText} inline compact />
+                    </span>
                   </button>
                 ))}
                 {!searching && query.trim() && groups.length === 0 && (

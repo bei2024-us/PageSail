@@ -98,6 +98,7 @@ export const draftHandwrittenCard = async (
     {
       method: 'POST',
       headers,
+      timeoutMs: 60_000,
       body: JSON.stringify({
         hint: input.hint?.trim() || null,
         use_ai: Boolean(input.useAi),
@@ -114,6 +115,7 @@ export const revectorizeDocumentWithOverride = async (
     `/api/v1/documents/${encodeURIComponent(docId)}/revectorize`,
     {
       method: 'POST',
+      timeoutMs: 60_000,
       body: JSON.stringify({
         force_index: input.forceIndex,
         indexability_override: input.forceIndex,

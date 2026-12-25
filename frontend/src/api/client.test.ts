@@ -79,3 +79,31 @@ test('apiFetch sends device UUID and device secret headers', async () => {
   assert.equal(observedHeaders?.get('X-Device-UUID'), 'c3652aba-708e-5c0d-842e-4fa3f81aaea8');
   assert.equal(observedHeaders?.get('X-Device-Secret'), 'a'.repeat(32));
 });
+
+test('apiFetch honors custom timeoutMs without forwarding it to fetch init', async () => {
+  installWindowShim();
+  let observedInit: RequestInit | undefined;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = ((_url, init) => {
+    observedInit = init;
+    return new Promise<Response>((_resolve, reject) => {
+      const rejectAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+      if (init?.signal?.aborted) {
+        rejectAbort();
+        return;
+      }
+      init?.signal?.addEventListener('abort', rejectAbort, { once: true });
+    });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      apiFetch('/api/slow', { timeoutMs: 25 }),
+      /API request timed out/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal('timeoutMs' in (observedInit ?? {}), false);
+});

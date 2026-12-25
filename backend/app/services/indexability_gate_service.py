@@ -1,12 +1,66 @@
 """Decide whether parsed document content belongs in long-term retrieval."""
 
 from dataclasses import dataclass
+from pathlib import Path
+import re
 from typing import Literal
+import zlib
 
 IndexabilityLevel = Literal["recommended", "caution", "blocked"]
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".jp2", ".webp", ".gif", ".bmp")
 _LOW_CONFIDENCE = "默认关闭正文向量化；如坚持强制入库，需二次确认（低置信度，可能污染向量库）。"
 _CAUTION = "可能存在少量识别误差，建议先核对再用于精读问答。"
+
+_STREAM_START = re.compile(rb"\bstream[ \t]*(?:\r\n?|\n)")
+_TEXT_TOKEN = re.compile(rb"""\b(?:BT|ET|Tj|TJ)\b|['"]""")
+
+
+def detect_scanned_pdf(path: Path | str, *, max_bytes: int = 20 * 1024 * 1024) -> bool:
+    """Best-effort image-only detection; unknown or oversized inputs stay unclassified."""
+    try:
+        file = Path(path)
+        if max_bytes <= 0 or not file.is_file() or file.stat().st_size > max_bytes:
+            return False
+        with file.open("rb") as source:
+            data = source.read(max_bytes + 1)
+        if len(data) > max_bytes or not data.startswith(b"%PDF-"):
+            return False
+        # One image suffices even if page dictionaries are compressed or pages are blank.
+        if not re.search(rb"/Subtype\s*/Image\b", data):
+            return False
+
+        remaining = 32 * 1024 * 1024
+        offset = 0
+        while start := _STREAM_START.search(data, offset):
+            end = data.find(b"endstream", start.end())
+            if end < 0:
+                return False
+            header = data[offset:start.start()]
+            content = data[start.end():end]
+            offset = end + len(b"endstream")
+            if b"/FlateDecode" in header:
+                limit = min(8 * 1024 * 1024, remaining)
+                decoder = zlib.decompressobj()
+                content = decoder.decompress(content, limit + 1)
+                if len(content) > limit or not decoder.eof:
+                    return False
+                remaining -= len(content)
+
+            # Stop at the first completed text object with a show operator.
+            in_text = shows_text = False
+            for token in _TEXT_TOKEN.finditer(content):
+                if token[0] == b"BT":
+                    in_text, shows_text = True, False
+                elif token[0] == b"ET":
+                    if in_text and shows_text:
+                        return False
+                    in_text = False
+                elif in_text:
+                    shows_text = True
+        return offset > 0 or b"%%EOF" in data
+    except Exception:
+        # Detection is advisory and must never prevent a parser upload.
+        return False
 
 
 @dataclass(frozen=True)

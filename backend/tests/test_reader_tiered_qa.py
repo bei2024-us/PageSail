@@ -138,7 +138,7 @@ def test_rcs_ranking_diversity_and_locations(store):
         (C, '离线阅读', .8), (A, '缓存丙', .67), (A, '缓存乙', .63), (B, '缓存丁', .57),
     ]
     assert (ctx.sources[1].page_index, ctx.sources[1].anchor_id) == (0, 'p42')
-    assert '第1页' in ctx.user_prompt and 'p42' in ctx.user_prompt
+    assert '第1页' in ctx.user_prompt and 'p42' not in ctx.user_prompt
     assert '气象预报' not in ctx.user_prompt and '跨文档' in ctx.system_prompt
 
 

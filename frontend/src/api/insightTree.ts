@@ -9,6 +9,7 @@ import type {
 export const generateInsightTree = (payload: InsightTreeGeneratePayload = {}) =>
   apiFetch<InsightTreeGenerateResponse>('/api/v1/insight-tree/generate', {
     method: 'POST',
+    timeoutMs: 60_000,
     body: JSON.stringify(payload),
   });
 
