@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  clearDocumentTranslationCache,
+  getTranslationCacheVersion,
+  mergeDocumentTranslations,
+  readDocumentTranslationCache,
+  searchLocalTranslationCache,
+} from './translationCache';
+
+function createMemoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+  };
+}
+
+test('translationCache persists per device, skips non-translated items, and bumps version', () => {
+  const storage = createMemoryStorage();
+  const v0 = getTranslationCacheVersion('dev-1', storage);
+
+  mergeDocumentTranslations(
+    'doc-a',
+    'zh-CN',
+    [
+      {
+        anchor_id: 'rvp-1',
+        target_lang: 'zh-CN',
+        model_version: 'qwen-flash',
+        translated_text: '低秩适配冻结基础权重 $W_0$，仅训练矩阵 $A$ 与 $B$。',
+        updated_at: '2026-12-25T10:00:00Z',
+      },
+      {
+        anchor_id: 'rvp-math',
+        target_lang: 'zh-CN',
+        model_version: 'qwen-flash',
+        translated_text: '$$E = mc^2$$',
+        skipped: true,
+      },
+    ],
+    {
+      originalByAnchor: new Map([['rvp-1', 'LoRA freezes $W_0$ and only trains $A$ and $B$.']]),
+      deviceUuid: 'dev-1',
+      storage,
+    },
+  );
+
+  const v1 = getTranslationCacheVersion('dev-1', storage);
+  assert.ok(v1 > v0, 'Version should increment after merge');
+
+  const cachedA = readDocumentTranslationCache('doc-a', 'zh-CN', 'dev-1', storage);
+  assert.equal(Object.keys(cachedA).length, 1);
+  assert.ok(cachedA['rvp-1'].translated_text.includes('低秩适配'));
+
+  const cachedOtherDevice = readDocumentTranslationCache('doc-a', 'zh-CN', 'dev-2', storage);
+  assert.deepEqual(cachedOtherDevice, {});
+
+  clearDocumentTranslationCache('doc-a', 'zh-CN', 'dev-1', storage);
+  assert.ok(getTranslationCacheVersion('dev-1', storage) > v1);
+  assert.deepEqual(readDocumentTranslationCache('doc-a', 'zh-CN', 'dev-1', storage), {});
+});
+
+test('searchLocalTranslationCache respects scopedDocIds, empty scope, and deduplicates anchors', () => {
+  const storage = createMemoryStorage();
+  mergeDocumentTranslations(
+    'doc-1',
+    'zh-CN',
+    [
+      {
+        anchor_id: 'rvp-1',
+        target_lang: 'zh-CN',
+        model_version: 'm1',
+        translated_text: '参数高效微调显著降低显存占用。',
+        updated_at: '2026-12-25T10:00:00Z',
+      },
+    ],
+    { originalByAnchor: { 'rvp-1': 'PEFT drastically reduces memory footprint.' }, deviceUuid: 'dev-s', storage },
+  );
+  mergeDocumentTranslations(
+    'doc-1',
+    'ja',
+    [
+      {
+        anchor_id: 'rvp-1',
+        target_lang: 'ja',
+        model_version: 'm1',
+        translated_text: '参数高效微调 (JA duplicate anchor check)',
+        updated_at: '2026-12-25T10:05:00Z',
+      },
+    ],
+    { deviceUuid: 'dev-s', storage },
+  );
+  mergeDocumentTranslations(
+    'doc-2',
+    'zh-CN',
+    [
+      {
+        anchor_id: 'rvp-2',
+        target_lang: 'zh-CN',
+        model_version: 'm1',
+        translated_text: '另一篇文档中的参数高效微调示例。',
+        updated_at: '2026-12-25T09:00:00Z',
+      },
+    ],
+    { deviceUuid: 'dev-s', storage },
+  );
+
+  // Empty scope MUST return [] instead of falling back to full cache.
+  assert.deepEqual(
+    searchLocalTranslationCache({ query: '参数高效微调', scopedDocIds: [], deviceUuid: 'dev-s', storage }),
+    [],
+  );
+
+  const scoped = searchLocalTranslationCache({
+    query: '参数高效微调',
+    scopedDocIds: ['doc-1'],
+    targetLang: 'zh-CN',
+    deviceUuid: 'dev-s',
+    storage,
+  });
+  assert.equal(scoped.length, 1);
+  assert.equal(scoped[0].docId, 'doc-1');
+  assert.equal(scoped[0].originalExcerpt, 'PEFT drastically reduces memory footprint.');
+
+  const all = searchLocalTranslationCache({
+    query: '参数高效微调',
+    deviceUuid: 'dev-s',
+    storage,
+  });
+  // doc-1::rvp-1 deduplicated to newest (ja), plus doc-2::rvp-2
+  assert.equal(all.length, 2);
+  assert.equal(all[0].targetLang, 'ja');
+  assert.equal(all[1].docId, 'doc-2');
+});
+
+test('translationCache evicts least recently used docs past capacity', () => {
+  const storage = createMemoryStorage();
+  for (let i = 0; i < 28; i += 1) {
+    mergeDocumentTranslations(
+      `doc-${i}`,
+      'zh-CN',
+      [
+        {
+          anchor_id: 'rvp-1',
+          target_lang: 'zh-CN',
+          model_version: 'm1',
+          translated_text: `译文 ${i}`,
+          updated_at: `2026-12-25T10:${String(i).padStart(2, '0')}:00Z`,
+        },
+      ],
+      { deviceUuid: 'dev-lru', storage },
+    );
+  }
+  const latest = readDocumentTranslationCache('doc-27', 'zh-CN', 'dev-lru', storage);
+  assert.ok(latest['rvp-1']);
+  let presentCount = 0;
+  for (let i = 0; i < 28; i += 1) {
+    if (Object.keys(readDocumentTranslationCache(`doc-${i}`, 'zh-CN', 'dev-lru', storage)).length > 0) {
+      presentCount += 1;
+    }
+  }
+  assert.equal(presentCount, 24);
+});

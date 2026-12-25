@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookmarkPlus,
   Clock,
+  Languages,
   Search,
   ShieldCheck,
   Upload,
@@ -39,6 +40,12 @@ import { enqueuePendingFileUpload } from '../offline/uploadQueue';
 import { useAppStore } from '../store/useAppStore';
 import { LocalPdfViewer } from './LocalPdfViewer';
 import { MathRichText } from './MathRichText';
+import {
+  TARGET_LANG_OPTIONS,
+  translateEphemeralSelection,
+  type TargetLang,
+} from '../api/translations';
+import { loadByokConfig } from '../lib/byokPreferences';
 
 export type TempReadingWorkbenchProps = {
   session: TempReadingSession;
@@ -51,6 +58,7 @@ const EMPTY_FILING: Filing = { folders: [], locations: {} };
 
 const MATCH_BADGE_CLASSES: Record<SearchMatchType, string> = {
   literal: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  translation_literal: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
   confirmed_term: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
   semantic: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   relation: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
@@ -90,6 +98,37 @@ export default function TempReadingWorkbench({
   const [actionBusy, setActionBusy] = useState(false);
   const [savedToInbox, setSavedToInbox] = useState(session.openMode === 'read_later');
   const [confirmPromote, setConfirmPromote] = useState(false);
+  const [ephemeralLang, setEphemeralLang] = useState<TargetLang>('zh-CN');
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const [ephemeralBusy, setEphemeralBusy] = useState(false);
+  const [ephemeralResult, setEphemeralResult] = useState<{
+    lang: TargetLang;
+    modelVersion: string;
+    translatedText: string;
+  } | null>(null);
+  const [ephemeralError, setEphemeralError] = useState('');
+  const ephemeralAbortRef = useRef<AbortController | null>(null);
+
+  const byokConfig = useMemo(() => loadByokConfig(undefined, device), [device]);
+  const ephemeralDestinationLabel = useMemo(() => {
+    if (byokConfig.enabled && byokConfig.model.trim()) {
+      let host = byokConfig.baseUrl;
+      try {
+        host = new URL(byokConfig.baseUrl).host;
+      } catch {
+        // Keep raw baseUrl fallback.
+      }
+      return `自定义模型（${byokConfig.model} @ ${host}）`;
+    }
+    return '平台默认模型（如未配置则需先在设置中填写 BYOK）';
+  }, [byokConfig]);
+
+  useEffect(
+    () => () => {
+      ephemeralAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const folderOptions = useMemo(
     () => [{ id: 'inbox', name: '待整理' }, ...filing.folders],
@@ -144,6 +183,11 @@ export default function TempReadingWorkbench({
 
   const handleTextSelect = useCallback(
     (selection: LocalPdfSelectionContext) => {
+      ephemeralAbortRef.current?.abort();
+      setDisclosureOpen(false);
+      setEphemeralBusy(false);
+      setEphemeralResult(null);
+      setEphemeralError('');
       setActiveSelection(selection);
       setActiveHit(null);
       setQuery(selection.selectedText);
@@ -151,6 +195,38 @@ export default function TempReadingWorkbench({
     },
     [runLocalOnlySearch],
   );
+
+  const handleConfirmEphemeralTranslate = async () => {
+    if (!activeSelection?.selectedText.trim() || ephemeralBusy) return;
+    ephemeralAbortRef.current?.abort();
+    const controller = new AbortController();
+    ephemeralAbortRef.current = controller;
+    setEphemeralBusy(true);
+    setEphemeralError('');
+    try {
+      const res = await translateEphemeralSelection(
+        {
+          text: activeSelection.selectedText.slice(0, 3000),
+          target_lang: ephemeralLang,
+        },
+        { userConfirmedDisclosure: true, signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setEphemeralResult({
+        lang: res.target_lang,
+        modelVersion: res.model_version,
+        translatedText: res.translated_text,
+      });
+      setDisclosureOpen(false);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setEphemeralError(err instanceof Error ? err.message : '选区翻译失败，请稍后重试。');
+    } finally {
+      if (!controller.signal.aborted) {
+        setEphemeralBusy(false);
+      }
+    }
+  };
 
   const handleSaveSingleExcerpt = () => {
     if (!activeSelection?.selectedText.trim()) return;
@@ -475,14 +551,98 @@ export default function TempReadingWorkbench({
                     onChange={(e) => setExcerptNote(e.target.value)}
                     className="w-full rounded-lg border border-current/15 bg-transparent px-2 py-1 text-xs outline-none"
                   />
-                  <button
-                    type="button"
-                    onClick={handleSaveSingleExcerpt}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#6B46C1] px-2.5 py-1.5 font-medium text-white"
-                  >
-                    <BookmarkPlus size={14} />
-                    只存这一句（原件未保存）
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveSingleExcerpt}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#6B46C1] px-2.5 py-1.5 font-medium text-white"
+                    >
+                      <BookmarkPlus size={14} />
+                      只存这一句（原件未保存）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisclosureOpen((prev) => !prev);
+                        setEphemeralError('');
+                      }}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-current/20 px-2.5 py-1.5 font-medium hover:bg-slate-500/10"
+                    >
+                      <Languages size={14} />
+                      翻译这一段
+                    </button>
+                  </div>
+                  {disclosureOpen && (
+                    <div
+                      data-testid="ephemeral-translation-disclosure"
+                      className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] leading-5"
+                    >
+                      <p className="font-semibold text-amber-800 dark:text-amber-200">
+                        外发范围确认（确认前不会发送任何内容）
+                      </p>
+                      <p className="opacity-90">目标服务：{ephemeralDestinationLabel}</p>
+                      <p className="line-clamp-3 break-words rounded bg-black/5 px-2 py-1 opacity-85 dark:bg-white/5">
+                        将仅发送选区原文：{activeSelection.selectedText.slice(0, 3000)}
+                      </p>
+                      <p className="opacity-80">
+                        译文仅在本次会话内存中展示，不入书架、不写数据库、不建向量索引。
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="临时翻译目标语言"
+                          value={ephemeralLang}
+                          onChange={(e) => setEphemeralLang(e.target.value as TargetLang)}
+                          className="rounded-md border border-current/20 bg-transparent px-2 py-1 text-[11px] outline-none"
+                        >
+                          {TARGET_LANG_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={ephemeralBusy}
+                          onClick={() => void handleConfirmEphemeralTranslate()}
+                          className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                        >
+                          {ephemeralBusy ? '翻译中…' : '确认发送并翻译'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDisclosureOpen(false)}
+                          className="rounded-md border border-current/20 px-2 py-1"
+                        >
+                          取消
+                        </button>
+                      </div>
+                      {ephemeralError && (
+                        <p role="alert" className="text-red-700 dark:text-red-300">
+                          {ephemeralError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {ephemeralResult && (
+                    <div
+                      data-testid="ephemeral-translation-result"
+                      className="space-y-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-2.5 text-[11px] leading-5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-cyan-800 dark:text-cyan-200">
+                          临时译文（{ephemeralResult.lang} · 仅内存）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEphemeralResult(null)}
+                          className="opacity-70 hover:opacity-100"
+                        >
+                          清除
+                        </button>
+                      </div>
+                      <MathRichText text={ephemeralResult.translatedText} compact />
+                    </div>
+                  )}
                 </div>
               )}
 

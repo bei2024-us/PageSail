@@ -8,6 +8,28 @@ import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
 import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
 import { TextFoldToggle, TextFoldView } from '../components/TextFoldView';
 import type { TextFoldLevel } from '../lib/textFold';
+import {
+  ReaderTranslationBar,
+  type ReaderTranslationStatus,
+} from '../components/ReaderTranslationBar';
+import {
+  deleteDocumentTranslations,
+  fetchDocumentTranslations,
+  translateDocumentBatch,
+  type TargetLang,
+  type TranslationItem,
+} from '../api/translations';
+import {
+  clearDocumentTranslationCache,
+  mergeDocumentTranslations,
+  readDocumentTranslationCache,
+} from '../offline/translationCache';
+import {
+  buildTranslationBatches,
+  computeTranslationProgress,
+  isSkippableTranslationBlock,
+  type TranslationViewMode,
+} from '../lib/progressiveTranslation';
 import { updateDocumentPurpose } from '../api/studyGuides';
 import { IndexabilityGateBanner } from '../components/IndexabilityGateBanner';
 import { HandwrittenCardViewer } from '../components/HandwrittenCardViewer';
@@ -653,6 +675,10 @@ type ReaderBlockViewProps = {
   renderRagVisibilityStatus: (status: ReaderRagVisibilityStatus | null) => ReactNode;
   onRecallJump: (docId: string, excerpt: string) => void;
   onRemoveAnnotation: (annotationId: string) => void;
+  translationViewMode?: TranslationViewMode;
+  translatedText?: string | null;
+  isTranslationPending?: boolean;
+  isTranslationSkipped?: boolean;
 };
 
 const ReaderBlockView = memo(function ReaderBlockView({
@@ -666,6 +692,10 @@ const ReaderBlockView = memo(function ReaderBlockView({
   renderRagVisibilityStatus,
   onRemoveAnnotation,
   onRecallJump,
+  translationViewMode = 'original',
+  translatedText = null,
+  isTranslationPending = false,
+  isTranslationSkipped = false,
 }: ReaderBlockViewProps) {
   return (
     <motion.div
@@ -716,7 +746,37 @@ const ReaderBlockView = memo(function ReaderBlockView({
           )}
         />
       )}
-      {renderBlockBody(block)}
+      {translationViewMode === 'translated' && !isTranslationSkipped && translatedText ? (
+        <div
+          data-testid="reader-translated-block"
+          className={cn(
+            'font-sans text-[0.98em] leading-relaxed',
+            isDarkMode ? 'text-[#E2E4EC]' : 'text-[#242934]',
+          )}
+        >
+          <MathRichText text={translatedText} />
+        </div>
+      ) : (
+        renderBlockBody(block)
+      )}
+      {translationViewMode === 'bilingual' && !isTranslationSkipped && translatedText ? (
+        <div
+          data-testid="reader-bilingual-translation"
+          className={cn(
+            'mt-2 rounded-xl border-l-2 px-3 py-2 font-sans text-[0.93em] leading-relaxed',
+            isDarkMode
+              ? 'border-[#A78BFA]/50 bg-white/[0.03] text-[#D7DBE6]'
+              : 'border-[#6B46C1]/45 bg-[#6B46C1]/[0.04] text-[#353C4A]',
+          )}
+        >
+          <MathRichText text={translatedText} />
+        </div>
+      ) : null}
+      {translationViewMode !== 'original' && !isTranslationSkipped && !translatedText && isTranslationPending ? (
+        <span className={cn('mt-1 inline-block rounded-full px-2 py-0.5 font-sans text-[10px] opacity-65', isDarkMode ? 'bg-white/10' : 'bg-black/5')}>
+          正在翻译此段…
+        </span>
+      ) : null}
       {annotationItems?.map((annotation) => (
         <div
           key={annotation.id}
@@ -800,7 +860,11 @@ const ReaderBlockView = memo(function ReaderBlockView({
   previous.ragVisibilityStatus === next.ragVisibilityStatus &&
   previous.annotationItems === next.annotationItems &&
   previous.documentImageAssetsVersion === next.documentImageAssetsVersion &&
-  previous.onRemoveAnnotation === next.onRemoveAnnotation
+  previous.onRemoveAnnotation === next.onRemoveAnnotation &&
+  previous.translationViewMode === next.translationViewMode &&
+  previous.translatedText === next.translatedText &&
+  previous.isTranslationPending === next.isTranslationPending &&
+  previous.isTranslationSkipped === next.isTranslationSkipped
 );
 
 const readerSanitizeSchema = {
@@ -1389,6 +1453,14 @@ export default function Reader({
   );
   const [layoutMode, setLayoutMode] = useState<ReaderLayoutMode>('markdown');
   const [textFoldLevel, setTextFoldLevel] = useState<TextFoldLevel>('l3_full');
+  const [translationViewMode, setTranslationViewMode] = useState<TranslationViewMode>('original');
+  const [translationTargetLang, setTranslationTargetLang] = useState<TargetLang>('zh-CN');
+  const [translationsByAnchor, setTranslationsByAnchor] = useState<Record<string, TranslationItem>>({});
+  const [translationStatus, setTranslationStatus] = useState<ReaderTranslationStatus>('idle');
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const [translationRetryNonce, setTranslationRetryNonce] = useState(0);
+  const translationAbortRef = useRef<AbortController | null>(null);
+  const translationRunSeqRef = useRef(0);
   const [purposeSaving, setPurposeSaving] = useState(false);
   const [dismissedSkyKeys, setDismissedSkyKeys] = useState<Set<string>>(() => new Set());
   const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
@@ -2243,6 +2315,155 @@ export default function Reader({
     readingBlocks[activeParagraphIndex - 1]?.plainText || '',
     readingBlocks[activeParagraphIndex + 1]?.plainText || '',
   ].filter((item): item is string => !!item && item.trim().length > 0);
+
+  const translationProgress = useMemo(
+    () => computeTranslationProgress(readingBlocks, translationsByAnchor),
+    [readingBlocks, translationsByAnchor],
+  );
+
+  const cancelActiveTranslation = useCallback(() => {
+    translationRunSeqRef.current += 1;
+    translationAbortRef.current?.abort();
+    translationAbortRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    cancelActiveTranslation();
+    setTranslationsByAnchor({});
+    setTranslationStatus('idle');
+    setTranslationError(null);
+  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation]);
+
+  useEffect(() => () => cancelActiveTranslation(), [cancelActiveTranslation]);
+
+  useEffect(() => {
+    if (
+      translationViewMode === 'original' ||
+      textFoldLevel !== 'l3_full' ||
+      effectiveOpenMode !== 'library' ||
+      !currentReadingDocumentId ||
+      (currentReadingDocument?.parse_status && currentReadingDocument.parse_status !== 'ready') ||
+      readingBlocks.length === 0
+    ) {
+      cancelActiveTranslation();
+      return;
+    }
+    if (translationStatus === 'paused') {
+      cancelActiveTranslation();
+      return;
+    }
+
+    const docId = currentReadingDocumentId;
+    const lang = translationTargetLang;
+    const seq = translationRunSeqRef.current + 1;
+    translationRunSeqRef.current = seq;
+    translationAbortRef.current?.abort();
+    const controller = new AbortController();
+    translationAbortRef.current = controller;
+
+    const originalByAnchor = new Map<string, string>();
+    for (const block of readingBlocks) {
+      originalByAnchor.set(block.id, block.markdown);
+    }
+
+    const run = async () => {
+      setTranslationError(null);
+      setTranslationStatus('loading_cache');
+
+      const deviceUuid = getOrCreateDeviceUUID();
+      const merged: Record<string, TranslationItem> = {
+        ...readDocumentTranslationCache(docId, lang, deviceUuid),
+      };
+      if (Object.keys(merged).length > 0 && translationRunSeqRef.current === seq) {
+        setTranslationsByAnchor({ ...merged });
+      }
+
+      try {
+        const remote = await fetchDocumentTranslations(docId, lang, { signal: controller.signal });
+        if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+        if (remote.items.length > 0) {
+          for (const item of remote.items) {
+            merged[item.anchor_id] = item;
+          }
+          mergeDocumentTranslations(docId, lang, remote.items, { originalByAnchor, deviceUuid });
+          setTranslationsByAnchor({ ...merged });
+        }
+      } catch {
+        // Keep local cache and proceed to attempt batch translation if network allows.
+      }
+
+      if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+      const batches = buildTranslationBatches({
+        blocks: readingBlocks,
+        activeIndex: activeParagraphIndex,
+        cachedAnchorIds: new Set(Object.keys(merged)),
+        batchSize: 4,
+      });
+
+      if (batches.length === 0) {
+        setTranslationStatus('completed');
+        return;
+      }
+
+      setTranslationStatus('translating');
+      for (const anchors of batches) {
+        if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+        try {
+          const res = await translateDocumentBatch(
+            docId,
+            { target_lang: lang, anchors },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          for (const item of res.items) {
+            merged[item.anchor_id] = item;
+          }
+          mergeDocumentTranslations(docId, lang, res.items, { originalByAnchor, deviceUuid });
+          setTranslationsByAnchor({ ...merged });
+        } catch (err) {
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          const message = err instanceof Error ? err.message : '渐进翻译失败，已保留已译内容';
+          setTranslationError(message);
+          setTranslationStatus('error');
+          return;
+        }
+      }
+
+      if (!controller.signal.aborted && translationRunSeqRef.current === seq) {
+        setTranslationStatus('completed');
+      }
+    };
+
+    void run();
+    return () => {
+      controller.abort();
+    };
+  }, [
+    translationViewMode,
+    translationTargetLang,
+    textFoldLevel,
+    effectiveOpenMode,
+    currentReadingDocumentId,
+    currentReadingDocument?.parse_status,
+    readingBlocks,
+    translationStatus === 'paused',
+    translationRetryNonce,
+  ]);
+
+  const handleToggleTranslationPause = useCallback(() => {
+    setTranslationStatus((prev) => (prev === 'paused' ? 'idle' : 'paused'));
+    setTranslationRetryNonce((n) => n + 1);
+  }, []);
+
+  const handleClearCurrentTranslations = useCallback(() => {
+    if (!currentReadingDocumentId) return;
+    cancelActiveTranslation();
+    clearDocumentTranslationCache(currentReadingDocumentId, translationTargetLang, getOrCreateDeviceUUID());
+    setTranslationsByAnchor({});
+    setTranslationError(null);
+    setTranslationStatus('paused');
+    void deleteDocumentTranslations(currentReadingDocumentId, translationTargetLang).catch(() => {});
+  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation]);
 
   const buildReaderQaRagContext = (
     paragraphId: string | null,
@@ -4399,6 +4620,37 @@ export default function Reader({
           </div>
         ) : null}
 
+        {!readerReadBlockReason && textFoldLevel === 'l3_full' && currentReadingDocument && effectiveOpenMode === 'library' && readingBlocks.length > 0 ? (
+          <ReaderTranslationBar
+            viewMode={translationViewMode}
+            targetLang={translationTargetLang}
+            status={translationStatus}
+            translatedCount={translationProgress.translatedCount}
+            totalTranslatable={translationProgress.totalTranslatable}
+            error={translationError}
+            isDarkMode={isDarkMode}
+            onViewModeChange={(nextMode) => {
+              setTranslationError(null);
+              if (nextMode !== 'original' && translationStatus === 'paused') {
+                setTranslationStatus('idle');
+              }
+              setTranslationViewMode(nextMode);
+            }}
+            onTargetLangChange={(nextLang) => {
+              setTranslationError(null);
+              setTranslationStatus('idle');
+              setTranslationTargetLang(nextLang);
+            }}
+            onTogglePause={handleToggleTranslationPause}
+            onRetry={() => {
+              setTranslationError(null);
+              setTranslationStatus('idle');
+              setTranslationRetryNonce((n) => n + 1);
+            }}
+            onClearTranslations={handleClearCurrentTranslations}
+          />
+        ) : null}
+
         {!readerReadBlockReason && textFoldLevel !== 'l3_full' && currentReadingDocument ? (
           <TextFoldView
             docId={currentReadingDocument.id}
@@ -4446,6 +4698,10 @@ export default function Reader({
                 renderRagVisibilityStatus={renderRagVisibilityStatus}
                 onRecallJump={jumpToRecall}
                 onRemoveAnnotation={handleRemoveAnnotation}
+                translationViewMode={translationViewMode}
+                translatedText={translationsByAnchor[block.id]?.translated_text ?? null}
+                isTranslationPending={translationStatus === 'translating' || translationStatus === 'loading_cache'}
+                isTranslationSkipped={isSkippableTranslationBlock(block.markdown || '')}
               />
               {incoming.get(block.id)?.map(item => (
                 <button key={item.id} onClick={() => jumpToRecall(item.docId, item.paragraphPreview)}
