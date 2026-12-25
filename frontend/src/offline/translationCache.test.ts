@@ -3,8 +3,10 @@ import test from 'node:test';
 import {
   clearDocumentTranslationCache,
   clearDocumentTranslationPendingDelete,
+  flushPendingDocumentTranslationDeletes,
   getTranslationCacheVersion,
   isDocumentTranslationPendingDelete,
+  listPendingDocumentTranslationDeletes,
   markDocumentTranslationPendingDelete,
   mergeDocumentTranslations,
   readDocumentTranslationCache,
@@ -179,4 +181,48 @@ test('translationCache pendingDeletes persists per device and targets doc+lang o
 
   clearDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage);
   assert.equal(isDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage), false);
+});
+
+test('listPendingDocumentTranslationDeletes and flushPendingDocumentTranslationDeletes handle offline and partial failure', async () => {
+  const storage = createMemoryStorage();
+  markDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-flush', storage);
+  markDocumentTranslationPendingDelete('doc::weird', 'en', 'dev-flush', storage);
+
+  const listed = listPendingDocumentTranslationDeletes('dev-flush', storage);
+  assert.equal(listed.length, 2);
+  assert.deepEqual(
+    listed.map((e) => `${e.docId}|${e.targetLang}`).sort(),
+    ['doc-1|zh-CN', 'doc::weird|en'],
+  );
+
+  // Offline skips without calling deleteFn or clearing markers.
+  let calls = 0;
+  const offlineRes = await flushPendingDocumentTranslationDeletes(
+    async () => {
+      calls += 1;
+    },
+    { deviceUuid: 'dev-flush', storage, isOnline: false },
+  );
+  assert.deepEqual(offlineRes, { attempted: 0, flushed: 0, failed: 0 });
+  assert.equal(calls, 0);
+  assert.equal(listPendingDocumentTranslationDeletes('dev-flush', storage).length, 2);
+
+  // Partial failure clears only the succeeded marker.
+  const partialRes = await flushPendingDocumentTranslationDeletes(
+    async (docId) => {
+      if (docId === 'doc::weird') throw new Error('network error');
+    },
+    { deviceUuid: 'dev-flush', storage, isOnline: true },
+  );
+  assert.deepEqual(partialRes, { attempted: 2, flushed: 1, failed: 1 });
+  assert.equal(isDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-flush', storage), false);
+  assert.equal(isDocumentTranslationPendingDelete('doc::weird', 'en', 'dev-flush', storage), true);
+
+  // Retry succeeds and clears the remaining marker.
+  const retryRes = await flushPendingDocumentTranslationDeletes(
+    async () => {},
+    { deviceUuid: 'dev-flush', storage, isOnline: true },
+  );
+  assert.deepEqual(retryRes, { attempted: 1, flushed: 1, failed: 0 });
+  assert.deepEqual(listPendingDocumentTranslationDeletes('dev-flush', storage), []);
 });

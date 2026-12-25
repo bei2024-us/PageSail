@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+from threading import Event
 from unittest.mock import Mock
 
 from fastapi import FastAPI, HTTPException
@@ -334,3 +335,43 @@ def test_non_stream_size_limit_stops_reading(upstream):
         gateway.complete_text(config, system_prompt="a", user_prompt="b")
     assert exc.value.error_code == "byok_response_too_large" and SECRET not in str(exc.value)
     assert upstream.return_value.is_closed
+
+
+@pytest.mark.parametrize("protocol,host,model,setting,expected", [
+    (CHAT, "dashscope.aliyuncs.com", "alias", False, True),
+    (CHAT, "us.dashscope.aliyuncs.com:443", "alias", False, True),
+    (CHAT, "qianwenaiapi.com", "alias", False, True),
+    (CHAT, "api.qianwenaiapi.com", "alias", False, True),
+    (CHAT, "proxy.example", "Qwen3", False, True),
+    (CHAT, "notqianwenaiapi.com", "alias", False, False),
+    (CHAT, "dashscope.aliyuncs.com.example", "alias", False, False),
+    (CHAT, "dashscope.aliyuncs.com", "qwen", True, False),
+    (RESPONSES, "dashscope.aliyuncs.com", "qwen", False, False),
+    (ANTHROPIC, "qianwenaiapi.com", "qwen", False, False),
+])
+def test_reader_thinking_payload(client, upstream, monkeypatch, protocol, host, model, setting, expected):
+    monkeypatch.setattr(settings, "qwen_reader_qa_enable_thinking", setting)
+    stop = {"type": "message_stop"} if protocol == ANTHROPIC else "[DONE]"
+    upstream.return_value = sse(delta(protocol, "answer"), stop)
+    headers = {**HEADERS, "X-LLM-Protocol": protocol, "X-LLM-Base-Url": f"https://{host}/v1", "X-LLM-Model": model}
+    assert events(client.post(STREAM, headers=headers, json=PAYLOAD))[-1][0] == "done"
+    body = json.loads(upstream.call_args.args[0].content)
+    if expected:
+        assert body["enable_thinking"] is False
+    else:
+        assert "enable_thinking" not in body
+
+
+def test_reader_ping_during_slow_delta(client, upstream, monkeypatch):
+    def slow(*args, **kwargs):
+        yield "first"
+        Event().wait(0.06)
+        yield "second"
+
+    monkeypatch.setattr(reader_qa, "_PING_INTERVAL", 0.01)
+    monkeypatch.setattr(reader_qa, "stream_reader_question_answer", slow)
+    response = client.post(STREAM, headers=HEADERS, json={**PAYLOAD, "qa_tier": "auto"})
+    assert response.status_code == 200
+    text = response.text
+    assert text.index("first") < text.index(": ping\n\n", text.index("first")) < text.index("second")
+    assert text.endswith('event: done\ndata: {"answer": "firstsecond"}\n\n')

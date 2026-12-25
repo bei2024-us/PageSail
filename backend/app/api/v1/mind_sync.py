@@ -28,6 +28,7 @@ from app.schemas.mind_sync import (
 from app.services.background_job_service import (
     claim_stale_background_jobs_for_replay,
     create_background_job,
+    is_stale_resource,
     mark_background_job_failed,
     mark_background_job_processing,
     mark_background_job_ready,
@@ -225,64 +226,31 @@ def _reap_stale_pending(
     device_uuid: str,
     background_tasks: BackgroundTasks | None = None,
 ) -> set[str]:
-    if background_tasks is None:
-        try:
-            cutoff = (
-                datetime.now(timezone.utc) - timedelta(minutes=_STALE_PENDING_MINUTES)
-            ).isoformat()
-            (
-                client.table("mind_sync_archives")
-                .update(
-                    {
-                        "status": "failed",
-                        "error_code": _MIND_SYNC_ERROR_STALE,
-                        "error_message": _MIND_SYNC_ERROR_MESSAGES[_MIND_SYNC_ERROR_STALE],
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                )
-                .eq("device_uuid", device_uuid)
-                .eq("status", "pending")
-                .lt("created_at", cutoff)
-                .execute()
-            )
-            mark_stale_background_jobs_failed(
-                client=client,
-                device_uuid=device_uuid,
-                job_type=_BACKGROUND_JOB_MIND_SYNC,
-                stale_minutes=_STALE_PENDING_MINUTES,
-                error_code=_MIND_SYNC_ERROR_STALE,
-                error_message=_MIND_SYNC_ERROR_MESSAGES[_MIND_SYNC_ERROR_STALE],
-            )
-        except Exception:
-            logger.exception("Reap stale pending mind-sync failed: device_uuid=%s", device_uuid)
-        return set()
-
     recovered = (
         _recover_stale_mind_sync_jobs(
             client=client,
             device_uuid=device_uuid,
             background_tasks=background_tasks,
         )
+        if background_tasks is not None
+        else set()
     )
     try:
-        cutoff = (
-            datetime.now(timezone.utc) - timedelta(minutes=_STALE_PENDING_MINUTES)
-        ).isoformat()
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=_STALE_PENDING_MINUTES)
         stale_rows = (
             client.table("mind_sync_archives")
-            .select("id")
+            .select("id, status, updated_at, created_at")
             .eq("device_uuid", device_uuid)
             .eq("status", "pending")
-            .lt("created_at", cutoff)
             .execute()
             .data
             or []
         )
         for row in stale_rows:
             archive_id = str(row.get("id") or "").strip()
-            if archive_id in recovered:
+            if archive_id in recovered or not is_stale_resource(row, cutoff):
                 continue
-            (
+            update = (
                 client.table("mind_sync_archives")
                 .update(
                     {
@@ -294,8 +262,11 @@ def _reap_stale_pending(
                 )
                 .eq("id", archive_id)
                 .eq("device_uuid", device_uuid)
-                .execute()
+                .eq("status", "pending")
             )
+            if row.get("updated_at"):
+                update = update.eq("updated_at", row["updated_at"])
+            update.execute()
         mark_stale_background_jobs_failed(
             client=client,
             device_uuid=device_uuid,

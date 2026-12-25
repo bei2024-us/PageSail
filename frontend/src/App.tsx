@@ -13,6 +13,8 @@ import {
 } from './lib/tempReadingBridge';
 import { readHiddenDocumentIds } from './offline/hiddenDocuments';
 import { getOrCreateDeviceUUID } from './utils/device';
+import { deleteDocumentTranslations } from './api/translations';
+import { flushPendingDocumentTranslationDeletes } from './offline/translationCache';
 import Home from './pages/Home';
 import { useAppStore } from './store/useAppStore';
 import { fetchHealth } from './api/system';
@@ -176,6 +178,23 @@ export default function App() {
     fetchHealth().catch((error) => {
       console.error('[System] Health check request failed', error);
     });
+  }, []);
+
+  useEffect(() => {
+    const syncPendingDeletes = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      void flushPendingDocumentTranslationDeletes(
+        (docId, targetLang) => deleteDocumentTranslations(docId, targetLang),
+        { deviceUuid: getOrCreateDeviceUUID(), isOnline: true },
+      );
+    };
+    syncPendingDeletes();
+    window.addEventListener('online', syncPendingDeletes);
+    return () => {
+      window.removeEventListener('online', syncPendingDeletes);
+    };
   }, []);
 
   useEffect(() => {

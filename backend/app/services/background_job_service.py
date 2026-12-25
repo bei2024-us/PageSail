@@ -325,6 +325,11 @@ def _timestamp(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+def is_stale_resource(row: dict[str, Any], cutoff: datetime) -> bool:
+    last_activity = _timestamp(row.get("updated_at")) or _timestamp(row.get("created_at"))
+    return last_activity is not None and last_activity < cutoff
+
+
 def claim_next_pending_jobs(
     *, client, worker_id: str, job_types: Sequence[str] | None = None,
     max_concurrent_per_device: int = 2, limit: int = 5, now: datetime | None = None,
@@ -334,10 +339,18 @@ def claim_next_pending_jobs(
         return []
     now = _timestamp(now) or datetime.now(timezone.utc)
     stamp = now.isoformat()
-    active = client.table(BACKGROUND_JOBS_TABLE).select("device_uuid").eq("status", "processing")
+    active = (
+        client.table(BACKGROUND_JOBS_TABLE).select("device_uuid, job_type, resource_id")
+        .eq("status", "processing")
+    )
+    if job_types is not None:
+        active = active.in_("job_type", list(job_types))
+    active_resources = set()
     counts: dict[str, int] = {}
     for row in active.execute().data or []:
         device = row["device_uuid"]
+        if row.get("resource_id"):
+            active_resources.add((device, row.get("job_type"), row["resource_id"]))
         counts[device] = counts.get(device, 0) + 1
 
     pending = client.table(BACKGROUND_JOBS_TABLE).select("*").eq("status", "pending")
@@ -349,7 +362,8 @@ def claim_next_pending_jobs(
         due = _timestamp(row.get("next_run_at"))
         if not device or not row.get("id") or (due and due > now):
             continue
-        if counts.get(device, 0) >= max_concurrent_per_device:
+        key = (device, row.get("job_type"), row.get("resource_id"))
+        if key in active_resources or counts.get(device, 0) >= max_concurrent_per_device:
             continue
         attempt = int(row.get("attempt_count") or 0)
         query = client.table(BACKGROUND_JOBS_TABLE).update({
@@ -361,6 +375,8 @@ def claim_next_pending_jobs(
         updated = query.execute().data
         if updated:
             claimed.append(dict(updated[0]))
+            if row.get("resource_id"):
+                active_resources.add(key)
             counts[device] = counts.get(device, 0) + 1
             if len(claimed) >= limit:
                 break

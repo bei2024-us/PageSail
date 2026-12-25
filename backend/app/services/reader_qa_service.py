@@ -630,6 +630,7 @@ def _answer_chunks(
         return stream_text_completion(
             byok_config, system_prompt=context.system_prompt, user_prompt=context.user_prompt,
             max_tokens=context.max_tokens,
+            enable_thinking=settings.qwen_reader_qa_enable_thinking,
         )
     return _stream_answer(context.system_prompt, context.user_prompt, context.max_tokens)
 
