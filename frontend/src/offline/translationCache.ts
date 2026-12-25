@@ -18,6 +18,7 @@ type CachedDocTranslations = {
 type TranslationCacheStore = {
   version: number;
   docs: Record<string, CachedDocTranslations>;
+  pendingDeletes?: Record<string, number>;
 };
 
 export type LocalTranslationSearchHit = {
@@ -66,6 +67,10 @@ function readStore(storage: StorageLike | null, deviceKey: string): TranslationC
     return {
       version: typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 0,
       docs: parsed.docs as Record<string, CachedDocTranslations>,
+      pendingDeletes:
+        parsed.pendingDeletes && typeof parsed.pendingDeletes === 'object'
+          ? (parsed.pendingDeletes as Record<string, number>)
+          : undefined,
     };
   } catch {
     return EMPTY_STORE();
@@ -223,6 +228,54 @@ export function clearDocumentTranslationCache(
     delete store.docs[docId];
   }
   writeStore(storage, deviceKey, store);
+}
+
+const pendingDeleteKey = (docId: string, targetLang: TargetLang): string => `${docId}::${targetLang}`;
+
+export function markDocumentTranslationPendingDelete(
+  docId: string,
+  targetLang: TargetLang,
+  deviceUuid?: string,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!docId) return;
+  const deviceKey = resolveDeviceKey(deviceUuid);
+  const store = readStore(storage, deviceKey);
+  store.pendingDeletes = {
+    ...(store.pendingDeletes ?? {}),
+    [pendingDeleteKey(docId, targetLang)]: Date.now(),
+  };
+  writeStore(storage, deviceKey, store);
+}
+
+export function clearDocumentTranslationPendingDelete(
+  docId: string,
+  targetLang: TargetLang,
+  deviceUuid?: string,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  if (!docId) return;
+  const deviceKey = resolveDeviceKey(deviceUuid);
+  const store = readStore(storage, deviceKey);
+  const key = pendingDeleteKey(docId, targetLang);
+  if (!store.pendingDeletes || !(key in store.pendingDeletes)) return;
+  delete store.pendingDeletes[key];
+  if (Object.keys(store.pendingDeletes).length === 0) {
+    delete store.pendingDeletes;
+  }
+  writeStore(storage, deviceKey, store);
+}
+
+export function isDocumentTranslationPendingDelete(
+  docId: string,
+  targetLang: TargetLang,
+  deviceUuid?: string,
+  storage: StorageLike | null = getDefaultStorage(),
+): boolean {
+  if (!docId) return false;
+  const deviceKey = resolveDeviceKey(deviceUuid);
+  const store = readStore(storage, deviceKey);
+  return Boolean(store.pendingDeletes?.[pendingDeleteKey(docId, targetLang)]);
 }
 
 function buildExcerpt(text: string, query: string, maxLen = 220): string {

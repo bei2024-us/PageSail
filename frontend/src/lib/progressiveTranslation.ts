@@ -9,6 +9,8 @@ export type TranslatableBlock = {
   plainText?: string;
 };
 
+export const MAX_TRANSLATION_SEGMENT_CHARS = 8000;
+
 const MARKDOWN_IMAGE_RE = /^!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)$/;
 const LETTER_OR_CJK_RE = /[\p{L}]/u;
 
@@ -34,6 +36,97 @@ export function isSkippableTranslationBlock(text: string): boolean {
   return !LETTER_OR_CJK_RE.test(block);
 }
 
+function chooseSplitPoint(text: string, start: number, maxChars: number): number {
+  const hardEnd = Math.min(text.length, start + maxChars);
+  if (hardEnd >= text.length) return text.length;
+  const minSoft = start + Math.floor(maxChars * 0.5);
+
+  const candidates = [
+    text.lastIndexOf('\n\n', hardEnd),
+    text.lastIndexOf('\n', hardEnd),
+    text.lastIndexOf('。', hardEnd),
+    text.lastIndexOf('. ', hardEnd),
+    text.lastIndexOf(' ', hardEnd),
+  ];
+  for (const idx of candidates) {
+    if (idx >= minSoft) {
+      return text[idx] === '。' || text[idx] === '.' ? idx + 1 : idx;
+    }
+  }
+  return hardEnd;
+}
+
+/**
+ * Split oversized translatable blocks deterministically so no text is silently truncated
+ * before hitting the backend's 8000-char anchor limit.
+ */
+export function splitTranslationBlockSegments(
+  block: TranslatableBlock,
+  maxChars = MAX_TRANSLATION_SEGMENT_CHARS,
+): TranslationAnchorInput[] {
+  if (!block?.id) return [];
+  const text = (block.markdown || '').trim();
+  if (isSkippableTranslationBlock(text)) return [];
+  const safeMax = Math.max(100, Math.floor(maxChars));
+  if (text.length <= safeMax) {
+    return [{ anchor_id: block.id, text }];
+  }
+
+  const segments: TranslationAnchorInput[] = [];
+  let cursor = 0;
+  let partIdx = 0;
+  while (cursor < text.length) {
+    while (cursor < text.length && /\s/.test(text[cursor])) {
+      cursor += 1;
+    }
+    if (cursor >= text.length) break;
+    const end = chooseSplitPoint(text, cursor, safeMax);
+    const slice = text.slice(cursor, end).trim();
+    if (slice) {
+      segments.push({
+        anchor_id: `${block.id.slice(0, 112)}::part-${partIdx}`,
+        text: slice,
+      });
+      partIdx += 1;
+    }
+    cursor = Math.max(end, cursor + 1);
+  }
+  return segments;
+}
+
+/**
+ * Reassemble the complete translated text for a block.
+ * Returns null if any segment of a multi-part block is still missing so progress and UI
+ * never claim a truncated translation is complete.
+ */
+export function resolveBlockTranslationText(
+  block: TranslatableBlock,
+  translatedMap: Readonly<Record<string, TranslationItem | undefined>>,
+): string | null {
+  const segments = splitTranslationBlockSegments(block);
+  if (segments.length === 0) return null;
+  if (segments.length === 1) {
+    const item = translatedMap[segments[0].anchor_id];
+    if (item && !item.skipped && item.translated_text?.trim()) {
+      return item.translated_text;
+    }
+    return null;
+  }
+
+  const parts: string[] = [];
+  for (const segment of segments) {
+    const item = translatedMap[segment.anchor_id];
+    if (!item) return null;
+    if (item.skipped) {
+      parts.push(segment.text);
+      continue;
+    }
+    if (!item.translated_text?.trim()) return null;
+    parts.push(item.translated_text.trim());
+  }
+  return parts.length > 0 ? parts.join('\n\n') : null;
+}
+
 export function buildTranslationBatches(params: {
   blocks: TranslatableBlock[];
   activeIndex: number;
@@ -57,14 +150,13 @@ export function buildTranslationBatches(params: {
   const seen = new Set<string>();
   for (const idx of orderedIndices) {
     const block = blocks[idx];
-    if (!block?.id || seen.has(block.id) || cachedAnchorIds.has(block.id)) continue;
-    const text = (block.markdown || '').trim();
-    if (isSkippableTranslationBlock(text)) continue;
-    seen.add(block.id);
-    pending.push({
-      anchor_id: block.id,
-      text: text.slice(0, 8000),
-    });
+    if (!block?.id) continue;
+    const segments = splitTranslationBlockSegments(block);
+    for (const segment of segments) {
+      if (seen.has(segment.anchor_id) || cachedAnchorIds.has(segment.anchor_id)) continue;
+      seen.add(segment.anchor_id);
+      pending.push(segment);
+    }
   }
 
   const batches: TranslationAnchorInput[][] = [];
@@ -91,8 +183,7 @@ export function computeTranslationProgress(
       continue;
     }
     totalTranslatable += 1;
-    const item = translatedMap[block.id];
-    if (item && !item.skipped && item.translated_text?.trim()) {
+    if (resolveBlockTranslationText(block, translatedMap)) {
       translatedCount += 1;
     }
   }

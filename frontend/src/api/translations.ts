@@ -133,6 +133,9 @@ export async function deleteDocumentTranslations(
   );
 }
 
+export const MAX_TRANSLATION_SEARCH_QUERY_LENGTH = 500;
+export const MAX_TRANSLATION_SCOPE_DOC_IDS = 500;
+
 export async function searchCloudTranslations(params: {
   query: string;
   targetLang?: TargetLang;

@@ -3,12 +3,16 @@ import type { RagInlineHit, RagInlineRequest, RagInlineResponse, SourceOrigin } 
 import type { Filing } from './folders';
 import { fetchInlineRag } from '../api/rag';
 import {
+  MAX_TRANSLATION_SCOPE_DOC_IDS,
+  MAX_TRANSLATION_SEARCH_QUERY_LENGTH,
   TARGET_LANG_LABELS,
   searchCloudTranslations,
   type TargetLang,
   type TranslationSearchHit,
   type TranslationSearchResponse,
 } from '../api/translations';
+
+export const MAX_CLOUD_SCOPE_DOC_IDS = MAX_TRANSLATION_SCOPE_DOC_IDS;
 import {
   getTranslationCacheVersion,
   searchLocalTranslationCache,
@@ -1007,50 +1011,67 @@ export async function runShelfSemanticSearch(
   let legacyScopeUnsupported = false;
   let notice: string | null = null;
 
-  if (effectiveAllowCloud && canRunLocalRag && !signal?.aborted) {
-    const fetchCloud = deps?.fetchCloudRag ?? fetchInlineRag;
-    const fetchCloudTrans = deps?.searchCloudTranslations ?? searchCloudTranslations;
-    const [ragSettled, transSettled] = await Promise.allSettled([
-      fetchCloud(
-        {
-          current_text: trimmedQuery.slice(0, 4000),
-          top_k: Math.min(5, Math.max(1, topK)),
-          scope_doc_ids: scope.scopeDocIds ?? null,
-        },
-        { signal },
-      ),
-      fetchCloudTrans({
-        query: trimmedQuery,
-        scopeDocIds: scope.scopeDocIds,
-        limit: Math.min(20, Math.max(5, topK * 2)),
-        signal,
-      }),
-    ]);
+  const appendNotice = (msg: string) => {
+    notice = notice ? `${notice} ${msg}` : msg;
+  };
 
-    if (ragSettled.status === 'fulfilled') {
-      const compat = evaluateCloudScopeCompatibility(ragSettled.value, scope.scopeDocIds);
-      legacyScopeUnsupported = compat.legacyScopeUnsupported;
-      notice = compat.notice;
-      if (!compat.legacyScopeUnsupported) {
+  if (effectiveAllowCloud && canRunLocalRag && !signal?.aborted) {
+    if (scope.scopeDocIds && scope.scopeDocIds.length > MAX_CLOUD_SCOPE_DOC_IDS) {
+      notice = `当前文件夹资料超过 ${MAX_CLOUD_SCOPE_DOC_IDS} 篇，暂仅展示本机检索结果，建议缩小文件夹范围后再试。`;
+    } else {
+      const fetchCloud = deps?.fetchCloudRag ?? fetchInlineRag;
+      const fetchCloudTrans = deps?.searchCloudTranslations ?? searchCloudTranslations;
+      const canQueryCloudTrans = trimmedQuery.length <= MAX_TRANSLATION_SEARCH_QUERY_LENGTH;
+      const [ragSettled, transSettled] = await Promise.allSettled([
+        fetchCloud(
+          {
+            current_text: trimmedQuery.slice(0, 4000),
+            top_k: Math.min(5, Math.max(1, topK)),
+            scope_doc_ids: scope.scopeDocIds ?? null,
+          },
+          { signal },
+        ),
+        canQueryCloudTrans
+          ? fetchCloudTrans({
+              query: trimmedQuery,
+              scopeDocIds: scope.scopeDocIds,
+              limit: Math.min(20, Math.max(5, topK * 2)),
+              signal,
+            })
+          : Promise.resolve(null),
+      ]);
+
+      if (ragSettled.status === 'fulfilled') {
+        const compat = evaluateCloudScopeCompatibility(ragSettled.value, scope.scopeDocIds);
+        legacyScopeUnsupported = compat.legacyScopeUnsupported;
+        notice = compat.notice;
+        if (!compat.legacyScopeUnsupported) {
+          cloudQueried = true;
+          cloudHits = mapRagHitsToUnifiedHits(
+            compat.acceptedHits,
+            scopedDocsById,
+            'cloud',
+            allowedDocIds,
+          );
+        }
+      } else if (!signal?.aborted) {
+        notice = '云端语义检索暂不可用，当前仅展示本机结果。';
+      }
+
+      if (!canQueryCloudTrans) {
+        appendNotice(
+          `译文字面检索仅支持 ${MAX_TRANSLATION_SEARCH_QUERY_LENGTH} 字以内的查询，当前仅展示语义与本机结果。`,
+        );
+      } else if (transSettled.status === 'fulfilled' && transSettled.value) {
         cloudQueried = true;
-        cloudHits = mapRagHitsToUnifiedHits(
-          compat.acceptedHits,
+        cloudTranslationHits = mapCloudTranslationHitsToUnifiedHits(
+          transSettled.value.hits || [],
           scopedDocsById,
-          'cloud',
           allowedDocIds,
         );
+      } else if (transSettled.status === 'rejected' && !signal?.aborted && ragSettled.status === 'fulfilled') {
+        appendNotice('云端译文字面检索暂不可用，当前仅展示其他渠道结果。');
       }
-    } else if (!signal?.aborted) {
-      notice = '云端语义检索暂不可用，当前仅展示本机结果。';
-    }
-
-    if (transSettled.status === 'fulfilled') {
-      cloudQueried = true;
-      cloudTranslationHits = mapCloudTranslationHitsToUnifiedHits(
-        transSettled.value.hits || [],
-        scopedDocsById,
-        allowedDocIds,
-      );
     }
   }
 

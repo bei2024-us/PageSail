@@ -26,7 +26,7 @@ class InsightTreeGenerateResponse(BaseModel):
 
 class InsightTreeEvidenceRequest(BaseModel):
     label: str = Field(min_length=1, max_length=80)
-    doc_ids: list[str] = Field(default_factory=list, max_length=20)
+    doc_ids: list[str] = Field(default_factory=list, max_length=30)
 
 
 class InsightTreeEvidenceItem(BaseModel):
