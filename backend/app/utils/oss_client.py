@@ -97,9 +97,9 @@ def _bucket() -> oss2.Bucket:
         credentials = oss2.credentials.StaticCredentialsProvider(settings.oss_access_key_id,
             settings.oss_access_key_secret, settings.oss_security_token)
         return oss2.Bucket(oss2.ProviderAuthV4(credentials), _normalized_endpoint(),
-                           settings.oss_bucket, region=settings.oss_region)
+                           settings.oss_bucket, region=settings.oss_region, connect_timeout=5)
     auth = oss2.Auth(settings.oss_access_key_id, settings.oss_access_key_secret)
-    return oss2.Bucket(auth, _normalized_endpoint(), settings.oss_bucket)
+    return oss2.Bucket(auth, _normalized_endpoint(), settings.oss_bucket, connect_timeout=5)
 
 
 def sign_owned_document_image_url(

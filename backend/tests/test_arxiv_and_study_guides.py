@@ -1,6 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -65,7 +65,14 @@ def test_tex_and_fallback(monkeypatch):
     assert sources.fetch_academic_source_markdown(URL) is None
     fetch.side_effect = httpx.HTTPStatusError("404", request=httpx.Request("GET", URL), response=httpx.Response(404))
     assert sources.fetch_academic_source_markdown(URL) is None
-    monkeypatch.setattr(parser.httpx, "get", Mock(return_value=Mock(text="Jina")))
+    jina_response = MagicMock(status_code=200, headers={})
+    jina_response.encoding = "utf-8"
+    jina_response.iter_bytes.return_value = [b"Jina"]
+    jina_client = MagicMock()
+    jina_client.stream.return_value.__enter__.return_value = jina_response
+    client_factory = MagicMock()
+    client_factory.return_value.__enter__.return_value = jina_client
+    monkeypatch.setattr(parser.httpx, "Client", client_factory)
     assert parser.fetch_clean_markdown_with_source(URL) == ("Jina", "web")
     assert parser.fetch_clean_markdown(URL) == "Jina"
 

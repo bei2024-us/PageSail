@@ -19,12 +19,16 @@ from app.core.scoped_db import scoped_client
 from app.schemas.reader_qa import ReaderQaRequest
 from app.services.byok_llm_client import ByokUpstreamError
 from app.services.reader_qa_service import (
+    astream_reader_question_answer,
     build_reader_qa_context,
     stream_reader_question_answer,
 )
 
 router = APIRouter(prefix="/api/v1/reader", tags=["Reader QA"])
 _PING_INTERVAL = 8.0
+_DEFAULT_STREAM_READER_QA = stream_reader_question_answer
+_MAX_ANSWER_BYTES = 256 * 1024
+_MAX_STREAM_DURATION_SEC = 120.0
 
 
 def _assert_current_doc_exists(client, payload: ReaderQaRequest, device_uuid: str) -> None:
@@ -86,6 +90,9 @@ def reader_qa_stream(
         )
         q: queue.Queue[str | Exception | None] = queue.Queue(maxsize=16)
         cancelled = threading.Event()
+        sync_stream = None
+        started_at = asyncio.get_running_loop().time()
+        total_bytes = 0
 
         def send(item: str | Exception | None) -> bool:
             while not cancelled.is_set():
@@ -97,29 +104,108 @@ def reader_qa_stream(
             return False
 
         def produce() -> None:
+            nonlocal sync_stream
             try:
-                for delta in stream_reader_question_answer(context, byok_config=access.byok):
+                sync_stream = stream_reader_question_answer(
+                    context,
+                    byok_config=access.byok,
+                    max_bytes=_MAX_ANSWER_BYTES,
+                    max_duration_sec=_MAX_STREAM_DURATION_SEC,
+                )
+                for delta in sync_stream:
                     if not send(delta):
                         return
                 send(None)
             except Exception as exc:
                 send(exc)
+            finally:
+                close = getattr(sync_stream, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception:
+                        pass
+
+        def _timeout_error() -> Exception:
+            if access.byok is not None:
+                return ByokUpstreamError("byok_stream_timeout", "模型响应超时，请重试")
+            return TimeoutError("Reader QA stream timed out")
+
+        async def emit_default_stream() -> AsyncIterator[str]:
+            nonlocal total_bytes
+            aiter = astream_reader_question_answer(
+                context,
+                byok_config=access.byok,
+                max_bytes=_MAX_ANSWER_BYTES,
+                max_duration_sec=_MAX_STREAM_DURATION_SEC,
+            )
+            pending: asyncio.Task | None = None
+            try:
+                while True:
+                    if pending is None:
+                        pending = asyncio.create_task(aiter.__anext__())
+                    done, _ = await asyncio.wait({pending}, timeout=_PING_INTERVAL)
+                    if not done:
+                        if await request.is_disconnected():
+                            return
+                        if asyncio.get_running_loop().time() - started_at > _MAX_STREAM_DURATION_SEC:
+                            raise _timeout_error()
+                        yield ": ping\n\n"
+                        continue
+                    try:
+                        item = pending.result()
+                    except StopAsyncIteration:
+                        break
+                    pending = None
+                    total_bytes += len(item.encode("utf-8"))
+                    if total_bytes > _MAX_ANSWER_BYTES:
+                        if access.byok is not None:
+                            raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+                        raise ValueError("response_too_large")
+                    answer_parts.append(item)
+                    yield _sse_event("delta", {"content": item})
+                yield _sse_event("done", {"answer": "".join(answer_parts)})
+            finally:
+                if pending is not None:
+                    if not pending.done():
+                        pending.cancel()
+                    try:
+                        await pending
+                    except (asyncio.CancelledError, StopAsyncIteration, Exception):
+                        pass
+                try:
+                    await aiter.aclose()
+                except Exception:
+                    pass
 
         try:
-            threading.Thread(target=produce, daemon=True).start()
-            while True:
-                try:
-                    item = await asyncio.to_thread(q.get, timeout=_PING_INTERVAL)
-                except queue.Empty:
-                    yield ": ping\n\n"
-                    continue
-                if item is None:
-                    break
-                if isinstance(item, Exception):
-                    raise item
-                answer_parts.append(item)
-                yield _sse_event("delta", {"content": item})
-            yield _sse_event("done", {"answer": "".join(answer_parts)})
+            if stream_reader_question_answer is _DEFAULT_STREAM_READER_QA:
+                async for event in emit_default_stream():
+                    yield event
+            else:
+                threading.Thread(target=produce, daemon=True).start()
+                while True:
+                    try:
+                        item = await asyncio.to_thread(q.get, timeout=_PING_INTERVAL)
+                    except queue.Empty:
+                        if await request.is_disconnected():
+                            return
+                        if asyncio.get_running_loop().time() - started_at > _MAX_STREAM_DURATION_SEC:
+                            raise _timeout_error()
+                        yield ": ping\n\n"
+                        continue
+                    if item is None:
+                        break
+                    if isinstance(item, Exception):
+                        raise item
+                    total_bytes += len(item.encode("utf-8"))
+                    if total_bytes > _MAX_ANSWER_BYTES:
+                        if access.byok is not None:
+                            raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+                        raise ValueError("response_too_large")
+                    answer_parts.append(item)
+                    yield _sse_event("delta", {"content": item})
+                yield _sse_event("done", {"answer": "".join(answer_parts)})
         except Exception as exc:
             if access.byok is None:
                 error = sse_error_payload(exc, label="Reader QA stream failed")

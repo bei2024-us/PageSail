@@ -19,6 +19,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from openai import OpenAI
 
 from app.core.config import settings
+from app.core.http_timeouts import remaining_timeout, upstream_timeout
 from app.utils.chroma_client import get_or_create_collection
 
 
@@ -436,7 +437,7 @@ def _qwen_embedding_retry_delay(attempt_index: int) -> float:
 
 def _create_qwen_embedding_client() -> tuple[OpenAI, httpx.Client]:
     http_client = httpx.Client(
-        timeout=_qwen_embedding_timeout_sec(),
+        timeout=upstream_timeout(_qwen_embedding_timeout_sec()),
         trust_env=settings.ai_trust_env_proxy,
     )
     client = OpenAI(
@@ -463,9 +464,13 @@ def _embed_qwen_batch_with_retry(
         kwargs["dimensions"] = settings.qwen_embedding_dimension
 
     max_attempts = _qwen_embedding_max_attempts()
+    deadline = time.monotonic() + min(_qwen_embedding_timeout_sec() * 2.0, 180.0)
     for attempt_index in range(max_attempts):
+        timeout = remaining_timeout(deadline, _qwen_embedding_timeout_sec())
+        if timeout is None:
+            raise TimeoutError("Qwen embedding retry deadline exhausted")
         try:
-            response = client.embeddings.create(**kwargs)
+            response = client.embeddings.create(**kwargs, timeout=timeout)
             embeddings = [list(item.embedding) for item in response.data]
             if len(embeddings) != len(batch):
                 raise RuntimeError(
@@ -476,6 +481,10 @@ def _embed_qwen_batch_with_retry(
             if attempt_index >= max_attempts - 1 or not _is_retryable_embedding_error(exc):
                 raise
             delay = _qwen_embedding_retry_delay(attempt_index)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Qwen embedding retry deadline exhausted") from exc
+            delay = min(delay, remaining)
             logger.warning(
                 "Qwen embedding batch retry: start=%s size=%s total=%s attempt=%s/%s delay=%.1fs error=%s",
                 batch_start,

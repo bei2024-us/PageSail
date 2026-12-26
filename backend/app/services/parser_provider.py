@@ -1,6 +1,7 @@
 """Provider-neutral document parsing and configuration-based routing."""
 
 from dataclasses import asdict, dataclass, field
+import inspect
 from pathlib import Path
 from typing import Protocol
 
@@ -53,8 +54,20 @@ class MinerUParserProvider:
     def is_available(self) -> bool:
         return bool(settings.mineru_api_key.strip())
 
-    def parse(self, source: str | Path, *, data_id: str | None = None, parse_fn=None) -> ParsedDocumentResult:
-        task = (parse_fn or mineru_parser_service.parse_document)(source, data_id=data_id)
+    def parse(
+        self, source: str | Path, *, data_id: str | None = None, parse_fn=None,
+        keep_zip: bool = False,
+    ) -> ParsedDocumentResult:
+        selected_parse_fn = parse_fn or mineru_parser_service.parse_document
+        kwargs = {"data_id": data_id}
+        if keep_zip:
+            try:
+                accepts_keep_zip = "keep_zip" in inspect.signature(selected_parse_fn).parameters
+            except (TypeError, ValueError):
+                accepts_keep_zip = False
+            if accepts_keep_zip:
+                kwargs["keep_zip"] = True
+        task = selected_parse_fn(source, **kwargs)
         result = ParsedDocumentResult(self.name, self.name, None, task.markdown, [],
                                       provider_task_id=task.task_id, provider_batch_id=task.batch_id,
                                       raw_task_result=task)
@@ -91,12 +104,12 @@ def resolve_parser_provider(
 
 def parse_with_provider(
     source: str | Path, *, preferred: str | None = None, is_scanned_or_image: bool = False,
-    data_id: str | None = None, mineru_parse_fn=None,
+    data_id: str | None = None, mineru_parse_fn=None, keep_zip: bool = False,
 ) -> ParsedDocumentResult:
     requested = (settings.document_parser_provider if preferred is None else preferred).strip().lower()
     provider, reason = resolve_parser_provider(requested, is_scanned_or_image=is_scanned_or_image)
     if isinstance(provider, MinerUParserProvider):
-        result = provider.parse(source, data_id=data_id, parse_fn=mineru_parse_fn)
+        result = provider.parse(source, data_id=data_id, parse_fn=mineru_parse_fn, keep_zip=keep_zip)
     else:
         result = provider.parse(source, data_id=data_id)
     result.requested_provider = requested

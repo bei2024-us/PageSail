@@ -1,13 +1,16 @@
 """Mind sync APIs for Quest 3.4."""
 
 import logging
+import functools
 import re
+import anyio
 from collections import Counter
 from uuid import UUID
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
+from app.core.background_executor import schedule_background_task
 from app.core.db import get_supabase_client
 from app.core.config import settings
 from app.utils.oss_client import playback_url
@@ -28,6 +31,7 @@ from app.schemas.mind_sync import (
 from app.services.background_job_service import (
     claim_stale_background_jobs_for_replay,
     create_background_job,
+    has_active_fresh_background_job,
     is_stale_resource,
     mark_background_job_failed,
     mark_background_job_processing,
@@ -41,6 +45,14 @@ from app.utils.oss_client import delete_file_by_public_url
 
 router = APIRouter(prefix="/api/v1/mind-sync", tags=["Mind Sync"])
 logger = logging.getLogger(__name__)
+
+
+def _offload_sync_route(fn):
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+
+    return wrapper
 
 _CN_STOPWORDS = {
     "我们",
@@ -205,7 +217,7 @@ def _recover_stale_mind_sync_jobs(
                 )
                 continue
 
-            background_tasks.add_task(
+            schedule_background_task(background_tasks,
                 _generate_audio_and_update_archive,
                 archive_id,
                 device_uuid,
@@ -248,7 +260,17 @@ def _reap_stale_pending(
         )
         for row in stale_rows:
             archive_id = str(row.get("id") or "").strip()
-            if archive_id in recovered or not is_stale_resource(row, cutoff):
+            if (
+                archive_id in recovered
+                or not is_stale_resource(row, cutoff)
+                or has_active_fresh_background_job(
+                    client=client,
+                    device_uuid=device_uuid,
+                    job_type=_BACKGROUND_JOB_MIND_SYNC,
+                    resource_id=archive_id,
+                    cutoff=cutoff,
+                )
+            ):
                 continue
             update = (
                 client.table("mind_sync_archives")
@@ -693,7 +715,7 @@ def _create_mind_sync_archive(
             "speech_rate": speech_rate,
         },
     )
-    background_tasks.add_task(
+    schedule_background_task(background_tasks,
         _generate_audio_and_update_archive,
         str(created["id"]),
         device_uuid,
@@ -707,7 +729,8 @@ def _create_mind_sync_archive(
 
 
 @router.post("/trigger", response_model=MindSyncTriggerResponse, status_code=201, dependencies=[Depends(enforce_paid_rate_limit)])
-async def trigger_mind_sync(
+@_offload_sync_route
+def trigger_mind_sync(
     payload: MindSyncTriggerRequest,
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
@@ -752,7 +775,8 @@ async def trigger_mind_sync(
     response_model=MindSyncAutoTriggerResponse,
     dependencies=[Depends(enforce_paid_rate_limit)],
 )
-async def auto_trigger_mind_sync_if_needed(
+@_offload_sync_route
+def auto_trigger_mind_sync_if_needed(
     payload: MindSyncAutoTriggerRequest,
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
@@ -870,7 +894,8 @@ async def auto_trigger_mind_sync_if_needed(
 
 
 @router.get("/latest", response_model=MindSyncLatestResponse)
-async def get_latest_mind_sync(
+@_offload_sync_route
+def get_latest_mind_sync(
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
 ) -> MindSyncLatestResponse:
@@ -897,7 +922,8 @@ async def get_latest_mind_sync(
 
 
 @router.get("/archives", response_model=list[MindSyncLatestResponse])
-async def list_mind_sync_archives(
+@_offload_sync_route
+def list_mind_sync_archives(
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
     limit: int = Query(default=20, ge=1, le=100),
@@ -922,7 +948,8 @@ async def list_mind_sync_archives(
 
 
 @router.delete("/{archive_id}", response_model=MindSyncDeleteResponse)
-async def delete_mind_sync_archive(
+@_offload_sync_route
+def delete_mind_sync_archive(
     archive_id: UUID,
     device_uuid: str = Depends(get_device_uuid),
 ) -> MindSyncDeleteResponse:
@@ -975,7 +1002,8 @@ async def delete_mind_sync_archive(
 
 
 @router.post("/{archive_id}/retry", response_model=MindSyncTriggerResponse, dependencies=[Depends(enforce_paid_rate_limit)])
-async def retry_mind_sync_archive(
+@_offload_sync_route
+def retry_mind_sync_archive(
     archive_id: UUID,
     background_tasks: BackgroundTasks,
     payload: MindSyncTriggerRequest | None = None,
@@ -1036,7 +1064,7 @@ async def retry_mind_sync_archive(
                 "speech_rate": payload.speech_rate if payload else None,
             },
         )
-        background_tasks.add_task(
+        schedule_background_task(background_tasks,
             _generate_audio_and_update_archive,
             str(archive_id),
             device_uuid,
@@ -1054,7 +1082,8 @@ async def retry_mind_sync_archive(
 
 
 @router.put("/{archive_id}/progress", response_model=MindSyncProgressUpdateResponse)
-async def update_mind_sync_progress(
+@_offload_sync_route
+def update_mind_sync_progress(
     archive_id: UUID,
     payload: MindSyncProgressUpdateRequest,
     device_uuid: str = Depends(get_device_uuid),

@@ -57,6 +57,7 @@ def client(monkeypatch):
 @pytest.fixture
 def upstream(client, monkeypatch):
     real_client = httpx.Client
+    real_async_client = httpx.AsyncClient
     handler = Mock()
     validator = Mock()
     monkeypatch.setattr(byok, "validate_public_http_url", validator)
@@ -67,6 +68,11 @@ def upstream(client, monkeypatch):
         return real_client(transport=httpx.MockTransport(handler), **kwargs)
 
     monkeypatch.setattr(httpx, "Client", create)
+    class MockAsyncClient(real_async_client):
+        def __init__(self, **kwargs):
+            super().__init__(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", MockAsyncClient)
     return handler
 
 
@@ -251,6 +257,7 @@ def test_quota_and_status(client, upstream, monkeypatch):
     assert events(client.post(STREAM, headers=HEADERS, json=PAYLOAD))[0][1]["byok_used"]
     status("quota", 2, 2)
     monkeypatch.setattr(settings, "qwen_api_key", "platform")
+    upstream.side_effect = lambda request: sse(delta(CHAT, "platform"), "[DONE]")
     for left in (1, 0):
         meta, _, done = events(client.post(STREAM, json=PAYLOAD))
         assert meta[1]["free_quota_remaining"] == left and not meta[1]["byok_used"]
@@ -259,6 +266,7 @@ def test_quota_and_status(client, upstream, monkeypatch):
     rejected = client.post(STREAM, json=PAYLOAD)
     assert rejected.status_code == 429 and int(rejected.headers["Retry-After"]) > 0
     assert rejected.json()["detail"]["code"] == "free_quota_exceeded"
+    upstream.side_effect = lambda request: sse(delta(CHAT, "OK"), "[DONE]")
     assert events(client.post(STREAM, headers=HEADERS, json=PAYLOAD))[-1][1]["answer"] == "OK"
     status("quota", 2, 0)
     monkeypatch.setattr(settings, "byok_platform_free_daily_quota", -1)

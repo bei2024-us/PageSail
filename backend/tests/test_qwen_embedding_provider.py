@@ -35,11 +35,12 @@ class QwenEmbeddingProviderTest(unittest.TestCase):
             http_client=mock_http_client,
             max_retries=0,
         )
-        mock_openai_client.embeddings.create.assert_called_once_with(
-            model="text-embedding-v4",
-            input=["第一段", "第二段"],
-            dimensions=2048,
-        )
+        mock_openai_client.embeddings.create.assert_called_once()
+        create_kwargs = mock_openai_client.embeddings.create.call_args.kwargs
+        self.assertEqual(create_kwargs["model"], "text-embedding-v4")
+        self.assertEqual(create_kwargs["input"], ["第一段", "第二段"])
+        self.assertEqual(create_kwargs["dimensions"], 2048)
+        self.assertEqual(create_kwargs["timeout"].connect, 3.0)
         mock_http_client.close.assert_called_once()
 
     def test_embed_texts_batches_qwen_requests_by_provider_limit(self):

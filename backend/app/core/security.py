@@ -6,14 +6,18 @@ import hashlib
 import hmac
 import ipaddress
 import logging
+import functools
 import re
 import socket
+import anyio
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import HTTPException, UploadFile
+
+from app.core.http_timeouts import upstream_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +183,35 @@ def validate_redirect_url(
     )
 
 
+async def async_validate_public_http_url(
+    raw_url: str,
+    *,
+    allowed_hosts: set[str] | None = None,
+    allow_http: bool = True,
+) -> str:
+    return await anyio.to_thread.run_sync(
+        functools.partial(
+            validate_public_http_url,
+            raw_url, allowed_hosts=allowed_hosts, allow_http=allow_http,
+        ),
+    )
+
+
+async def async_validate_redirect_url(
+    current_url: str,
+    location: str | None,
+    *,
+    allowed_hosts: set[str] | None = None,
+    allow_http: bool = True,
+) -> str:
+    return await anyio.to_thread.run_sync(
+        functools.partial(
+            validate_redirect_url,
+            current_url, location, allowed_hosts=allowed_hosts, allow_http=allow_http,
+        ),
+    )
+
+
 def _assert_response_size(headers: httpx.Headers, *, max_bytes: int) -> None:
     content_length = headers.get("content-length")
     if not content_length:
@@ -204,7 +237,7 @@ def fetch_public_text(
     last_response: httpx.Response | None = None
 
     with httpx.Client(
-        timeout=timeout or httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0),
+        timeout=timeout or upstream_timeout(60.0),
         follow_redirects=False,
         trust_env=False,
     ) as client:
@@ -244,19 +277,20 @@ async def open_public_stream(
     allowed_hosts: set[str] | None = None,
     timeout: httpx.Timeout | None = None,
 ) -> AsyncPublicStream:
-    current_url = validate_public_http_url(url, allowed_hosts=allowed_hosts)
+    current_url = await async_validate_public_http_url(url, allowed_hosts=allowed_hosts)
     client = httpx.AsyncClient(
-        timeout=timeout or httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0),
+        timeout=timeout or upstream_timeout(90.0),
         follow_redirects=False,
         trust_env=False,
     )
+    response: httpx.Response | None = None
     try:
         for _ in range(_MAX_REDIRECTS + 1):
             request = client.build_request("GET", current_url, headers=headers or {})
             response = await client.send(request, stream=True)
             if response.is_redirect:
                 try:
-                    current_url = validate_redirect_url(
+                    current_url = await async_validate_redirect_url(
                         current_url,
                         response.headers.get("location"),
                         allowed_hosts=allowed_hosts,
@@ -266,8 +300,17 @@ async def open_public_stream(
                 continue
             return AsyncPublicStream(client=client, response=response, final_url=current_url)
         raise HTTPException(status_code=400, detail="Too many redirects")
-    except Exception:
-        await client.aclose()
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            if response is not None:
+                try:
+                    await response.aclose()
+                except (Exception, BaseException):
+                    pass
+            try:
+                await client.aclose()
+            except (Exception, BaseException):
+                pass
         raise
 
 
@@ -283,8 +326,14 @@ async def iter_limited_stream(stream: AsyncPublicStream, *, max_bytes: int):
                 break
             yield chunk
     finally:
-        await stream.response.aclose()
-        await stream.client.aclose()
+        with anyio.CancelScope(shield=True):
+            try:
+                await stream.response.aclose()
+            finally:
+                try:
+                    await stream.client.aclose()
+                except (Exception, BaseException):
+                    pass
 
 
 async def read_upload_to_temp(
@@ -311,7 +360,7 @@ async def read_upload_to_temp(
                 if len(head) < 512:
                     head.extend(chunk[: 512 - len(head)])
                 tmp_file.write(chunk)
-    except Exception:
+    except BaseException:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
         raise

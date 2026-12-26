@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from collections.abc import Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
+import asyncio
 import logging
 import re
+import time
 from uuid import UUID
 
 from app.core.byok import ByokLlmConfig
 from app.core.config import settings
+from app.core.http_timeouts import upstream_timeout
 from app.core.db import get_supabase_client
 from app.core.scoped_db import scoped_client
 from app.services.memory_rag_service import (
     authorized_memory_ids_for_metadatas, get_authorized_handwritten_card_ids,
     is_handwritten_card_metadata_authorized, is_memory_metadata_authorized,
 )
-from app.services.byok_llm_client import stream_text_completion
+from app.services.byok_llm_client import astream_text_completion, stream_text_completion
 from app.schemas.reader_qa import (
     RagHitSource, ReaderQaRequest, ReaderQaScope, ReaderQaSource, ResolvedReaderQaTier,
 )
@@ -520,7 +523,7 @@ def _get_qa_openai_client():
         _qa_openai_client = OpenAI(
             api_key=settings.qwen_api_key,
             base_url=settings.qwen_compatible_base_url,
-            http_client=httpx.Client(timeout=45.0, trust_env=settings.ai_trust_env_proxy),
+            http_client=httpx.Client(timeout=upstream_timeout(45.0), trust_env=settings.ai_trust_env_proxy),
             max_retries=0,
         )
     return _qa_openai_client
@@ -535,7 +538,7 @@ def _stream_answer(system_prompt: str, user_prompt: str, max_tokens: int) -> Ite
         model=settings.qwen_text_model,
         temperature=0.25,
         max_tokens=max_tokens,
-        timeout=30.0,
+        timeout=upstream_timeout(30.0),
         stream=True,
         extra_body={"enable_thinking": settings.qwen_reader_qa_enable_thinking},
         messages=[
@@ -543,13 +546,18 @@ def _stream_answer(system_prompt: str, user_prompt: str, max_tokens: int) -> Ite
             {"role": "user", "content": user_prompt},
         ],
     )
-    for chunk in stream:
-        if not chunk.choices:
-            continue
-        delta = chunk.choices[0].delta
-        content = getattr(delta, "content", None)
-        if content:
-            yield content
+    try:
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            content = getattr(delta, "content", None)
+            if content:
+                yield content
+    finally:
+        close = getattr(stream, "close", None)
+        if close is not None:
+            close()
 
 
 def build_reader_qa_context(*, client, device_uuid: str, payload: ReaderQaRequest) -> ReaderQaContext:
@@ -688,5 +696,99 @@ def answer_reader_qa(
 
 def stream_reader_question_answer(
     context: ReaderQaContext, *, byok_config: ByokLlmConfig | None = None,
+    max_bytes: int = 256 * 1024, max_duration_sec: float = 120.0,
 ) -> Iterator[str]:
-    return _clean_answer_chunks(_answer_chunks(context, byok_config=byok_config))
+    started_at = time.monotonic()
+    total_bytes = 0
+    for delta in _clean_answer_chunks(_answer_chunks(context, byok_config=byok_config)):
+        total_bytes += len(delta.encode("utf-8"))
+        if time.monotonic() - started_at > max_duration_sec:
+            raise TimeoutError("Reader QA response timed out")
+        if total_bytes > max_bytes:
+            raise ValueError("response_too_large")
+        yield delta
+
+
+async def astream_reader_question_answer(
+    context: ReaderQaContext, *, byok_config: ByokLlmConfig | None = None,
+    max_bytes: int = 256 * 1024, max_duration_sec: float = 120.0,
+) -> AsyncIterator[str]:
+    started_at = time.monotonic()
+    total_bytes = 0
+    if byok_config is not None:
+        source = astream_text_completion(
+            byok_config,
+            system_prompt=context.system_prompt,
+            user_prompt=context.user_prompt,
+            max_tokens=context.max_tokens,
+            enable_thinking=settings.qwen_reader_qa_enable_thinking,
+            max_bytes=max_bytes,
+            max_duration_sec=max_duration_sec,
+        )
+        async for delta in source:
+            total_bytes += len(delta.encode("utf-8"))
+            if time.monotonic() - started_at > max_duration_sec:
+                raise TimeoutError("Reader QA response timed out")
+            if total_bytes > max_bytes:
+                raise ValueError("response_too_large")
+            yield delta
+        return
+
+    if not settings.qwen_api_key:
+        deltas = await asyncio.to_thread(
+            lambda: list(_clean_answer_chunks(
+                _stream_answer(context.system_prompt, context.user_prompt, context.max_tokens)
+            ))
+        )
+        for delta in deltas:
+            total_bytes += len(delta.encode("utf-8"))
+            if time.monotonic() - started_at > max_duration_sec:
+                raise TimeoutError("Reader QA response timed out")
+            if total_bytes > max_bytes:
+                raise ValueError("response_too_large")
+            yield delta
+        return
+
+    import httpx
+    from openai import AsyncOpenAI
+
+    async with httpx.AsyncClient(
+        timeout=upstream_timeout(45.0), trust_env=settings.ai_trust_env_proxy,
+    ) as http_client:
+        client = AsyncOpenAI(
+            api_key=settings.qwen_api_key,
+            base_url=settings.qwen_compatible_base_url,
+            http_client=http_client,
+            max_retries=0,
+        )
+        stream = await client.chat.completions.create(
+            model=settings.qwen_text_model,
+            temperature=0.25,
+            max_tokens=context.max_tokens,
+            timeout=upstream_timeout(30.0),
+            stream=True,
+            extra_body={"enable_thinking": settings.qwen_reader_qa_enable_thinking},
+            messages=[
+                {"role": "system", "content": context.system_prompt},
+                {"role": "user", "content": context.user_prompt},
+            ],
+        )
+        try:
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                content = getattr(chunk.choices[0].delta, "content", None)
+                if not content:
+                    continue
+                total_bytes += len(content.encode("utf-8"))
+                if time.monotonic() - started_at > max_duration_sec:
+                    raise TimeoutError("Reader QA response timed out")
+                if total_bytes > max_bytes:
+                    raise ValueError("response_too_large")
+                yield content
+        finally:
+            close = getattr(stream, "close", None)
+            if close is not None:
+                result = close()
+                if asyncio.iscoroutine(result):
+                    await result

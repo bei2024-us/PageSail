@@ -7,6 +7,7 @@ import httpx
 from supabase import Client, ClientOptions, create_client
 
 from app.core.config import settings
+from app.core.http_timeouts import upstream_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 def get_supabase_client() -> Client:
     """Create and cache a Supabase client singleton."""
     http_client = httpx.Client(
-        timeout=120.0,
+        timeout=upstream_timeout(60.0),
         trust_env=settings.ai_trust_env_proxy,
     )
     options = ClientOptions(httpx_client=http_client)
@@ -26,13 +27,23 @@ def get_supabase_client() -> Client:
     )
 
 
-def check_db_connection() -> bool:
+def check_db_connection(timeout_sec: float = 3.0) -> bool:
     """Validate DB connectivity through Supabase PostgREST."""
+    if not settings.supabase_url or not settings.supabase_service_key:
+        return False
+    probe_http = httpx.Client(
+        timeout=upstream_timeout(timeout_sec, connect=min(float(timeout_sec), 2.0)),
+        trust_env=settings.ai_trust_env_proxy,
+    )
     try:
-        client = get_supabase_client()
+        client = create_client(
+            settings.supabase_url,
+            settings.supabase_service_key,
+            options=ClientOptions(httpx_client=probe_http),
+        )
         # Probe a non-existing table under public schema.
         # A 42P01-style response still proves credentials/network are valid.
-        client.table("_healthcheck_probe_table_").select("*").limit(1).execute()
+        client.table("_healthcheck_probe_table_").select("*").limit(1).retry(False).execute()
         return True
     except Exception as exc:  # pragma: no cover - defensive health check
         error_text = str(exc).lower()
@@ -47,3 +58,5 @@ def check_db_connection() -> bool:
             return True
         logger.exception("Failed to connect Supabase: %s", exc)
         return False
+    finally:
+        probe_http.close()

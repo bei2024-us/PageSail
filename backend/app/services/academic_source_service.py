@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.core.config import settings
+from app.core.http_timeouts import upstream_timeout
 from app.core.security import fetch_public_text, parse_allowed_hosts
 
 
@@ -151,7 +152,7 @@ def fetch_academic_source_markdown(url: str) -> tuple[str, str] | None:
         text = fetch_public_text(
             match.fetch_url, max_bytes=settings.link_import_max_response_bytes,
             allowed_hosts=parse_allowed_hosts(settings.outbound_http_allowed_hosts),
-            timeout=httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0),
+            timeout=upstream_timeout(30.0),
         )
         if match.source_kind == "arxiv_html":
             text = parse_arxiv_html_to_markdown(text)

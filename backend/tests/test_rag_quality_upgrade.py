@@ -1,5 +1,6 @@
 import unittest
 import uuid
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -282,6 +283,16 @@ class RagQualityUpgradeTest(unittest.TestCase):
 
     def test_rerank_texts_calls_qwen_rerank_endpoint(self):
         mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.headers = {}
+        mock_response.iter_bytes.return_value = [
+            json.dumps({
+                "results": [
+                    {"index": 1, "relevance_score": 0.91},
+                    {"index": 0, "relevance_score": 0.42},
+                ]
+            }).encode()
+        ]
         mock_response.json.return_value = {
             "results": [
                 {"index": 1, "relevance_score": 0.91},
@@ -290,7 +301,7 @@ class RagQualityUpgradeTest(unittest.TestCase):
         }
         mock_client = MagicMock()
         mock_client.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
+        mock_client.stream.return_value.__enter__.return_value = mock_response
 
         with (
             patch.object(rerank_service.settings, "qwen_api_key", "test-key"),
@@ -307,8 +318,13 @@ class RagQualityUpgradeTest(unittest.TestCase):
             )
 
         self.assertEqual([(item.index, item.score) for item in results], [(1, 0.91), (0, 0.42)])
-        mock_httpx_client.assert_called_once_with(timeout=20.0, trust_env=False)
-        mock_client.post.assert_called_once_with(
+        mock_httpx_client.assert_called_once()
+        self.assertEqual(mock_httpx_client.call_args.kwargs["trust_env"], False)
+        timeout = mock_httpx_client.call_args.kwargs["timeout"]
+        self.assertEqual(timeout.connect, 3.0)
+        self.assertEqual(timeout.read, 20.0)
+        mock_client.stream.assert_called_once_with(
+            "POST",
             "https://example.test/reranks",
             headers={
                 "Authorization": "Bearer test-key",

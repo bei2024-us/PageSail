@@ -153,6 +153,9 @@ def claim_stale_background_jobs_for_replay(
         )
         claimed: list[dict[str, Any]] = []
         for row in result.data or []:
+            heartbeat = _timestamp(row.get("heartbeat_at"))
+            if heartbeat is not None and heartbeat >= datetime.fromisoformat(cutoff):
+                continue
             job_id = str(row.get("id") or "").strip()
             if not job_id:
                 continue
@@ -296,23 +299,40 @@ def mark_stale_background_jobs_failed(
     now = _now_iso()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)).isoformat()
     try:
-        (
+        rows = (
             client.table(BACKGROUND_JOBS_TABLE)
-            .update(
-                {
-                    "status": "failed",
-                    "error_code": error_code,
-                    "error_message": error_message,
-                    "updated_at": now,
-                    "completed_at": now,
-                }
-            )
+            .select("id, heartbeat_at")
             .eq("device_uuid", device_uuid)
             .eq("job_type", job_type)
             .in_("status", ["pending", "processing"])
             .lt("updated_at", cutoff)
             .execute()
+            .data
+            or []
         )
+        cutoff_dt = datetime.fromisoformat(cutoff)
+        for row in rows:
+            heartbeat = _timestamp(row.get("heartbeat_at"))
+            if heartbeat is not None and heartbeat >= cutoff_dt:
+                continue
+            (
+                client.table(BACKGROUND_JOBS_TABLE)
+                .update(
+                    {
+                        "status": "failed",
+                        "error_code": error_code,
+                        "error_message": error_message,
+                        "updated_at": now,
+                        "completed_at": now,
+                    }
+                )
+                .eq("id", row.get("id"))
+                .eq("device_uuid", device_uuid)
+                .eq("job_type", job_type)
+                .in_("status", ["pending", "processing"])
+                .lt("updated_at", cutoff)
+                .execute()
+            )
     except Exception as exc:
         logger.warning("Background stale job reap skipped: job_type=%s error=%s", job_type, exc)
 
@@ -320,9 +340,42 @@ def mark_stale_background_jobs_failed(
 def _timestamp(value: Any) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(str(value))
-    except ValueError:
+    except (TypeError, ValueError):
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def has_active_fresh_background_job(
+    *,
+    client,
+    device_uuid: str,
+    job_type: str,
+    resource_id: str,
+    cutoff: datetime,
+) -> bool:
+    try:
+        rows = (
+            client.table(BACKGROUND_JOBS_TABLE)
+            .select("heartbeat_at, updated_at, created_at")
+            .eq("device_uuid", device_uuid)
+            .eq("job_type", job_type)
+            .eq("resource_id", resource_id)
+            .in_("status", ["pending", "processing"])
+            .execute()
+            .data
+            or []
+        )
+    except Exception:
+        return False
+    for row in rows:
+        activity = (
+            _timestamp(row.get("heartbeat_at"))
+            or _timestamp(row.get("updated_at"))
+            or _timestamp(row.get("created_at"))
+        )
+        if activity is not None and activity >= cutoff:
+            return True
+    return False
 
 
 def is_stale_resource(row: dict[str, Any], cutoff: datetime) -> bool:

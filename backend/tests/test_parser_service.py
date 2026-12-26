@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.services import parser_service
 
@@ -51,20 +51,19 @@ class ParserServiceTest(unittest.TestCase):
 
         with (
             patch.object(parser_service.settings, "jina_api_key", ""),
-            patch.object(
-                parser_service.httpx,
-                "get",
-                side_effect=parser_service.httpx.TimeoutException("jina timeout"),
-            ) as mock_get,
+            patch.object(parser_service.httpx, "Client") as mock_client_factory,
             patch.object(parser_service, "fetch_public_text", return_value=direct_text) as mock_fetch_public_text,
         ):
+            mock_client = MagicMock()
+            mock_client_factory.return_value.__enter__.return_value = mock_client
+            mock_client.stream.side_effect = parser_service.httpx.TimeoutException("jina timeout")
             markdown = parser_service.fetch_clean_markdown("https://example.com/article")
 
         self.assertIn("# 直连页面", markdown)
         self.assertIn("# 真实网页标题", markdown)
         self.assertIn("Jina Reader 失败后可以走标准库 HTML 解析 fallback", markdown)
-        self.assertEqual(mock_get.call_count, 1)
-        self.assertIn("https://r.jina.ai/http://https://example.com/article", mock_get.call_args_list[0].args[0])
+        mock_client.stream.assert_called_once()
+        self.assertIn("https://r.jina.ai/http://https://example.com/article", mock_client.stream.call_args.args[1])
         mock_fetch_public_text.assert_called_once()
         self.assertEqual(mock_fetch_public_text.call_args.args[0], "https://example.com/article")
 

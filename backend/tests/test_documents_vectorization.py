@@ -209,6 +209,10 @@ class _FakeDocumentTable:
     def neq(self, _key, _value):
         return self
 
+    def in_(self, key, values):
+        self.filters[key] = set(values)
+        return self
+
     def limit(self, count):
         self.limit_count = count
         return self
@@ -218,7 +222,10 @@ class _FakeDocumentTable:
             rows = [
                 row
                 for row in self.rows
-                if all(str(row.get(key)) == str(value) for key, value in self.filters.items())
+                if all(
+                    (row.get(key) in value if isinstance(value, set) else str(row.get(key)) == str(value))
+                    for key, value in self.filters.items()
+                )
             ]
             if self.limit_count is not None:
                 rows = rows[: self.limit_count]

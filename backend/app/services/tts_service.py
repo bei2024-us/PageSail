@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
+import json
 import logging
 from pathlib import Path
 import re
@@ -15,6 +16,8 @@ import wave
 import httpx
 
 from app.core.config import settings
+from app.core.http_timeouts import upstream_timeout
+from app.core.http_timeouts import read_limited_bytes
 from app.services.podcast_pcm import MAX_AUDIO, prepare_wav
 
 logger = logging.getLogger(__name__)
@@ -208,7 +211,7 @@ def _build_qwen_tts_payload(*, text: str, voice: str, speech_rate: str | None) -
 
 
 def _download_audio_from_url_to_file(url: str) -> tuple[Path, str]:
-    with httpx.Client(timeout=90.0, trust_env=settings.ai_trust_env_proxy) as client:
+    with httpx.Client(timeout=upstream_timeout(90.0), trust_env=settings.ai_trust_env_proxy) as client:
         with client.stream("GET", url) as response:
             response.raise_for_status()
             ext = "mp3" if ".mp3" in url.lower() else "wav"
@@ -245,22 +248,22 @@ def _synthesize_one_chunk(text: str, voice: str, speech_rate: str | None) -> tup
     }
     text_units = _qwen_tts_length(text)
     payload = _build_qwen_tts_payload(text=text, voice=voice, speech_rate=speech_rate)
-    with httpx.Client(timeout=90.0, trust_env=settings.ai_trust_env_proxy) as client:
-        response = client.post(
-            settings.qwen_tts_endpoint,
-            headers=headers,
-            json=payload,
-        )
-        if response.status_code >= 400:
-            logger.error(
-                "Qwen TTS request failed: status=%s model=%s voice=%s text_units=%s",
-                response.status_code,
-                settings.qwen_tts_model,
-                voice,
-                text_units,
-            )
-            raise RuntimeError(f"Qwen TTS request failed (status={response.status_code})")
-        result = response.json()
+    with httpx.Client(timeout=upstream_timeout(90.0), trust_env=settings.ai_trust_env_proxy) as client:
+        with client.stream(
+            "POST", settings.qwen_tts_endpoint, headers=headers, json=payload,
+        ) as response:
+            if response.status_code >= 400:
+                logger.error(
+                    "Qwen TTS request failed: status=%s model=%s voice=%s text_units=%s",
+                    response.status_code,
+                    settings.qwen_tts_model,
+                    voice,
+                    text_units,
+                )
+                raise RuntimeError(f"Qwen TTS request failed (status={response.status_code})")
+            result = json.loads(read_limited_bytes(
+                response, max_bytes=20 * 1024 * 1024, label="Qwen TTS response"
+            ))
 
     output = result.get("output", {})
     audio_obj = output.get("audio", {})
