@@ -62,7 +62,7 @@ export function SkyModeWhisperCard({
                   className="min-w-0 flex-1 text-left"
                 >
                   <div className="flex items-center gap-1.5">
-                    <span className="truncate font-medium">{docTitle}</span>
+                    <span className="truncate font-medium"><MathRichText text={docTitle} inline compact /></span>
                     <span className="shrink-0 rounded bg-[#6B46C1]/12 px-1.5 py-0.5 text-[10px] text-[#6B46C1] dark:bg-[#9F7AEA]/20 dark:text-[#D6BCFA]">
                       {sourceLabel}
                     </span>

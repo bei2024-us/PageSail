@@ -58,7 +58,7 @@ export function DualPaneModeToggle({
         type="button"
         aria-pressed={layoutMode === 'split'}
         onClick={() => onLayoutModeChange('split')}
-        className={cn('hidden lg:inline-flex', buttonClass(layoutMode === 'split'))}
+        className={cn(buttonClass(layoutMode === 'split'), 'hidden lg:inline-flex')}
       >
         <Columns2 className="h-3 w-3" />
         双栏

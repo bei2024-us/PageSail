@@ -133,8 +133,16 @@ export const resolveParagraphIndexByContent = (
   return null;
 };
 
-export const stripMarkdownSyntax = (text: string): string =>
-  text
+export const stripMarkdownSyntax = (text: string): string => {
+  const mathSpans: string[] = [];
+  const protectedText = text.replace(
+    /(\$\$[\s\S]*?\$\$|\$(?!\$)[^$\n]+?\$(?!\$)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g,
+    (match) => {
+      mathSpans.push(match);
+      return `\u0000MATHTOKEN${mathSpans.length - 1}\u0000`;
+    },
+  );
+  return protectedText
     .replace(/\r\n/g, '\n')
     .replace(/```[\s\S]*?```/g, (match) => match.replace(/```/g, ''))
     .replace(/^>\s?/gm, '')
@@ -144,7 +152,9 @@ export const stripMarkdownSyntax = (text: string): string =>
     .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
     .replace(/[*_~`>#|]/g, '')
     .replace(/\s+/g, ' ')
+    .replace(/\u0000MATHTOKEN(\d+)\u0000/g, (_match, index: string) => mathSpans[Number(index)] || '')
     .trim();
+};
 
 /**
  * Split Markdown into block segments on blank lines strictly outside fenced

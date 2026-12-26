@@ -1,4 +1,6 @@
+@import "katex/dist/katex.min.css";
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-bg-day: #F9F8F6;
@@ -235,7 +237,23 @@ body {
   background-color: var(--color-bg-day);
   position: relative;
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding-block: 2px;
+}
+
+.katex-display > .katex {
+  max-width: none;
+}
+
+.dark .katex-error {
+  color: #ff8a8a !important;
 }
 
 @layer base {

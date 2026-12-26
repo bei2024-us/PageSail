@@ -35,6 +35,7 @@ import {
   type ReaderAnnotation,
 } from '../offline/readerAnnotations';
 import { readLocalVectorStore, type LocalVectorStoreSnapshot } from '../offline/vectorStore';
+import { mathAwareExcerpt } from './mathText';
 
 export type LibraryMatch = {
   doc: DocumentItem;
@@ -180,7 +181,7 @@ export function matchLibrary(docs: DocumentItem[], input: string, tab = '全部'
       const at = value.toLowerCase().indexOf(q);
       if (at < 0) continue;
       const start = Math.max(value.lastIndexOf('\n', at) + 1, at - 42);
-      const excerpt = value.slice(start, at + q.length + 95).split('\n')[0].trim();
+      const excerpt = mathAwareExcerpt(value.slice(start, at + q.length + 95).split('\n')[0].trim(), 180, '');
       const anchor = kind === '正文' || kind === '语音转写' || kind === '摘要' ? excerpt : '';
       result.push({ doc, kind, excerpt, anchor });
       break;
@@ -220,7 +221,7 @@ const isPreviewOnlyDoc = (doc: DocumentItem): boolean =>
 
 const extractExcerptAround = (value: string, at: number, needleLength: number): string => {
   const lineStart = Math.max(value.lastIndexOf('\n', at) + 1, at - 42);
-  return value.slice(lineStart, at + needleLength + 95).split('\n')[0].trim();
+  return mathAwareExcerpt(value.slice(lineStart, at + needleLength + 95).split('\n')[0].trim(), 180, '');
 };
 
 export function collectLiteralHits(
@@ -368,8 +369,8 @@ export function collectConfirmedTermHits(
             title: doc.title,
             anchorId: match.entry.sourceDocId === doc.id ? (match.entry.sourceAnchor ?? null) : null,
             matchType: 'confirmed_term',
-            evidenceText: line.slice(0, 220),
-            anchorText: line.slice(0, 220),
+            evidenceText: mathAwareExcerpt(line, 220, ''),
+            anchorText: mathAwareExcerpt(line, 220, ''),
             provenance: `${provenanceBase} · ${section.kind}`,
             channel: 'local_lexical',
             previewOnly,
@@ -490,7 +491,7 @@ const mapRagHitsToUnifiedHits = (
           : null,
       matchType: 'semantic',
       evidenceText,
-      anchorText: evidenceText.slice(0, 140),
+      anchorText: mathAwareExcerpt(evidenceText, 140, ''),
       provenance: hit.section_title?.trim() || defaultProvenance,
       channel,
       score: hit.rerank_score ?? hit.score,

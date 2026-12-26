@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { File as FileIcon, FileText, Link, MoreHorizontal, Sparkles } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { getParseStatusLabel } from '../lib/documentReadiness';
+import { MathRichText } from './MathRichText';
 
 export interface Article {
   id: string | number;
@@ -127,7 +128,7 @@ export default function ArticleCard({ article, isDarkMode, onClick, onManage }: 
             isDarkMode ? "text-gray-100" : "text-gray-900"
           )}
         >
-          {article.title}
+          <MathRichText text={article.title} inline compact />
         </h2>
         <span
           className={cn(

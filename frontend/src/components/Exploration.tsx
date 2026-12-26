@@ -115,7 +115,7 @@ export function Exploration({ docId, context, question, onSave, nearby, onConnec
         <article key={i} className="rounded-2xl border border-violet-400/30 bg-violet-400/5 p-3">
           <div className="whitespace-pre-wrap break-words text-sm leading-6"><MathRichText text={idea} compact /></div>
           {[hit, cloud].map((hit, index) => hit && <div key={index} className="my-3 rounded-xl border-l-2 border-violet-400 bg-slate-400/10 p-3">
-            <b>{hit.reason==='云端个人资料'?'云端原文':'本机原文'} · {hit.title}</b>
+            <b>{hit.reason==='云端个人资料'?'云端原文':'本机原文'} · <MathRichText text={hit.title} inline compact /></b>
             <div className="my-1"><MathRichText text={hit.excerpt} compact /></div>
             <button className="py-1 font-semibold underline underline-offset-4" disabled={saved.includes(idea)}
               onClick={() => {

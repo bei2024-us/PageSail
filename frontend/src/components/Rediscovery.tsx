@@ -18,7 +18,7 @@ export function Rediscovery({ hit, save, jump }: {
   if (!classic && !revealed) return (
     <button onPointerUp={e=>e.stopPropagation()} onClick={()=>setRevealed(true)}
       className="my-1 flex max-w-full items-center gap-2 rounded-lg bg-violet-400/10 px-3 py-2 font-sans text-xs leading-5 tracking-normal">
-      <GitBranch size={14} className="shrink-0"/><span className="truncate">相关收藏 · {hit.title}</span><ArrowUpRight size={13}/>
+      <GitBranch size={14} className="shrink-0"/><span className="truncate">相关收藏 · <MathRichText text={hit.title} inline compact /></span><ArrowUpRight size={13}/>
     </button>
   );
   return (
@@ -29,14 +29,14 @@ export function Rediscovery({ hit, save, jump }: {
         <span className="opacity-70">{hit.reason}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <strong>{hit.title}</strong>
+        <strong><MathRichText text={hit.title} inline compact /></strong>
         <button onClick={() => setRevealed(!revealed)} className="rounded-full bg-teal-800 px-4 py-1 text-xs leading-6 text-white">
           {revealed ? '收起' : '看看当时存了什么'}
         </button>
       </div>
       {revealed && <>
         {hit.via && <button onClick={() => jump(hit.via!.docId, hit.via!.excerpt)} className="mt-2 text-xs underline">
-          经由《{hit.via.title}》 · <MathRichText text={hit.via.excerpt} inline compact /> ↗
+          经由《<MathRichText text={hit.via.title} inline compact />》 · <MathRichText text={hit.via.excerpt} inline compact /> ↗
         </button>}
         <blockquote className="my-3 border-l-2 border-teal-600/50 pl-3"><MathRichText text={hit.excerpt} compact /></blockquote>
         <label className="flex items-center gap-2 text-xs"><Lightbulb size={14} />给下次阅读的自己留个问题</label>

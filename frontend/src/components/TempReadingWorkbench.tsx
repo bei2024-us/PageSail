@@ -70,6 +70,7 @@ import { enqueuePendingFileUpload } from '../offline/uploadQueue';
 import { useAppStore } from '../store/useAppStore';
 import { LocalPdfViewer } from './LocalPdfViewer';
 import { MathRichText } from './MathRichText';
+import { ActionChecklistItemCard } from './ActionChecklistItemCard';
 import {
   TARGET_LANG_OPTIONS,
   translateEphemeralSelection,
@@ -769,7 +770,7 @@ export default function TempReadingWorkbench({
         <aside
           className={
             (mobilePane === 'tools' ? 'flex' : 'hidden') +
-            ' min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden rounded-2xl border p-3.5 md:flex ' +
+            ' min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto rounded-2xl border p-3.5 md:flex ' +
             (dark ? 'border-slate-700/70 bg-[#1a1d24]' : 'border-slate-200 bg-white')
           }
         >
@@ -807,7 +808,7 @@ export default function TempReadingWorkbench({
               </button>
 
               {pagePanelOpen && (
-                <div className="max-h-[46vh] space-y-2.5 overflow-y-auto border-t border-current/10 px-3 pb-3 pt-2.5">
+                <div className="space-y-2.5 border-t border-current/10 px-3 pb-3 pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <button
                       type="button"
@@ -1065,62 +1066,21 @@ export default function TempReadingWorkbench({
                               CHECKLIST_DATE_STATUS_META.unspecified;
                             const checked = selectedChecklistIndices.includes(idx);
                             return (
-                              <div
+                              <ActionChecklistItemCard
                                 key={`${item.task}-${item.source_page}-${idx}`}
-                                className="space-y-1.5 rounded-lg bg-white/75 p-2.5 dark:bg-black/25"
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 font-semibold">
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={() =>
-                                        setSelectedChecklistIndices((prev) =>
-                                          prev.includes(idx)
-                                            ? prev.filter((i) => i !== idx)
-                                            : [...prev, idx],
-                                        )
-                                      }
-                                      className="mt-0.5 accent-[#6B46C1]"
-                                    />
-                                    <span className="break-words">{item.task}</span>
-                                  </label>
-                                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}>
-                                    {statusMeta.label}
-                                  </span>
-                                </div>
-                                <div className="space-y-0.5 text-[11px] opacity-90">
-                                  <p>截止时间：{item.due_date || '原文未写明'}</p>
-                                  {item.due_date_note && (
-                                    <p className="text-amber-800 dark:text-amber-200">
-                                      歧义提示：{item.due_date_note}
-                                    </p>
-                                  )}
-                                  <p>格式要求：{item.format_requirement || '原文未写明'}</p>
-                                  <p>提交方式：{item.submission_method || '原文未写明'}</p>
-                                </div>
-                                {item.quote && (
-                                  <p className="border-l-2 border-current/20 pl-2 opacity-75">
-                                    “{item.quote}”
-                                  </p>
-                                )}
-                                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10px]">
-                                  <button
-                                    type="button"
-                                    onClick={() => jumpToSourcePage(item.source_page)}
-                                    className="font-medium text-sky-700 hover:underline dark:text-sky-300"
-                                  >
-                                    跳到第 {item.source_page} 页 ↗
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveChecklistItem(item)}
-                                    className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
-                                  >
-                                    确认存为摘录
-                                  </button>
-                                </div>
-                              </div>
+                                {...item}
+                                statusMeta={statusMeta}
+                                checked={checked}
+                                onToggle={() =>
+                                  setSelectedChecklistIndices((prev) =>
+                                    prev.includes(idx)
+                                      ? prev.filter((i) => i !== idx)
+                                      : [...prev, idx],
+                                  )
+                                }
+                                onJumpToPage={jumpToSourcePage}
+                                onSaveExcerpt={() => handleSaveChecklistItem(item)}
+                              />
                             );
                           })}
                         </div>
@@ -1157,7 +1117,7 @@ export default function TempReadingWorkbench({
               </button>
 
               {questionPanelOpen && (
-                <div className="max-h-[42vh] space-y-2 overflow-y-auto border-t border-current/10 px-3 pb-3 pt-2.5">
+                <div className="space-y-2 border-t border-current/10 px-3 pb-3 pt-2.5">
                   <p className="text-[11px] opacity-75">
                     仅在内存中扫描前 {MAX_TEMP_QUESTION_SCAN_PAGES} 页本机文字层（零外发），关闭工作台自动销毁临时索引。
                   </p>
@@ -1203,7 +1163,7 @@ export default function TempReadingWorkbench({
                       className="space-y-1.5 rounded-lg border border-current/10 bg-white/75 p-2.5 text-[11px] dark:bg-black/25"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <p className="font-semibold">{entry.question.question}</p>
+                        <p className="font-semibold"><MathRichText text={entry.question.question} inline compact /></p>
                         {entry.question.isUnanswered && (
                           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-200">
                             待补原文
@@ -1225,7 +1185,7 @@ export default function TempReadingWorkbench({
                                 </span>
                               )}
                             </div>
-                            <p className="break-words opacity-90">{hit.snippet}</p>
+                            <p className="break-words opacity-90"><MathRichText text={hit.snippet} inline compact /></p>
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
                               <button
                                 type="button"

@@ -36,7 +36,7 @@ export function RecallPicker({ documents, docId, text, onSave, onQuestion, onIde
       {question === searched && nearby?.(text + ' ' + searched).filter(item => item.via).slice(0, 1).map(hit => (
         <button key={hit.docId} className="mt-3 block w-full rounded-xl bg-teal-500/10 p-3 text-left"
           onClick={() => onConnect(question || hit.reason, hit)}>
-          <strong className="block">{hit.reason} · 经由《{hit.via!.title}》</strong>
+          <strong className="block">{hit.reason} · 经由《<MathRichText text={hit.via!.title} inline compact />》</strong>
           <MathRichText text={hit.excerpt} inline compact />
           <span className="block font-semibold">留下双向联想 ＋</span>
         </button>
@@ -50,7 +50,7 @@ export function RecallPicker({ documents, docId, text, onSave, onQuestion, onIde
             <button key={i} className="block w-full rounded-xl p-2 text-left hover:bg-violet-400/10"
               onClick={() => onSave(question.trim() || '在哪里见过这段内容？', hit)}>
               <span className="flex justify-between gap-3 font-semibold">
-                <span className="truncate">{hit.title}</span>
+                <span className="truncate"><MathRichText text={hit.title} inline compact /></span>
                 <span className="shrink-0 text-violet-500">保存联想 ＋</span>
               </span>
               <span className="block break-words opacity-85"><MathRichText text={hit.excerpt} inline compact /></span>

@@ -211,6 +211,7 @@ import {
 import type { ImageAssetItem } from '../types/document';
 
 import { stripMarkdownSyntax } from '../lib/readerAnchor';
+import { normalizeMathText } from '../lib/mathText';
 import { generateLocalPodcast } from '../offline/localPodcast';
 
 import { isClientPodcast, podcastOwner, describePodcast } from '../lib/podcastBackend';
@@ -923,6 +924,9 @@ const readerSanitizeSchema = {
       ['className'],
       ['style'],
     ],
+    code: [
+      ['className', /^language-./, 'math-display', 'math-inline'],
+    ],
     table: [
       ...((defaultSchema.attributes && defaultSchema.attributes.table) || []),
       ['className'],
@@ -1159,9 +1163,15 @@ const renderInlineMarkdown = (text: string, keyPrefix: string): ReactNode[] => {
 };
 
 const hasComplexInlineMarkdown = (text: string): boolean =>
-  /!\[[^\]]*\]\(([^)]+)\)|\[[^\]]+\]\(([^)]+)\)|\*\*|__|`|\$\$?[^$]+\$\$?|(?<!\*)\*(?!\*)|(?<!_)_(?!_)/.test(text);
+  /!\[[^\]]*\]\(([^)]+)\)|\[[^\]]+\]\(([^)]+)\)|\*\*|__|`|\$\$?[^$]+\$\$?|(?<!\*)\*(?!\*)|(?<!_)_(?!_)|~~|^\s*[-*+]\s+\[[ xX]\]/m.test(text);
 
 const hasRawHtml = (text: string): boolean => /<\/?[a-z][\s\S]*?>/i.test(text);
+
+const shouldUseRichMarkdown = (text: string, normalizedText: string): boolean =>
+  normalizedText !== text ||
+  hasComplexInlineMarkdown(text) ||
+  hasRawHtml(text) ||
+  /[|]|\\\(|\\\[|\\begin\{/.test(text);
 
 const pickHighlightPhrase = (paragraph: string, hitContent: string): string | null => {
   const source = hitContent.replace(/\s+/g, ' ').trim();
@@ -1720,6 +1730,7 @@ export default function Reader({
 
   const [outlineIndex, setOutlineIndex] = useState(0);
   const readerColumn = useRef<HTMLDivElement>(null);
+  const pendingOutlineParagraphRef = useRef<string | null>(null);
   const columnPanel = isReaderQaOpen ? 'qa' : isOutlineOpen ? 'outline' : 'none';
 
   // Track the line below the toolbar separately from the paragraph used for AI suggestions.
@@ -1757,7 +1768,8 @@ export default function Reader({
       atEnd = window.scrollY > 0 && remaining <= (tailSpace ? 1 : 3);
       setOutlineIndex(atEnd ? nodes.length - 1 : index);
     };
-    const main = column.querySelector('main')!;
+    const main = column.querySelector('main');
+    if (!main) return;
     let mainLeft = main.getBoundingClientRect().left;
     let translation: Animation | undefined;
     const settle = (duringResize: boolean) => {
@@ -1819,11 +1831,27 @@ export default function Reader({
       window.removeEventListener('pointerdown', interrupt);
       window.removeEventListener('wheel', interrupt);
     };
-  }, [readingBlocks, renderedBlockLimit]);
+  }, [layoutMode, textFoldLevel, readingBlocks, renderedBlockLimit]);
 
   const jumpToOutlineParagraph = (paragraphId: string) => {
+    if (textFoldLevel !== 'l3_full') {
+      pendingOutlineParagraphRef.current = paragraphId;
+      setTextFoldLevel('l3_full');
+      return;
+    }
     scrollToReaderParagraph(paragraphId);
   };
+
+  useEffect(() => {
+    const paragraphId = pendingOutlineParagraphRef.current;
+    if (!paragraphId || textFoldLevel !== 'l3_full' || readingBlocks.length === 0) return;
+    pendingOutlineParagraphRef.current = null;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        scrollToReaderParagraph(paragraphId);
+      });
+    });
+  }, [readingBlocks, scrollToReaderParagraph, textFoldLevel]);
 
   const showSourceJumpNotice = (message: string) => {
     setSourceJumpNotice(message);
@@ -2719,6 +2747,8 @@ export default function Reader({
   }, [
     isProgressiveReaderRenderComplete,
     isProgressiveReaderRenderEnabled,
+    layoutMode,
+    textFoldLevel,
     readingBlocks.length,
     renderedBlockLimit,
     updateRenderedBlockLimit,
@@ -3186,7 +3216,7 @@ export default function Reader({
         focusScanFrameRef.current = null;
       }
     };
-  }, [currentReadingDocumentId, readingBlocks.length, readingParagraphIds, readingTextByParagraphId, renderedBlockLimit]);
+  }, [currentReadingDocumentId, layoutMode, textFoldLevel, readingBlocks.length, readingParagraphIds, readingTextByParagraphId, renderedBlockLimit]);
 
   useEffect(() => {
     // Switching between immersive and sky mode must cancel in-flight triggers and re-evaluate immediately.
@@ -3395,11 +3425,11 @@ export default function Reader({
   };
 
   const renderBlockBody = (block: ReaderBlock) => {
+    const normalizedMarkdown = normalizeMathText(block.markdown);
     const content = renderParagraphWithRagWave(block.markdown, block.plainText, block.id);
     if (
       block.kind === 'paragraph' &&
-      !hasComplexInlineMarkdown(block.markdown) &&
-      !hasRawHtml(block.markdown)
+      !shouldUseRichMarkdown(block.markdown, normalizedMarkdown)
     ) {
       return <p>{content}</p>;
     }
@@ -3410,7 +3440,7 @@ export default function Reader({
         rehypePlugins={[
           rehypeRaw,
           [rehypeSanitize, readerSanitizeSchema],
-          rehypeKatex,
+          [rehypeKatex, { strict: false, throwOnError: false }],
         ]}
         components={{
           h1: ({ children }) => (
@@ -3520,7 +3550,7 @@ export default function Reader({
           ),
         }}
       >
-        {block.markdown}
+        {normalizedMarkdown}
       </ReactMarkdown>
     );
   };
@@ -4296,14 +4326,16 @@ export default function Reader({
         initial={{ y: 0 }}
         animate={{ y: 0 }}
         transition={{ duration: 0 }}
-        className={`reader-bar fixed top-0 left-0 right-0 max-w-[480px] mx-auto h-16 backdrop-blur-lg flex items-center justify-between px-4 z-40 font-sans border-b transition-colors duration-700 ${isDarkMode ? 'bg-[#151518]/80 border-gray-800/50' : 'bg-[#F9F8F6]/80 border-gray-200/30'}`}
+        className={`reader-bar fixed top-0 left-0 right-0 max-w-[480px] mx-auto h-16 backdrop-blur-lg flex min-w-0 items-center justify-between gap-1 px-4 z-40 font-sans border-b transition-colors duration-700 ${isDarkMode ? 'bg-[#151518]/80 border-gray-800/50' : 'bg-[#F9F8F6]/80 border-gray-200/30'}`}
       >
         <button onClick={onBack} className={`p-2 -ml-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}>
           <ChevronLeft className={`w-6 h-6 ${isDarkMode ? 'text-gray-300' : 'text-gray-800'}`} />
         </button>
-        <span className={`text-sm font-medium truncate max-w-[200px] ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>{readingTitle}</span>
+        <span className={`min-w-0 flex-1 truncate text-sm font-medium ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`} title={readingTitle}>
+          <MathRichText text={readingTitle} inline compact />
+        </span>
         
-        <div className="relative flex shrink-0 items-center gap-1">
+        <div className="hidden shrink-0 items-center gap-1 sm:flex">
           {hasOriginalPdfSource(currentReadingDocument) && (
             <DualPaneModeToggle
               layoutMode={layoutMode}
@@ -4330,6 +4362,8 @@ export default function Reader({
               }
             }}
           />
+        </div>
+        <div className="relative flex shrink-0 items-center gap-1">
           {classic && <button type="button" aria-label="AI 问答" aria-expanded={isReaderQaOpen} data-reader-tool
             className={cn('flex items-center gap-1 rounded-full px-2 py-2.5 text-xs font-semibold', isDarkMode ? 'text-violet-200' : 'text-[#6B46C1]')}
             onClick={() => {
@@ -4519,12 +4553,43 @@ export default function Reader({
         isDarkMode={isDarkMode}
       >
       <main
-        className={`pt-24 pb-32 px-6 ${resolveReadingWidthClass(readingPreferences.readingWidth)} mx-auto`}
+        className={`min-w-0 pt-24 pb-32 px-6 ${resolveReadingWidthClass(readingPreferences.readingWidth)} mx-auto`}
         style={{ fontSize: `${fontSize}px` }}
         onPointerUp={handleReaderTextSelection}
       >
+        {!readerReadBlockReason && (
+          <div className={cn(
+            'flex flex-wrap items-center gap-1.5 pb-4 font-sans sm:hidden',
+            isDarkMode ? 'text-gray-200' : 'text-gray-700',
+          )}>
+            {hasOriginalPdfSource(currentReadingDocument) && (
+              <DualPaneModeToggle
+                layoutMode={layoutMode}
+                onLayoutModeChange={setLayoutMode}
+                isDarkMode={isDarkMode}
+              />
+            )}
+            {currentReadingDocument && (
+              <TextFoldToggle
+                level={textFoldLevel}
+                onChange={setTextFoldLevel}
+                isDarkMode={isDarkMode}
+              />
+            )}
+            <ReaderModeToolbar
+              mode={effectiveReadingMode}
+              lockedImmersive={effectiveOpenMode !== 'library'}
+              isDarkMode={isDarkMode}
+              onChange={(nextMode) => {
+                setReadingModePref(nextMode);
+                saveReadingModePreference(nextMode, getOrCreateDeviceUUID());
+                if (nextMode === 'sky') setDismissedSkyKeys(new Set());
+              }}
+            />
+          </div>
+        )}
         <h1 className={`text-[1.65em] font-bold ${webSourceUrl ? 'mb-5' : 'mb-10'} leading-[1.3] font-sans tracking-tight transition-colors duration-700 ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>
-          {readingTitle}
+          <MathRichText text={readingTitle} inline compact />
         </h1>
 
         {bookmarkUrl && (

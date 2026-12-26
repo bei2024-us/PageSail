@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { useAppStore } from '../store/useAppStore';
 import { triggerMediumHaptic } from '../lib/haptics';
 import { cn } from '../lib/utils';
+import { MathRichText } from '../components/MathRichText';
 import type { AppView } from '../lib/navigation';
 import { updateMindSyncProgress } from '../api/mindSync';
 import { updateDocumentPodcastProgress } from '../api/documentPodcast';
@@ -614,7 +615,7 @@ export default function Player({
           {/* Meta Info */}
           <div className="w-full flex flex-col items-center text-center mt-12">
             <h1 className={cn("text-2xl font-bold leading-tight line-clamp-2 mb-5 transition-colors duration-700", isDarkMode ? "text-gray-100" : "text-gray-900")}>
-              {currentMindSyncTheme || '端侧大模型部署白皮书'}
+              <MathRichText text={currentMindSyncTheme || '端侧大模型部署白皮书'} inline compact />
             </h1>
             <div className={cn("px-3.5 py-1.5 rounded-full text-[11px] font-medium border transition-colors duration-700", isDarkMode ? "bg-gray-800/50 border-gray-700 text-gray-400" : "bg-white/50 border-gray-200 text-gray-500")}>
               {currentMindSyncArchiveId ? '思想织锦双人回顾' : 'AI 伴读双人对谈'}
@@ -681,7 +682,7 @@ export default function Player({
                       "text-[17px] leading-relaxed font-serif transition-colors duration-500",
                       isActive ? (isDarkMode ? "text-gray-100" : "text-gray-900") : (isDarkMode ? "text-gray-400" : "text-gray-500")
                     )}>
-                      {item.text}
+                      <MathRichText text={item.text} inline compact />
                     </p>
                     {showTranscriptDebugHints && isActive && (
                       <div className="mt-3">

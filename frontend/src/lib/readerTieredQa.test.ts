@@ -118,3 +118,12 @@ test('sanitizeReaderQaDisplayAnswer removes leaked internal anchor markers clean
     '参见，且 $a < b$ 不受影响。',
   );
 });
+
+test('sanitizeReaderQaDisplayAnswer preserves ordinary parentheses and fenced-code indentation', () => {
+  assert.equal(sanitizeReaderQaDisplayAnswer('$f() = 2$ and def foo():'), '$f() = 2$ and def foo():');
+  assert.equal(sanitizeReaderQaDisplayAnswer('（锚点=<<<rvp-abc1234>>>）'), '');
+  assert.equal(
+    sanitizeReaderQaDisplayAnswer('答案：\n```python\n  def foo():\n    return 1\n```'),
+    '答案：\n```python\n  def foo():\n    return 1\n```',
+  );
+});

@@ -145,8 +145,50 @@ export const resolveDocumentIndexability = (
   };
 };
 
+const splitKeywordText = (raw: string): string[] => {
+  const parts: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < raw.length) {
+    let end = -1;
+    if (raw.startsWith('$$', i)) {
+      const close = raw.indexOf('$$', i + 2);
+      if (close >= 0) {
+        i = close + 2;
+        continue;
+      }
+    } else if (raw.startsWith('\\(', i)) {
+      const close = raw.indexOf('\\)', i + 2);
+      if (close >= 0) {
+        i = close + 2;
+        continue;
+      }
+    } else if (raw.startsWith('\\[', i)) {
+      const close = raw.indexOf('\\]', i + 2);
+      if (close >= 0) {
+        i = close + 2;
+        continue;
+      }
+    } else if (raw[i] === '$' && raw[i - 1] !== '\\') {
+      const close = raw.indexOf('$', i + 1);
+      if (close >= 0) {
+        i = close + 1;
+        continue;
+      }
+    }
+    if (/[,，、;\n\r/]/.test(raw[i])) end = i;
+    if (end >= 0) {
+      parts.push(raw.slice(start, end));
+      start = i + 1;
+    }
+    i += 1;
+  }
+  parts.push(raw.slice(start));
+  return parts;
+};
+
 export const normalizeCardKeywords = (raw: string | string[]): string[] => {
-  const parts = Array.isArray(raw) ? raw : raw.split(/[,，、;\n\r/]+/);
+  const parts = Array.isArray(raw) ? raw : splitKeywordText(raw);
   const seen = new Set<string>();
   const result: string[] = [];
   for (const part of parts) {

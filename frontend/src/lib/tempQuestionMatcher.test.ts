@@ -198,3 +198,10 @@ test('buildQuestionAnswerExcerptInput 生成合规独立摘录且 note 非空', 
   assert.equal(input.note, 'LoRA 仅训练低秩矩阵 A 和 B。');
   assert.equal(input.sourceProvenance.section, '新材料答旧问题 · 第 2 页');
 });
+
+test('splitPageTextIntoSegments does not drop a long sentence after a non-empty segment', () => {
+  const first = '短句。';
+  const second = 'x'.repeat(720) + '。';
+  const segments = splitPageTextIntoSegments(`${first} ${second}`);
+  assert.equal(segments.join('').replace(/\s/g, ''), `${first}${second}`.replace(/\s/g, ''));
+});

@@ -160,7 +160,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
             >
               {seg.heading_path ? (
                 <div className="mb-1 text-[11px] font-medium text-[#6B46C1] dark:text-[#C4B5FD]">
-                  {seg.heading_path}
+                  <MathRichText text={seg.heading_path} inline compact />
                 </div>
               ) : null}
               <MathRichText text={seg.brief_text} compact />

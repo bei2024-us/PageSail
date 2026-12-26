@@ -107,12 +107,13 @@ export function splitPageTextIntoSegments(text: string): string[] {
     let current = '';
     for (const sentence of sentences) {
       if (!current) {
-        current = sentence.slice(0, MAX_SEGMENT_CHARS);
         if (sentence.length > MAX_SEGMENT_CHARS) {
-          for (let i = MAX_SEGMENT_CHARS; i < sentence.length; i += MAX_SEGMENT_CHARS) {
-            segments.push(current);
-            current = sentence.slice(i, i + MAX_SEGMENT_CHARS);
+          for (let i = 0; i < sentence.length; i += MAX_SEGMENT_CHARS) {
+            segments.push(sentence.slice(i, i + MAX_SEGMENT_CHARS));
           }
+          current = '';
+        } else {
+          current = sentence;
         }
         continue;
       }
@@ -120,7 +121,14 @@ export function splitPageTextIntoSegments(text: string): string[] {
         current = `${current} ${sentence}`;
       } else {
         segments.push(current);
-        current = sentence.slice(0, MAX_SEGMENT_CHARS);
+        if (sentence.length > MAX_SEGMENT_CHARS) {
+          for (let i = 0; i < sentence.length; i += MAX_SEGMENT_CHARS) {
+            segments.push(sentence.slice(i, i + MAX_SEGMENT_CHARS));
+          }
+          current = '';
+        } else {
+          current = sentence;
+        }
       }
     }
     if (current) segments.push(current);
