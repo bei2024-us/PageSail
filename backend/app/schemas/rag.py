@@ -25,6 +25,8 @@ class RagInlineHit(BaseModel):
     score: float
     embedding_score: float | None = None
     rerank_score: float | None = None
+    lexical_score: float | None = None
+    retrieval_channel: str | None = None
     section_title: str | None = None
     content_type: str | None = None
     source_origin: str | None = None
@@ -50,6 +52,9 @@ class RagRetrievalTrace(BaseModel):
     collection_version: str = ""
     scope_applied: bool = False
     cache_hit: bool = False
+    hybrid_lexical_applied: bool = False
+    lexical_candidate_count: int = 0
+    fusion_method: str = "vector_only"
 
 
 class RagInlineResponse(BaseModel):

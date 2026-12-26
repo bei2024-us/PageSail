@@ -28,6 +28,9 @@ from app.schemas.rag import (
     VectorSyncPullResponse,
     VectorSyncStatusResponse,
 )
+from app.services.hybrid_rag_service import (
+    fetch_lexical_chunk_rows, fuse_ranked_candidates_rrf, score_bm25_documents,
+)
 from app.services.memory_rag_service import (
     authorized_memory_ids_for_metadatas, get_authorized_handwritten_card_ids,
     is_handwritten_card_metadata_authorized, is_memory_metadata_authorized,
@@ -99,6 +102,8 @@ def _inline_cache_key(
         settings.rag_rerank_enabled, settings.qwen_rerank_model if settings.rag_rerank_enabled else None,
         settings.rag_rerank_top_n, settings.rag_rerank_score_gap_threshold,
         settings.rag_min_embedding_score, settings.rag_min_rerank_score, settings.rag_max_per_doc,
+        settings.rag_hybrid_lexical_enabled, settings.rag_hybrid_rrf_k, settings.rag_hybrid_lexical_weight,
+        settings.rag_hybrid_min_lexical_score, settings.rag_hybrid_max_lexical_candidates,
     )
 
 
@@ -163,6 +168,9 @@ class RagCandidate:
     stable_paragraph_id: str | None = None
     page_index: int | None = None
     source_origin: str | None = None
+    lexical_score: float | None = None
+    rrf_score: float | None = None
+    retrieval_channel: str = "vector"
 
 
 def _normalize_vector_metadata(metadata: object) -> dict:
@@ -268,6 +276,7 @@ def _build_trace(
     rerank_applied: bool,
     rerank_error: str | None,
     degraded_note: str | None = None,
+    lexical_candidate_count: int = 0,
 ) -> RagRetrievalTrace:
     return RagRetrievalTrace(
         embedding_provider=settings.embedding_provider,
@@ -283,17 +292,27 @@ def _build_trace(
         rerank_model=settings.qwen_rerank_model if settings.rag_rerank_enabled else None,
         rerank_error=rerank_error,
         degraded_note=degraded_note,
+        hybrid_lexical_applied=lexical_candidate_count > 0,
+        lexical_candidate_count=lexical_candidate_count,
+        fusion_method="rrf" if lexical_candidate_count else "vector_only",
         latency_ms=max(0, round((time.perf_counter() - started_at) * 1000)),
     )
 
 
 def _candidate_to_hit(candidate: RagCandidate) -> RagInlineHit:
+    score = candidate.rerank_score
+    if score is None:
+        score = candidate.embedding_score
+        if candidate.retrieval_channel != "vector":
+            score = max(score, candidate.lexical_score or 0.0)
     return RagInlineHit(
         doc_id=candidate.doc_id,
         chunk_id=candidate.chunk_id,
         content=candidate.content,
-        score=candidate.rerank_score if candidate.rerank_score is not None else candidate.embedding_score,
+        score=score,
         embedding_score=candidate.embedding_score,
+        lexical_score=candidate.lexical_score,
+        retrieval_channel=candidate.retrieval_channel,
         rerank_score=candidate.rerank_score,
         section_title=candidate.section_title,
         content_type=candidate.content_type,
@@ -340,11 +359,89 @@ def _distance_to_similarity(raw_distance: object, *, space: str | None = None) -
     return max(0.0, min(1.0, 1.0 - distance))
 
 
+def _authorized_candidate_pool(
+    *, dense_rows: tuple[list, list, list], distances: list, lexical_rows: tuple[list, list, list],
+    device_uuid: str, allowed_doc_ids: set[str] | None, exclude_doc_id: str, space: str | None,
+) -> tuple[dict[str, RagCandidate], list[dict], bool]:
+    # Verify both channels in one snapshot so conflicting memory revisions fail closed.
+    metas = [*dense_rows[2], *lexical_rows[2]]
+    authorized = authorized_memory_ids_for_metadatas(device_uuid, metas)
+    cards = (
+        get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), device_uuid), device_uuid)
+        if any(isinstance(m, dict) and m.get("content_type") == "handwritten_index_card" for m in metas)
+        else set()
+    )
+    pool = {}
+    protected = []
+    rejected = set()
+    auth_rejected = False
+    for channel, rows in (("vector", dense_rows), ("lexical", lexical_rows)):
+        for idx, (cid, content, meta) in enumerate(zip(*rows)):
+            if not isinstance(cid, str) or not cid or cid in rejected:
+                continue
+            if not isinstance(meta, dict):
+                meta = {}
+            doc_id = meta.get("doc_id")
+            if not (is_memory_metadata_authorized(meta, authorized)
+                    and is_handwritten_card_metadata_authorized(meta, cards)):
+                auth_rejected = True
+                rejected.add(cid)
+            elif (meta.get("device_uuid") != device_uuid or meta.get("rag_status") != "ready"
+                  or not isinstance(doc_id, str) or not doc_id or doc_id == exclude_doc_id
+                  or (allowed_doc_ids is not None and doc_id not in allowed_doc_ids)):
+                rejected.add(cid)
+            if cid in rejected:
+                pool.pop(cid, None)
+                continue
+            if cid in pool or not isinstance(content, str):
+                continue
+            score = 0.0
+            if channel == "vector":
+                score = _distance_to_similarity(distances[idx] if idx < len(distances) else None, space=space)
+                if score is None:
+                    continue
+            if meta.get("content_type") in {"learning_memory", "handwritten_index_card"}:
+                protected.append(meta.copy())
+            pool[cid] = RagCandidate(
+                doc_id=doc_id, chunk_id=cid, content=content, embedding_score=score,
+                section_title=_metadata_text(meta, "section_title"), content_type=_metadata_text(meta, "content_type"),
+                source_origin=_metadata_text(meta, "source_origin"), retrieval_channel=channel, **_anchor_metadata(meta),
+            )
+    return pool, protected, auth_rejected
+
+
+def _rank_candidate_pool(
+    query: str, pool: dict[str, RagCandidate], *, capacity: int,
+) -> tuple[list[RagCandidate], int]:
+    vector_ids = [cid for cid, c in pool.items() if c.retrieval_channel == "vector"]
+    if not settings.rag_hybrid_lexical_enabled:
+        return [pool[cid] for cid in vector_ids], 0
+    scores = score_bm25_documents(query, [(cid, c.section_title or "", c.content) for cid, c in pool.items()])
+    lexical_ids = sorted((cid for cid in scores if scores[cid] > 0), key=scores.get, reverse=True)
+    if not lexical_ids:
+        return [pool[cid] for cid in vector_ids], 0
+    order, rrf, channels = fuse_ranked_candidates_rrf(
+        vector_ids, lexical_ids, k=settings.rag_hybrid_rrf_k, lexical_weight=settings.rag_hybrid_lexical_weight,
+    )
+    candidates = []
+    for cid in order[:capacity]:
+        candidate = pool[cid]
+        candidate.lexical_score = scores[cid] or None
+        candidate.rrf_score = rrf[cid]
+        candidate.retrieval_channel = channels[cid]
+        candidates.append(candidate)
+    return candidates, len(lexical_ids)
+
+
 def _should_apply_rerank(
     candidates: list[RagCandidate], *, requested_top_k: int, rerank_enabled: bool,
     score_gap_threshold: float,
 ) -> bool:
-    if not rerank_enabled or len(candidates) <= 1:
+    if not rerank_enabled:
+        return False
+    if any(c.retrieval_channel == "lexical" for c in candidates):
+        return True
+    if len(candidates) <= 1:
         return False
     if score_gap_threshold <= 0 or len(candidates) > requested_top_k:
         return True
@@ -356,13 +453,19 @@ def _select_eligible_candidates(
     ranked: list[RagCandidate], min_score: float, *, rerank_applied: bool = False,
     min_rerank_score: float | None = None,
 ) -> tuple[list[RagCandidate], str | None]:
-    if rerank_applied and min_rerank_score is not None:
+    if rerank_applied:
+        if min_rerank_score is None:
+            min_rerank_score = settings.rag_min_rerank_score
         eligible = [
             candidate for candidate in ranked
             if candidate.rerank_score is not None and candidate.rerank_score >= min_rerank_score
         ]
         return eligible, None if eligible else f"no_candidate_above_min_rerank_score({min_rerank_score:.2f})"
-    eligible = [candidate for candidate in ranked if candidate.embedding_score >= min_score]
+    eligible = [
+        candidate for candidate in ranked
+        if candidate.embedding_score >= min_score
+        or (candidate.lexical_score is not None and candidate.lexical_score >= settings.rag_hybrid_min_lexical_score)
+    ]
     note = None if eligible else f"no_candidate_above_min_score({min_score:.2f})"
     return eligible, note
 
@@ -442,58 +545,21 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
         metas = metas_nested[0] if metas_nested else []
         distances = distances_nested[0] or []
 
-        authorized = authorized_memory_ids_for_metadatas(device_uuid, metas)
-        cards = (
-            get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), device_uuid), device_uuid)
-            if any(isinstance(meta, dict) and meta.get("content_type") == "handwritten_index_card" for meta in metas)
-            else set()
+        lexical_rows = ([], [], [])
+        if settings.rag_hybrid_lexical_enabled:
+            lexical_rows = fetch_lexical_chunk_rows(
+                collection, where=query_filter, query=query, limit=settings.rag_hybrid_max_lexical_candidates,
+            )
+        pool, candidate_metadatas, auth_rejected = _authorized_candidate_pool(
+            dense_rows=(ids, docs, metas), distances=distances, lexical_rows=lexical_rows,
+            device_uuid=device_uuid, allowed_doc_ids=allowed_doc_ids, exclude_doc_id=exclude_doc_id,
+            space=collection_space,
         )
-        candidate_metadatas = []
-        candidates: list[RagCandidate] = []
-        seen_chunk_ids: set[str] = set()
-        for idx, chunk_id in enumerate(ids):
-            metadata = metas[idx] if idx < len(metas) and isinstance(metas[idx], dict) else {}
-            if str(metadata.get("device_uuid") or "").strip() != device_uuid:
-                continue
-            if metadata.get("rag_status") != "ready":
-                continue
-            if (
-                not is_memory_metadata_authorized(metadata, authorized)
-                or not is_handwritten_card_metadata_authorized(metadata, cards)
-            ):
-                # Do not cache a transient authorization failure.
-                cache_key = None
-                continue
-            if metadata.get("content_type") in {"learning_memory", "handwritten_index_card"}:
-                candidate_metadatas.append(metadata.copy())
-            doc_id = metadata.get("doc_id")
-            if not isinstance(doc_id, str) or not doc_id:
-                continue
-            if allowed_doc_ids is not None and doc_id not in allowed_doc_ids:
-                continue
-            if exclude_doc_id and doc_id == exclude_doc_id:
-                continue
-            score = _distance_to_similarity(
-                distances[idx] if idx < len(distances) else None, space=collection_space,
-            )
-            if score is None:
-                continue
-            normalized_chunk_id = str(chunk_id)
-            if normalized_chunk_id in seen_chunk_ids:
-                continue
-            seen_chunk_ids.add(normalized_chunk_id)
-            candidates.append(
-                RagCandidate(
-                    doc_id=doc_id,
-                    chunk_id=normalized_chunk_id,
-                    content=str(docs[idx] if idx < len(docs) else ""),
-                    embedding_score=score,
-                    section_title=str(metadata.get("section_title", "")) or None,
-                    content_type=str(metadata.get("content_type", "")) or None,
-                    source_origin=_metadata_text(metadata, "source_origin"),
-                    **_anchor_metadata(metadata),
-                )
-            )
+        if auth_rejected:
+            cache_key = None
+        candidates, lexical_count = _rank_candidate_pool(
+            query, pool, capacity=max(query_top_k, settings.rag_rerank_top_n * 2),
+        )
 
         rerank_applied = False
         rerank_error = None
@@ -529,7 +595,7 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                 else:
                     rerank_applied = False
                     rerank_error = "empty_rerank_results"
-                    logger.warning("Rerank returned no valid indices; using embedding order")
+                    logger.warning("Rerank returned no valid indices; using retrieval order")
             except Exception as exc:
                 rerank_error = str(exc)
 
@@ -562,6 +628,7 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                 scope_applied=scope_applied,
                 requested_top_k=requested_top_k,
                 candidate_count=len(candidates),
+                lexical_candidate_count=lexical_count,
                 returned_count=len(hits),
                 rerank_applied=rerank_applied,
                 rerank_error=rerank_error,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 
 import httpx
 
@@ -58,9 +59,7 @@ def rerank_texts(query: str, documents: list[str], top_n: int) -> list[RerankIte
             raw = read_limited_bytes(
                 response, max_bytes=2 * 1024 * 1024, label="Qwen rerank response"
             )
-            data = httpx.Response(
-                response.status_code, headers=response.headers, content=raw
-            ).json()
+            data = json.loads(raw)
 
     if isinstance(data, dict) and data.get("code"):
         raise RuntimeError(f"Qwen rerank API error: {data}")

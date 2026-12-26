@@ -450,7 +450,7 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
             return rows
 
         self.get_collection.return_value = SimpleNamespace(
-            query=record_query, configuration_json=collection.configuration_json
+            query=record_query, get=collection.get, configuration_json=collection.configuration_json
         )
         ids = ["a", "b", "c", "d", "foreign", "pending"]
         collection.add(

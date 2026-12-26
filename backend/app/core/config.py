@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     qwen_rerank_model: str = "qwen3-rerank"
     qwen_rerank_url: str = "https://dashscope.aliyuncs.com/compatible-api/v1/reranks"
     rag_min_embedding_score: float = 0.2
+    rag_hybrid_lexical_enabled: bool = True
+    rag_hybrid_rrf_k: int = 60
+    rag_hybrid_lexical_weight: float = 0.85
+    rag_hybrid_max_lexical_candidates: int = 40
+    rag_hybrid_min_lexical_score: float = 0.35
     rag_rerank_enabled: bool = True
     rag_rerank_top_n: int = 8
     rag_min_rerank_score: float = 0.40
