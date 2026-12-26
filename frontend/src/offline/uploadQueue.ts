@@ -38,7 +38,9 @@ export type PendingUploadVoicePayload = {
   remoteDocId?: string | null;
 };
 
-export type PendingUploadTask =
+type DocumentPurpose = 'study' | 'record';
+
+export type PendingUploadTask = { documentPurpose?: DocumentPurpose } & (
   | {
       id: string;
       deviceUuid?: string;
@@ -70,7 +72,8 @@ export type PendingUploadTask =
       payload: PendingUploadVoicePayload;
       createdAt: string;
       status: PendingUploadStatus;
-    };
+    }
+);
 
 export type ReplayResultItem = {
   taskId: string;
@@ -365,7 +368,8 @@ export const readPendingUploads = (): PendingUploadTask[] => {
 export const readPendingUploadsForReplay = (): PendingUploadTask[] =>
   [...readPendingUploads()].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 
-export const enqueuePendingTextDraft = (payload: {
+export const enqueuePendingTextDraft = ({ documentPurpose, ...payload }: {
+  documentPurpose?: DocumentPurpose;
   title: string;
   raw_content: string;
 }): PendingUploadTask =>
@@ -373,12 +377,13 @@ export const enqueuePendingTextDraft = (payload: {
     id: createTaskId(),
     deviceUuid: currentDeviceUuid(),
     kind: 'text',
+    documentPurpose,
     payload,
     createdAt: new Date().toISOString(),
     status: 'pending',
   });
 
-export const enqueuePendingLinkImport = (payload: { url: string }): PendingUploadTask => {
+export const enqueuePendingLinkImport = (payload: { url: string; documentPurpose?: DocumentPurpose }): PendingUploadTask => {
   const normalizedUrl = normalizeUserWebUrlInput(payload.url);
   const normalizedKey = getUserWebUrlIdentity(normalizedUrl);
   const existing = readPendingUploads().find(
@@ -392,13 +397,14 @@ export const enqueuePendingLinkImport = (payload: { url: string }): PendingUploa
     id: createTaskId(),
     deviceUuid: currentDeviceUuid(),
     kind: 'link',
+    documentPurpose: payload.documentPurpose,
     payload: { url: normalizedUrl },
     createdAt: new Date().toISOString(),
     status: 'pending',
   });
 };
 
-export const enqueuePendingFileUpload = async (file: File): Promise<PendingUploadTask> => {
+export const enqueuePendingFileUpload = async (file: File, documentPurpose?: DocumentPurpose): Promise<PendingUploadTask> => {
   const taskId = createTaskId();
   const blobKey = createBlobKey(taskId);
   await putPendingUploadFileRecord(blobKey, {
@@ -413,6 +419,7 @@ export const enqueuePendingFileUpload = async (file: File): Promise<PendingUploa
     id: taskId,
     deviceUuid: currentDeviceUuid(),
     kind: 'file',
+    documentPurpose,
     payload: {
       name: file.name,
       type: file.type,
@@ -431,6 +438,7 @@ export const enqueuePendingFileUpload = async (file: File): Promise<PendingUploa
 };
 
 export const enqueuePendingVoiceUpload = async (payload: {
+  documentPurpose?: DocumentPurpose;
   file: File;
   durationSec: number;
   note: string;
@@ -449,6 +457,7 @@ export const enqueuePendingVoiceUpload = async (payload: {
     id: taskId,
     deviceUuid: currentDeviceUuid(),
     kind: 'voice',
+    documentPurpose: payload.documentPurpose,
     payload: {
       name: payload.file.name,
       type: payload.file.type,

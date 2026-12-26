@@ -151,14 +151,16 @@ def _index_memory(client, row: dict) -> None:
     try:
         embedding = embed_memory(text)
     except Exception:
-        return _handle_index_failure(client, row)
-    _check_index_permission(client, row)
-    write_id = str(uuid4())
-    try:
-        upsert_learning_memory_vector(row=row, text=text, embedding=embedding, write_id=write_id)
-    except Exception:
-        return _handle_index_failure(client, row, write_id=write_id)
-    _check_index_permission(client, row, write_id=write_id)
+        with _get_memory_lock(row["device_uuid"], row["id"]):
+            return _handle_index_failure(client, row)
+    with _get_memory_lock(row["device_uuid"], row["id"]):
+        _check_index_permission(client, row)
+        write_id = str(uuid4())
+        try:
+            upsert_learning_memory_vector(row=row, text=text, embedding=embedding, write_id=write_id)
+        except Exception:
+            return _handle_index_failure(client, row, write_id=write_id)
+        _check_index_permission(client, row, write_id=write_id)
 
 
 def _save(client, values: dict, old: dict | None = None) -> dict:
@@ -175,10 +177,10 @@ def _save(client, values: dict, old: dict | None = None) -> dict:
         if exc.code == "23505":
             raise HTTPException(409, "Memory local ID already exists") from None
         raise
-    with _get_memory_lock(row["device_uuid"], row["id"]):
-        if _authorized(row):
-            _index_memory(client, row)
-        elif old and old["allow_rag_index"]:
+    if _authorized(row):
+        _index_memory(client, row)
+    elif old and old["allow_rag_index"]:
+        with _get_memory_lock(row["device_uuid"], row["id"]):
             # A delayed revocation must not remove a newer reauthorization.
             current = _memory(client, row["id"])
             if not _authorized(current):

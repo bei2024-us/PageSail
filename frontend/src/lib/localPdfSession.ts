@@ -55,6 +55,16 @@ export type LocalPdfSource =
 export const MIN_PDF_SCALE = 0.5;
 export const MAX_PDF_SCALE = 3.0;
 export const DEFAULT_PDF_SCALE = 1.0;
+export const MAX_PDF_CANVAS_PIXELS = 4_194_304;
+
+export function pdfCanvasOutputScale(width: number, height: number, pixelRatio: number): number {
+  let outputScale = Math.min(pixelRatio || 1, 2);
+  if (width * height * outputScale * outputScale > MAX_PDF_CANVAS_PIXELS) {
+    // A fixed 0.5 floor would exceed the pixel budget for very large poster pages.
+    outputScale = Math.sqrt(MAX_PDF_CANVAS_PIXELS / Math.max(1, width * height));
+  }
+  return outputScale;
+}
 
 export function clampPdfPage(page: number, pageCount: number): number {
   const safeCount = Number.isFinite(pageCount) && pageCount >= 1 ? Math.floor(pageCount) : 1;
@@ -352,16 +362,9 @@ export type OpenLocalPdfResult = {
   pdfDocument: PDFDocumentProxy;
 };
 
-export async function openLocalPdfDocument(
-  source: LocalPdfSource,
-  options?: {
-    fileName?: string;
-    initialPage?: number;
-    initialScale?: number;
-    baseUrl?: string;
-    signal?: AbortSignal;
-  },
-): Promise<OpenLocalPdfResult> {
+type PdfLoadingTask = { promise: Promise<PDFDocumentProxy>; destroy: () => Promise<void> | void };
+
+async function startPdfLoad(initOptions: ReturnType<typeof buildLocalPdfDocumentOptions>) {
   const [pdfjs, workerModule] = await Promise.all([
     import('pdfjs-dist/legacy/build/pdf.mjs'),
     import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
@@ -372,6 +375,21 @@ export async function openLocalPdfDocument(
     pdfjsWorkerConfigured = true;
   }
 
+  return pdfjs.getDocument(initOptions);
+}
+
+export async function openLocalPdfDocument(
+  source: LocalPdfSource,
+  options?: {
+    fileName?: string;
+    initialPage?: number;
+    initialScale?: number;
+    baseUrl?: string;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    startLoad?: (options: ReturnType<typeof buildLocalPdfDocumentOptions>) => PdfLoadingTask;
+  },
+): Promise<OpenLocalPdfResult> {
   const effectiveBaseUrl =
     options?.baseUrl ??
     (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
@@ -379,23 +397,26 @@ export async function openLocalPdfDocument(
       : '/');
 
   const initOptions = buildLocalPdfDocumentOptions(source, effectiveBaseUrl);
-  const loadingTask = pdfjs.getDocument(initOptions);
+  const loadingTask = options?.startLoad?.(initOptions) ?? await startPdfLoad(initOptions);
+  const timeoutMs = options?.timeoutMs ?? ('url' in source && /^https?:\/\//i.test(source.url) ? 30_000 : undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const signal = options?.signal;
-  // M1: destroy in-flight PDFDocumentLoadingTask when caller unmounts or switches source.
-  const handleAbort = () => {
-    void Promise.resolve(loadingTask.destroy()).catch(() => {});
-  };
-  if (signal?.aborted) {
-    handleAbort();
-    throw new DOMException('PDF load aborted', 'AbortError');
-  }
-  signal?.addEventListener('abort', handleAbort, { once: true });
+  let handleAbort: (() => void) | undefined;
   try {
-    const pdfDocument = await loadingTask.promise;
-    if (signal?.aborted) {
-      handleAbort();
-      throw new DOMException('PDF load aborted', 'AbortError');
-    }
+    const pdfDocument = await new Promise<PDFDocumentProxy>((resolve, reject) => {
+      const cancel = (error: Error) => {
+        reject(error);
+        void Promise.resolve().then(() => loadingTask.destroy()).catch(() => {});
+      };
+      loadingTask.promise.then(resolve, reject);
+      handleAbort = () => cancel(new DOMException('PDF load aborted', 'AbortError'));
+      if (signal?.aborted) return handleAbort();
+      signal?.addEventListener('abort', handleAbort, { once: true });
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => cancel(new Error('PDF 加载超时，请重试。')), timeoutMs);
+      }
+    });
+    if (signal?.aborted) throw new DOMException('PDF load aborted', 'AbortError');
     const session = createLocalPdfSession(pdfDocument, {
       fileName: options?.fileName,
       initialPage: options?.initialPage,
@@ -404,6 +425,7 @@ export async function openLocalPdfDocument(
     });
     return { session, pdfDocument };
   } finally {
-    signal?.removeEventListener('abort', handleAbort);
+    clearTimeout(timer);
+    if (handleAbort) signal?.removeEventListener('abort', handleAbort);
   }
 }

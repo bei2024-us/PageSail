@@ -267,15 +267,24 @@ export default function MindSyncArchive({
     }
   }, []);
 
-  const refreshLoadedArchives = useCallback(async () => {
-    const loadedCount = archivesRef.current.length;
+  const refreshLoadedArchives = useCallback(async (cancelled: () => boolean) => {
+    const loaded = archivesRef.current;
+    const loadedCount = loaded.length;
     if (loadedCount === 0) {
       return;
     }
     setError(null);
     try {
-      const list = await fetchMindSyncArchives(Math.max(loadedCount, PAGE_SIZE), 0);
-      setArchives(list);
+      const list = await fetchMindSyncArchives(Math.min(Math.max(loadedCount, PAGE_SIZE), 100), 0);
+      if (cancelled() || archivesRef.current !== loaded) return;
+      // Keep already loaded pages beyond the API limit; refresh pending rows there too.
+      for (let offset = 100; offset < loadedCount; offset += 100) {
+        const page = loaded.slice(offset, offset + 100);
+        list.push(...(shouldPollMindSyncArchives(page)
+          ? await fetchMindSyncArchives(page.length, offset)
+          : page));
+        if (cancelled() || archivesRef.current !== loaded) return;
+      }
       await Promise.all(
         list.map((item) =>
           updateCachedAudioMetadata({
@@ -285,16 +294,15 @@ export default function MindSyncArchive({
           }),
         ),
       );
+      if (cancelled() || archivesRef.current !== loaded) return;
+      setArchives(list);
       setNextOffset(list.length);
       setLastCheckedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
     } catch (err) {
       const message = err instanceof Error ? err.message : '加载失败';
-      const cachedList = await loadCachedArchives();
-      if (cachedList.length === 0) {
-        setError(message);
-      }
+      if (!cancelled()) setError(`归档刷新失败，将自动重试：${message}`);
     }
-  }, [loadCachedArchives]);
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -303,22 +311,33 @@ export default function MindSyncArchive({
     })();
   }, [loadInitialArchives, runAutoMindSyncCheck]);
 
+  const shouldPoll = shouldPollMindSyncArchives(archives);
+  const pollInFlight = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    if (!shouldPollMindSyncArchives(archives)) {
-      setIsPolling(false);
-      return;
-    }
+    setIsPolling(shouldPoll);
+    if (!shouldPoll) return;
 
-    setIsPolling(true);
-    const timer = window.setInterval(() => {
-      refreshLoadedArchives();
-    }, POLL_INTERVAL_MS);
-
-    return () => {
-      window.clearInterval(timer);
-      setIsPolling(false);
+    let cancelled = false;
+    let timer: number;
+    const schedule = () => {
+      if (!cancelled && shouldPollMindSyncArchives(archivesRef.current)) {
+        timer = window.setTimeout(tick, POLL_INTERVAL_MS);
+      }
     };
-  }, [archives, refreshLoadedArchives]);
+    const tick = async () => {
+      if (cancelled || !shouldPollMindSyncArchives(archivesRef.current)) return;
+      pollInFlight.current = refreshLoadedArchives(() => cancelled);
+      await pollInFlight.current;
+      pollInFlight.current = null;
+      schedule();
+    };
+    if (pollInFlight.current) void pollInFlight.current.then(schedule);
+    else schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [shouldPoll, refreshLoadedArchives]);
 
   const monthGroups = useMemo(() => {
     if (archives.length === 0) {

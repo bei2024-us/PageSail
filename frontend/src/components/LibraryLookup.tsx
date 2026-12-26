@@ -94,10 +94,22 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
   const visible = useMemo(() => docs.filter((d) => d.device_uuid === device), [docs, device]);
   const titles = useMemo(() => new Map(visible.map((d) => [d.id, d.title])), [visible]);
   const archivedDocIds = useMemo(() => new Set(titles.keys()), [titles]);
-  const confirmedTermCount = useMemo(
-    () => listConfirmedTerms({ status: 'confirmed', deviceUuid: device }).length,
+  const [domain, setDomain] = useState('');
+  const confirmedTerms = useMemo(
+    () => listConfirmedTerms({ status: 'confirmed', deviceUuid: device }),
     [device, revision],
   );
+
+  const confirmedTermCount = confirmedTerms.length;
+  const domains = useMemo(() => {
+    const distinct = new Map<string, string>();
+    for (const term of confirmedTerms) {
+      const name = term.domain?.trim();
+      if (name) distinct.set(name.toLowerCase(), name);
+    }
+    return [...distinct.values()];
+  }, [confirmedTerms]);
+  const selectedDomain = domains.includes(domain) ? domain : '';
 
   const folderOptions = useMemo(
     () => [{ id: 'inbox', name: '待整理' }, ...filing.folders],
@@ -109,8 +121,8 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
     [visible, filing, scopeMode, folderId],
   );
   const buildSearchKey = useCallback((value: string, searchMode = mode, searchTab = tab, searchScopeMode = scopeMode, searchFolderId = folderId, searchAllowCloud = allowCloud) =>
-    JSON.stringify([value.trim(), searchMode, searchTab, searchScopeMode, searchFolderId, searchAllowCloud]),
-  [allowCloud, folderId, mode, scopeMode, tab]);
+    JSON.stringify([value.trim(), searchMode, searchTab, searchScopeMode, searchFolderId, searchAllowCloud, selectedDomain]),
+  [allowCloud, folderId, mode, scopeMode, selectedDomain, tab]);
   const currentSearchKey = buildSearchKey(query);
 
   const records = useMemo(() => {
@@ -183,6 +195,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
           folderId,
           allowCloud,
           deviceUuid: device,
+          domain: selectedDomain || undefined,
           memories: records,
           signal: controller.signal,
         });
@@ -200,7 +213,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
         }
       }
     },
-    [allowCloud, device, filing, folderId, mode, records, scopeMode, tab, visible],
+    [allowCloud, buildSearchKey, device, filing, folderId, mode, records, scopeMode, selectedDomain, tab, visible],
   );
 
   useEffect(() => {
@@ -216,7 +229,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
     if (submittedQuery.trim() && submittedQuery.trim() === query.trim()) {
       void runSearch(submittedQuery);
     }
-  }, [allowCloud, folderId, mode, revision, scopeMode, tab]);
+  }, [allowCloud, folderId, mode, revision, scopeMode, selectedDomain, tab]);
 
   const toggleExpandDoc = (docId: string) => {
     setExpandedDocIds((prev) => {
@@ -436,6 +449,17 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                 </option>
               ))}
             </select>
+            {domains.length > 0 && (
+              <select
+                aria-label="术语领域"
+                value={selectedDomain}
+                onChange={(event) => setDomain(event.target.value)}
+                className="max-w-32 rounded-lg border border-current/15 bg-transparent px-2 py-1.5 text-xs"
+              >
+                <option value="">全部领域</option>
+                {domains.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            )}
           </div>
           {mode === 'combined' && tab !== '联想记录' && (
             <label className="flex cursor-pointer items-center gap-1.5 opacity-80">

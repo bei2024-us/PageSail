@@ -45,9 +45,10 @@ export type StudyGuideItem = {
   updated_at?: string | null;
 };
 
-export const fetchStudyGuide = async (docId: string): Promise<StudyGuideItem> =>
+export const fetchStudyGuide = async (docId: string, options?: { signal?: AbortSignal }): Promise<StudyGuideItem> =>
   apiFetch<StudyGuideItem>(`/api/v1/documents/${encodeURIComponent(docId)}/study-guide`, {
     method: 'GET',
+    signal: options?.signal,
   });
 
 export const generateStudyGuide = async (

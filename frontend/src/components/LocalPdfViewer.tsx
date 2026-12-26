@@ -9,6 +9,7 @@ import {
   clampPdfPage,
   clampPdfScale,
   openLocalPdfDocument,
+  pdfCanvasOutputScale,
   type LocalPdfPageSearchMatch,
   type LocalPdfPageTextInfo,
   type LocalPdfSelectionContext,
@@ -62,6 +63,8 @@ export function LocalPdfViewer({
   onSessionReadyRef.current = onSessionReady;
 
   const [isLoading, setIsLoading] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [renderRetryTick, setRenderRetryTick] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(initialPage);
@@ -105,6 +108,7 @@ export function LocalPdfViewer({
     cancelActiveRender();
     setPdfDoc(null);
     setLoadError(null);
+    setRenderError(null);
     setPageTextInfo(null);
     setSearchMatches([]);
 
@@ -194,6 +198,7 @@ export function LocalPdfViewer({
 
     const seq = renderSeqRef.current + 1;
     renderSeqRef.current = seq;
+    setRenderError(null);
     cancelActiveRender();
     session.goToPage(currentPage);
 
@@ -216,7 +221,7 @@ export function LocalPdfViewer({
 
         session.setScale(effectiveScale);
         const viewport = page.getViewport({ scale: effectiveScale });
-        const outputScale = Math.min(window.devicePixelRatio || 1, 2);
+        const outputScale = pdfCanvasOutputScale(viewport.width, viewport.height, window.devicePixelRatio);
 
         canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
         canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
@@ -261,15 +266,16 @@ export function LocalPdfViewer({
           return;
         }
         if (renderSeqRef.current === seq) {
-          setLoadError('当前页面渲染失败，请尝试切换缩放比例或重新打开。');
+          setRenderError('当前页面渲染失败。');
         }
       }
     })();
 
     return () => {
+      renderSeqRef.current += 1;
       cancelActiveRender();
     };
-  }, [cancelActiveRender, containerWidth, currentPage, fitWidth, isLoading, pageCount, pdfDoc, scale]);
+  }, [cancelActiveRender, containerWidth, currentPage, fitWidth, isLoading, pageCount, pdfDoc, renderRetryTick, scale]);
 
   const navigateToPage = (targetPage: number) => {
     if (pageCount === 0) return;
@@ -479,8 +485,16 @@ export function LocalPdfViewer({
             {loadError}
           </div>
         )}
+        {renderError && (
+          <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+            {renderError}
+            <button type="button" className="ml-2 underline" onClick={() => setRenderRetryTick((tick) => tick + 1)}>
+              重试当前页
+            </button>
+          </div>
+        )}
         {!isLoading && !loadError && pageCount > 0 && (
-          <div className="relative bg-white shadow-md">
+          <div hidden={Boolean(renderError)} className="relative bg-white shadow-md">
             <canvas ref={canvasRef} className="block" />
             <div
               ref={textLayerRef}

@@ -97,15 +97,17 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
       return;
     }
     const seq = ++requestSeqRef.current;
-    fetchStudyGuide(docId)
+    const controller = new AbortController();
+    fetchStudyGuide(docId, { signal: controller.signal })
       .then((res) => {
-        if (requestSeqRef.current === seq) {
+        if (!controller.signal.aborted && requestSeqRef.current === seq) {
           setGuide(res);
         }
       })
       .catch(() => {
         // 404 simply means no persisted guide yet — fall back smoothly to local map.
       });
+    return () => controller.abort();
   }, [docId, guide?.doc_id, allowRemoteFetch]);
 
   const localMap = useMemo(() => buildLocalFallbackStudyMap(title, blocks), [title, blocks]);

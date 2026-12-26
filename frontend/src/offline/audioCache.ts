@@ -223,7 +223,10 @@ export const listCachedAudioRecords = async (
 export const isAudioCached = async (
   kind: AudioCacheKind,
   ownerId: string,
-): Promise<boolean> => Boolean(await getCachedAudioRecord(kind, ownerId));
+): Promise<boolean> => {
+  const record = await getCachedAudioRecord(kind, ownerId);
+  return Boolean(record && await getAudioBlobRecord(record.blobKey));
+};
 
 export const cacheAudioFile = async (params: {
   kind: AudioCacheKind;

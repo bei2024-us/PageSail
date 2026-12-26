@@ -44,12 +44,20 @@ router = APIRouter(prefix="/api/v1/rag", tags=["RAG"])
 _VECTOR_SYNC_VERSION_DIGEST_CHARS = 24
 _inline_cache: OrderedDict[tuple, tuple[float, RagInlineResponse, list[dict]]] = OrderedDict()
 _cache_lock = threading.Lock()
-_device_cache_generations: dict[str, int] = {}
+_MAX_DEVICE_GENERATIONS = 2048
+_device_cache_generations = OrderedDict[str, int]()
 _global_cache_generation = 0
 
 
 def _cache_generation_locked(device_uuid: str) -> tuple[int, int]:
-    return _global_cache_generation, _device_cache_generations.get(device_uuid, 0)
+    global _global_cache_generation
+    generation = _device_cache_generations.setdefault(device_uuid, 0)
+    _device_cache_generations.move_to_end(device_uuid)
+    if len(_device_cache_generations) > _MAX_DEVICE_GENERATIONS:
+        _device_cache_generations.popitem(last=False)
+        # Reject in-flight writes even if the evicted counter later starts over.
+        _global_cache_generation += 1
+    return _global_cache_generation, generation
 
 
 def _capture_cache_generation(device_uuid: str) -> tuple[int, int]:
@@ -66,7 +74,8 @@ def clear_inline_rag_cache(device_uuid: str | None = None) -> int:
             _global_cache_generation += 1
             _device_cache_generations.clear()
         else:
-            _device_cache_generations[device_uuid] = _device_cache_generations.get(device_uuid, 0) + 1
+            _, generation = _cache_generation_locked(device_uuid)
+            _device_cache_generations[device_uuid] = generation + 1
         keys = [key for key in _inline_cache if device_uuid is None or key[0] == device_uuid]
         for key in keys:
             del _inline_cache[key]
@@ -318,7 +327,7 @@ def _anchor_metadata(metadata: dict) -> dict:
     }
 
 
-def _distance_to_similarity(raw_distance: object) -> float | None:
+def _distance_to_similarity(raw_distance: object, *, space: str | None = None) -> float | None:
     if isinstance(raw_distance, bool) or not isinstance(raw_distance, (float, int)):
         return None
     try:
@@ -327,6 +336,7 @@ def _distance_to_similarity(raw_distance: object) -> float | None:
         return None
     if not math.isfinite(distance):
         return None
+    # Legacy L2 and unknown spaces historically use the same clipped score as cosine.
     return max(0.0, min(1.0, 1.0 - distance))
 
 
@@ -408,6 +418,7 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
         # Pull extra candidates so we can safely filter out current reading doc.
         query_top_k = min(max(requested_top_k * 6, requested_top_k + 8), 30)
         collection = get_or_create_collection()
+        collection_space = get_collection_space(collection)
         query_conditions: list[dict] = [{"device_uuid": device_uuid}, {"rag_status": "ready"}]
         if normalized_scope is not None:
             query_conditions.append({"doc_id": {"$in": normalized_scope}})
@@ -462,7 +473,9 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                 continue
             if exclude_doc_id and doc_id == exclude_doc_id:
                 continue
-            score = _distance_to_similarity(distances[idx] if idx < len(distances) else None)
+            score = _distance_to_similarity(
+                distances[idx] if idx < len(distances) else None, space=collection_space,
+            )
             if score is None:
                 continue
             normalized_chunk_id = str(chunk_id)
@@ -545,7 +558,7 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
             trace=_build_trace(
                 started_at=started_at,
                 collection_name=collection_name,
-                space=get_collection_space(collection),
+                space=collection_space,
                 scope_applied=scope_applied,
                 requested_top_k=requested_top_k,
                 candidate_count=len(candidates),

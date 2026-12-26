@@ -54,11 +54,14 @@ def _config(request: Request, device_uuid: str, byok: ByokLlmConfig | None) -> B
 
 @router.get(_PATH, response_model=DocumentTranslationsResponse)
 def get_translations(doc_id: UUID, target_lang: TargetLang = Query(default="zh-CN"),
-                     device_uuid: str = Depends(get_device_uuid)):
+                     device_uuid: str = Depends(get_device_uuid),
+                     model_version: str | None = Query(default=None, max_length=120)):
     client = scoped_client(get_supabase_client(), device_uuid)
     _fetch_owned_doc(client, device_uuid, doc_id)
-    rows = (client.table(_TABLE).select(_FIELDS).eq("doc_id", str(doc_id)).eq("target_lang", target_lang)
-            .order("updated_at", desc=True).execute().data)
+    query = client.table(_TABLE).select(_FIELDS).eq("doc_id", str(doc_id)).eq("target_lang", target_lang)
+    if isinstance(model_version, str) and model_version.strip():
+        query = query.eq("model_version", model_version.strip())
+    rows = query.order("updated_at", desc=True).execute().data
     latest = {}
     for row in rows:
         latest.setdefault(row["anchor_id"], row)

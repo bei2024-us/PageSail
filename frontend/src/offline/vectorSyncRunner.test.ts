@@ -7,6 +7,8 @@ import {
   __resetVectorStoreForTests,
   applyVectorSyncDelta,
   ensureLocalVectorStorePersisted,
+  ensureLocalVectorStoreHydrated,
+  readLocalVectorStore,
 } from './vectorStore';
 import {
   __installIndexedDbJsonMemoryStoreForTests,
@@ -163,4 +165,41 @@ test('does not resume from a cursor when the persisted snapshot is missing', asy
   });
 
   assert.equal(calls[0]?.cursor, undefined);
+});
+
+test('global full sync keeps the complete snapshot through failure and publishes both pages together', async () => {
+  const chunk = (id: string) => ({ chunk_id: id, doc_id: id, content: id, chunk_index: 0 });
+  await syncAllVectorDeltaPages({ pullPage: async () => response('old', [chunk('old')]) });
+  let fail = true;
+  const pullPage = async ({ cursor, last_version }: VectorSyncDeltaRequest) => {
+    if (!cursor) {
+      assert.equal(last_version, 'old');
+      return response('new', [chunk('a')], { has_more: true, next_cursor: '1', total_vectors: 2 });
+    }
+    assert.equal(readLocalVectorStore()?.version, 'old');
+    if (fail) throw new Error('offline');
+    return response('new', [chunk('b')], { total_vectors: 2 });
+  };
+  await assert.rejects(syncAllVectorDeltaPages({ pullPage }), /offline/);
+  __clearVectorStoreMemoryForTests();
+  await ensureLocalVectorStoreHydrated();
+  assert.deepEqual(readLocalVectorStore()?.chunks.map((item) => item.chunkId), ['old']);
+  fail = false;
+  const result = await syncAllVectorDeltaPages({ pullPage });
+  assert.equal(result.syncedCount, 2);
+  __clearVectorStoreMemoryForTests();
+  await ensureLocalVectorStoreHydrated();
+  assert.deepEqual(readLocalVectorStore()?.chunks.map((item) => item.chunkId), ['a', 'b']);
+});
+
+test('global staging stops after three restarts without replacing the previous snapshot', async () => {
+  await syncAllVectorDeltaPages({ pullPage: async () => response('stable', []) });
+  let starts = 0;
+  await assert.rejects(syncAllVectorDeltaPages({
+    pullPage: async ({ cursor }) => cursor
+      ? response('changed', [])
+      : response(`version-${++starts}`, [], { has_more: true, next_cursor: '1' }),
+  }), /版本持续变化/);
+  assert.equal(starts, 4);
+  assert.equal(readLocalVectorStore()?.version, 'stable');
 });

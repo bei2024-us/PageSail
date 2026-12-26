@@ -1,5 +1,6 @@
 """Document CRUD and single-document podcast endpoints."""
 
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 import hashlib
 import mimetypes
@@ -155,7 +156,8 @@ def _get_background_enqueue_lock(device_uuid: str, job_type: str, resource_id: s
         return lock
 
 
-_UPLOAD_TASKS: dict[str, dict] = {}
+_MAX_UPLOAD_TASKS = 500
+_UPLOAD_TASKS = OrderedDict[str, dict]()
 _DOCUMENT_LIST_DEFAULT_LIMIT = 50
 _DOCUMENT_LIST_MAX_LIMIT = 100
 _DOCUMENT_LIST_PREVIEW_CHARS = 1200
@@ -1199,7 +1201,13 @@ def _run_voice_note_task(
 
 def _persist_upload_task(task: dict) -> None:
     with _UPLOAD_TASKS_LOCK:
-        _UPLOAD_TASKS[task["task_id"]] = task
+        task_id = task["task_id"]
+        _UPLOAD_TASKS[task_id] = task
+        _UPLOAD_TASKS.move_to_end(task_id)
+        while len(_UPLOAD_TASKS) > _MAX_UPLOAD_TASKS:
+            oldest = next((key for key, item in _UPLOAD_TASKS.items()
+                           if item.get("status") in {"ready", "failed"}), next(iter(_UPLOAD_TASKS)))
+            del _UPLOAD_TASKS[oldest]
 
 
 def _get_upload_task(task_id: str) -> dict | None:
@@ -1350,6 +1358,7 @@ def _update_upload_task(task_id: str, **changes) -> dict | None:
         if not task:
             return None
         task.update(changes)
+        _UPLOAD_TASKS.move_to_end(task_id)
         task["updated_at"] = _utc_now_iso()
         return dict(task)
 

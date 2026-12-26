@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'readverse:pending-vector-sync:v1';
 const MAX_ATTEMPTS = 6;
-type Pending = Record<string, number>;
+type Pending = Record<string, { attempts: number; nextRetryAt: number }>;
 let fallback: Pending = {};
 let hasMemory = false;
 
@@ -9,8 +9,17 @@ const read = (): Pending => {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return Object.fromEntries(Object.entries(parsed).filter(([id, attempts]) =>
-        Boolean(id) && typeof attempts === 'number' && attempts >= 0 && attempts <= MAX_ATTEMPTS));
+      const pending: Pending = Object.create(null);
+      for (const [id, value] of Object.entries(parsed)) {
+        const { attempts, nextRetryAt } = typeof value === 'number'
+          ? { attempts: value, nextRetryAt: 0 }
+          : value ?? {};
+        if (id && Number.isInteger(attempts) && attempts >= 0 && attempts <= MAX_ATTEMPTS &&
+            Number.isFinite(nextRetryAt) && nextRetryAt >= 0) {
+          pending[id] = { attempts, nextRetryAt };
+        }
+      }
+      return pending;
     }
   } catch {
     // Storage may be unavailable or contain an older incompatible value.
@@ -31,13 +40,16 @@ const write = (pending: Pending): void => {
 export const queuePendingVectorSync = (docIds: string[]): void => {
   const pending = read();
   for (const id of docIds) {
-    if (id && !(id in pending)) pending[id] = 0;
+    if (id && !(id in pending)) pending[id] = { attempts: 0, nextRetryAt: 0 };
   }
   write(pending);
 };
 
-export const pendingVectorSyncDocIds = (): string[] =>
-  Object.entries(read()).filter(([, attempts]) => attempts < MAX_ATTEMPTS).map(([id]) => id);
+export const pendingVectorSyncDocIds = (now = Date.now()): string[] =>
+  Object.entries(read())
+    .filter(([, state]) => state.attempts < MAX_ATTEMPTS && state.nextRetryAt <= now)
+    .slice(0, 100)
+    .map(([id]) => id);
 
 export const clearPendingVectorSyncForDocs = (docIds: string[]): void => {
   const pending = read();
@@ -45,19 +57,28 @@ export const clearPendingVectorSyncForDocs = (docIds: string[]): void => {
   write(pending);
 };
 
-export const recordVectorSyncAttempt = (docIds: string[], completedDocIds: string[]): string[] => {
+const recordAttempt = (docIds: string[], completedDocIds: string[], transportErrorAt?: number): string[] => {
   const completed = new Set(completedDocIds);
   const pending = read();
   const failed: string[] = [];
-  for (const id of docIds) {
-    if (!(id in pending)) continue;
+  for (const id of new Set(docIds)) {
+    if (!Object.prototype.hasOwnProperty.call(pending, id)) continue;
     if (completed.has(id)) {
       delete pending[id];
     } else {
-      pending[id] = Math.min(MAX_ATTEMPTS, pending[id] + 1);
-      if (pending[id] === MAX_ATTEMPTS) failed.push(id);
+      const attempts = Math.min(MAX_ATTEMPTS, pending[id].attempts + 1);
+      const nextRetryAt = transportErrorAt === undefined ? 0
+        : transportErrorAt + Math.min(10 * 60_000, 15_000 * 2 ** Math.max(0, attempts - 1));
+      pending[id] = { attempts, nextRetryAt };
+      if (attempts === MAX_ATTEMPTS) failed.push(id);
     }
   }
   write(pending);
   return failed;
 };
+
+export const recordVectorSyncAttempt = (docIds: string[], completedDocIds: string[]): string[] =>
+  recordAttempt(docIds, completedDocIds);
+
+export const recordVectorSyncTransportError = (docIds: string[], now = Date.now()): string[] =>
+  recordAttempt(docIds, [], now);

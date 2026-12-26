@@ -983,6 +983,7 @@ test('legacy scope response discards fulfilled cloud translation hits and cloud 
   });
   assert.equal(result.legacyScopeUnsupported, true);
   assert.equal(result.cloudQueried, false);
+  assert.deepEqual(result.groups, [], 'even an in-folder translation must be discarded for legacy scope');
   assert.ok(result.groups.every((group) => group.primaryHit.channel !== 'cloud' && group.additionalHits.every((hit) => hit.channel !== 'cloud')));
 });
 
@@ -1138,3 +1139,57 @@ test('runShelfSemanticSearch handles B5 500-char query limit, B6 >500-doc scope,
   });
   assert.match(rejected.notice || '', /译文字面检索暂不可用/);
 });
+
+test('domain and reading memory mutations invalidate shelf results', async () => {
+  upsertConfirmedTerm({ left: 'PEFT', right: '参数高效微调', domain: 'ML' }, DEVICE_UUID);
+  const search = (domain: string) => runShelfSemanticSearch({
+    docs: baseDocs, filing: baseFiling, query: 'PEFT', mode: 'combined', tab: '全部',
+    scopeMode: 'all', allowCloud: false, deviceUuid: DEVICE_UUID, domain,
+    memories: listReadingMemories(new Set(baseDocs.map((doc) => doc.id))),
+    deps: { isLocalEmbeddingAvailable: () => false, retrieveLocalRag: () => [] },
+  });
+  const ml = await search('ML');
+  assert.ok(ml.groups.some((group) => group.primaryHit.matchType === 'confirmed_term'));
+  assert.equal((await search(' ml ')).cacheHit, true);
+  const other = await search('biology');
+  assert.equal(other.cacheHit, false);
+  assert.ok(other.groups.every((group) => group.primaryHit.matchType !== 'confirmed_term'));
+  assert.ok(addReaderAnnotation({
+    docId: 'doc-en-peft', paragraphIndex: 0, kind: 'recall', sourceDocId: 'doc-lora-only',
+    selectedText: 'PEFT', question: '与 LoRA 有什么关系？', note: 'PEFT 与低秩适配',
+  }));
+  const refreshed = await search('biology');
+  assert.equal(refreshed.cacheHit, false);
+  assert.ok(refreshed.groups.some((group) => [group.primaryHit, ...group.additionalHits]
+    .some((hit) => hit.matchType === 'relation')));
+  assert.equal((await search('biology')).cacheHit, true);
+});
+
+for (const failed of ['rag', 'translation']) {
+  test(`shelf retries after ${failed} failure and caches only recovered results`, async () => {
+    let attempts = 0;
+    const search = () => runShelfSemanticSearch({
+      docs: baseDocs, filing: baseFiling, query: 'retry cloud', mode: 'combined', tab: '全部',
+      scopeMode: 'all', allowCloud: true, deviceUuid: DEVICE_UUID,
+      deps: {
+        isLocalEmbeddingAvailable: () => false,
+        fetchCloudRag: async () => {
+          attempts++;
+          if (attempts === 1 && failed === 'rag') throw new Error('offline');
+          return { hits: [], trace: {
+            embedding_provider: 'qwen', embedding_model: 'e', collection_name: 'v', requested_top_k: 1,
+            candidate_count: 0, returned_count: 0, rerank_enabled: false, rerank_applied: false, latency_ms: 1,
+          } };
+        },
+        searchCloudTranslations: async ({ query }) => {
+          if (attempts === 1 && failed === 'translation') throw new Error('offline');
+          return { hits: [], query };
+        },
+      },
+    });
+    assert.ok((await search()).notice);
+    assert.equal((await search()).cacheHit, false);
+    assert.equal((await search()).cacheHit, true);
+    assert.equal(attempts, 2);
+  });
+}

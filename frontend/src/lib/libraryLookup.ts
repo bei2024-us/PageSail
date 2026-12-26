@@ -31,6 +31,7 @@ import {
 } from '../offline/terminologyStore';
 import {
   UNARCHIVED_SOURCE_LABEL,
+  getReadingMemoriesVersion,
   isUnarchivedAnnotation,
   type ReaderAnnotation,
 } from '../offline/readerAnnotations';
@@ -706,6 +707,8 @@ export type ShelfSearchCacheKeyParams = {
   allowCloud: boolean;
   allowCloudTranslationSearch?: boolean;
   docsRevision?: string;
+  domain?: string;
+  memoriesVersion?: string | number;
 };
 
 export function collectLocalTranslationHits(
@@ -793,6 +796,8 @@ export function buildShelfSearchCacheKey(params: ShelfSearchCacheKeyParams): str
     params.allowCloud ? 1 : 0,
     params.allowCloudTranslationSearch === false ? 0 : 1,
     params.docsRevision ?? '',
+    (params.domain ?? '').trim().toLowerCase(),
+    params.memoriesVersion ?? 0,
   ]);
 }
 
@@ -930,6 +935,9 @@ export async function runShelfSemanticSearch(
     vectorStoreVersion,
     translationCacheVersion,
     allowCloud: effectiveAllowCloud,
+    allowCloudTranslationSearch,
+    domain,
+    memoriesVersion: getReadingMemoriesVersion(),
     docsRevision,
   });
 
@@ -1012,6 +1020,7 @@ export async function runShelfSemanticSearch(
 
   let cloudHits: UnifiedSearchHit[] = [];
   let cloudTranslationHits: UnifiedSearchHit[] = [];
+  let cloudDegraded = false;
   let cloudQueried = false;
   let legacyScopeUnsupported = false;
   let notice: string | null = null;
@@ -1046,6 +1055,8 @@ export async function runShelfSemanticSearch(
           : Promise.resolve(null),
       ]);
 
+      cloudDegraded = ragSettled.status === 'rejected' ||
+        (allowCloudTranslationSearch && canQueryCloudTrans && transSettled.status === 'rejected');
       if (ragSettled.status === 'fulfilled') {
         const compat = evaluateCloudScopeCompatibility(ragSettled.value, scope.scopeDocIds);
         legacyScopeUnsupported = compat.legacyScopeUnsupported;
@@ -1104,7 +1115,7 @@ export async function runShelfSemanticSearch(
     cacheHit: false,
   };
 
-  if (!signal?.aborted) {
+  if (!signal?.aborted && !cloudDegraded) {
     setCacheEntry(cacheKey, result);
   }
   return result;

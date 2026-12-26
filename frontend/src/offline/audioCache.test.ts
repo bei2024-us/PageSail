@@ -6,6 +6,7 @@ import {
   cacheAudioFile,
   clearAllCachedAudio,
   getCachedAudioRecord,
+  isAudioCached,
   removeCachedAudio,
   resolvePreferredAudioSource,
 } from './audioCache';
@@ -199,4 +200,14 @@ test('cacheAudioFile follows an external cancellation signal', async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('audio metadata without its blob does not count as cached', async () => {
+  const storage = installStorage();
+  storage.setItem('readverse.offline.audio-cache.v1', JSON.stringify([{
+    kind: 'document', ownerId: 'orphan', blobKey: 'missing', remoteUrl: '/audio', title: 'audio',
+    mimeType: 'audio/mp3', byteSize: 100, cachedAt: new Date().toISOString(),
+  }]));
+  assert.ok(await getCachedAudioRecord('document', 'orphan'));
+  assert.equal(await isAudioCached('document', 'orphan'), false);
 });

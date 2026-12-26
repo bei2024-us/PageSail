@@ -19,7 +19,9 @@ import { createDocument, deleteDocument, fetchDocumentParseTask, importLinkDocum
 import { checkDocumentDuplicate, type DocumentDuplicateCheckResponse } from '../api/documentSource';
 import { DuplicateDocumentDialog } from '../components/DuplicateDocumentDialog';
 import { computeFileSha256 } from '../lib/fileSha256';
-import { clearPendingVectorSyncForDocs, pendingVectorSyncDocIds, queuePendingVectorSync, recordVectorSyncAttempt } from '../offline/pendingVectorSync';
+import { updateDocumentPurpose } from '../api/studyGuides';
+import { clearDocumentTranslationCache } from '../offline/translationCache';
+import { clearPendingVectorSyncForDocs, pendingVectorSyncDocIds, queuePendingVectorSync, recordVectorSyncAttempt, recordVectorSyncTransportError } from '../offline/pendingVectorSync';
 import { fetchVectorSyncStatus } from '../api/rag';
 import type { VectorSyncStatusResponse } from '../types/rag';
 import {
@@ -611,7 +613,8 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       }
       queuePendingVectorSync(docIds);
       if (!canAttemptAutoNetwork()) return;
-      const eligible = docIds.filter((id) => !vectorSyncInFlightRef.current.has(id));
+      const due = new Set(pendingVectorSyncDocIds());
+      const eligible = docIds.filter((id) => due.has(id) && !vectorSyncInFlightRef.current.has(id));
       if (eligible.length === 0) return;
       eligible.forEach((id) => vectorSyncInFlightRef.current.add(id));
       try {
@@ -627,7 +630,10 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         refreshVectorOverview();
         startBackgroundEmbeddingBackfillIfReady();
       } catch {
-        // 文档已可读时，向量增量同步失败不阻断主流程；用户仍可在资源管理里重试。
+        const exhausted = recordVectorSyncTransportError(eligible);
+        if (exhausted.length) {
+          setVectorSyncError(`${exhausted.length} 篇文档向量同步多次失败，请在资源管理中手动重试。`);
+        }
       } finally {
         eligible.forEach((id) => vectorSyncInFlightRef.current.delete(id));
       }
@@ -995,6 +1001,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     removeVectorDocsByIds([docId]);
     restoreVectorDocs([docId]);
     clearReaderQaHistory(docId);
+    clearDocumentTranslationCache(docId);
 
     try {
       for (const key of [docId, 'tts-cloud:' + docId, 'tts-mock:' + docId]) {
@@ -1134,6 +1141,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             const response = await createDocument({
               title,
               raw_content: rawContent,
+              document_purpose: task.documentPurpose,
             }, task.id);
             syncedDocIds.add(response.doc_id);
             completedImports.set(task.id, response.doc_id);
@@ -1178,7 +1186,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
               });
               continue;
             }
-            const response = await importLinkDocument({ url }, task.id);
+            const response = await importLinkDocument({ url, document_purpose: task.documentPurpose }, task.id);
             syncedDocIds.add(response.doc_id);
             completedImports.set(task.id, response.doc_id);
             await removePendingUploadById(task.id);
@@ -1215,6 +1223,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
                 file: voiceFile,
                 durationSec: task.payload.durationSec,
                 note: task.payload.note,
+                document_purpose: task.documentPurpose,
               }, task.id);
               await markPendingVoiceUploadAsProcessing(task.id, {
                 remoteDocId: response.doc_id,
@@ -1260,6 +1269,10 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             }
 
             if (matchedVoiceDoc.parse_status === 'ready') {
+              // Older voice upload endpoints ignore the multipart purpose field.
+              if (task.documentPurpose && matchedVoiceDoc.document_purpose !== task.documentPurpose) {
+                await updateDocumentPurpose(remoteDocId, task.documentPurpose);
+              }
               await removePendingUploadById(task.id);
               successCount += 1;
               shouldRefreshDocuments = true;
@@ -1314,7 +1327,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
               continue;
             }
 
-            const response = await uploadDocument(file, task.id);
+            const response = await uploadDocument(file, task.id, task.documentPurpose);
             await markPendingFileUploadAsProcessing(task.id, {
               remoteTaskId: response.task_id,
               remoteDocId: response.doc_id,
@@ -1814,7 +1827,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       const message = error instanceof Error ? error.message : '上传失败';
       if (shouldQueueAsOfflineTask(message)) {
         try {
-          await enqueuePendingFileUpload(file);
+          await enqueuePendingFileUpload(file, importPurpose);
           refreshPendingUploadCount();
           setQueueNoticeMessage('当前离线，文件已加入待同步队列。');
           setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'queued', errorMessage: null });
@@ -1929,7 +1942,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       const message = error instanceof Error ? error.message : '文本保存失败';
       if (shouldQueueAsOfflineTask(message)) {
         try {
-          enqueuePendingTextDraft({ title: deriveTextDocumentTitle(normalized), raw_content: normalized });
+          enqueuePendingTextDraft({ documentPurpose: importPurpose, title: deriveTextDocumentTitle(normalized), raw_content: normalized });
           refreshPendingUploadCount();
           setQueueNoticeMessage('当前离线，文本速记已加入待同步队列。');
           setFabPanel(null);
@@ -1967,6 +1980,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
         const response = await uploadVoiceNote({
           file: voiceFile,
+          document_purpose: importPurpose,
           durationSec: consumedSeconds,
           note: normalized,
         });
@@ -1982,6 +1996,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         const response = await createDocument({
           title,
           raw_content: rawContent,
+          document_purpose: importPurpose,
         });
         void syncDocumentVectorsThenBackfill([response.doc_id]);
         closeVoicePanel();
@@ -1993,7 +2008,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         const title = `语音速记 ${new Date().toLocaleString('zh-CN', { hour12: false })}`;
         const rawContent = `【语音速记】\n录制时长：${getCurrentRecordedSeconds()} 秒\n\n${normalized}`;
         try {
-          enqueuePendingTextDraft({ title, raw_content: rawContent });
+          enqueuePendingTextDraft({ documentPurpose: importPurpose, title, raw_content: rawContent });
           refreshPendingUploadCount();
           setQueueNoticeMessage('当前离线，语音速记已加入待同步队列。');
           closeVoicePanel();
@@ -2006,7 +2021,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           setVoiceErrorMessage('当前离线，录音副本生成失败，请重新录制后再试。');
         } else {
           try {
-            await enqueuePendingVoiceUpload({ file: voiceFile, durationSec: getCurrentRecordedSeconds(), note: normalized });
+            await enqueuePendingVoiceUpload({ documentPurpose: importPurpose, file: voiceFile, durationSec: getCurrentRecordedSeconds(), note: normalized });
             refreshPendingUploadCount();
             setQueueNoticeMessage('当前离线，语音录音已加入待同步队列，联网后会自动上传并转写。');
             closeVoicePanel();
@@ -2057,7 +2072,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       const message = error instanceof Error ? error.message : '链接导入失败';
       if (shouldQueueLinkImportAsOfflineTask(message)) {
         try {
-          enqueuePendingLinkImport({ url: normalized });
+          enqueuePendingLinkImport({ documentPurpose: importPurpose, url: normalized });
           refreshPendingUploadCount();
           setQueueNoticeMessage('当前离线，网页导入已加入待同步队列。');
           setFabPanel(null);

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+
 import chromadb
 from chromadb.api.models.Collection import Collection
 
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
 DEFAULT_COLLECTION_NAME = "readverse_chunks_qwen_v4_2048"
 
 
@@ -46,9 +49,15 @@ def get_or_create_collection(
     ):
         distance_space = settings.chroma_distance_space
     if distance_space:
-        return client.get_or_create_collection(
-            name=name, configuration={"hnsw": {"space": distance_space}}
+        expected = distance_space.strip().lower()
+        collection = client.get_or_create_collection(
+            name=name, configuration={"hnsw": {"space": expected}}
         )
+        actual = get_collection_space(collection)
+        if actual and actual != expected:
+            logger.warning("Chroma collection %s distance space mismatch: expected=%s actual=%s",
+                           name, distance_space, actual)
+        return collection
     return client.get_or_create_collection(name=name)
 
 
