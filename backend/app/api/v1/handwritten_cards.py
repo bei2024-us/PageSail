@@ -1,7 +1,6 @@
 """Device-owned handwritten cards; draft generation never grants indexing consent."""
 
 from datetime import datetime, timezone
-import json
 import logging
 import threading
 from weakref import WeakValueDictionary
@@ -9,7 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.core.byok import ByokLlmConfig, parse_byok_headers, resolve_generative_llm_access, sanitize_secret_text
+from app.core.byok import ByokLlmConfig, parse_byok_headers, resolve_generative_llm_access
 from app.core.config import settings
 from app.core.db import get_supabase_client
 from app.core.deps import get_device_uuid
@@ -25,6 +24,9 @@ from app.services.handwritten_card_service import (
     parse_ai_draft_json, upsert_handwritten_card_vector,
 )
 from app.services.object_deletion_service import enqueue_pending_object_deletion_from_key
+from app.services.prompt_safety import (
+    UNTRUSTED_DATA_BOUNDARY_RULE_ZH, wrap_untrusted_json_payload, redact_llm_output,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["HandwrittenCards"])
@@ -221,17 +223,21 @@ def draft_card(doc_id: UUID, payload: HandwrittenCardDraftRequest, request: Requ
         )
         try:
             text = complete_text(
-                config, system_prompt="根据用户提供的资料拟一张手写索引卡。只返回 JSON 对象，包含 title、keywords 字符串数组和 summary。",
-                user_prompt=json.dumps({"title": title, "hint": payload.hint, "content": raw[:6000]}, ensure_ascii=False),
+                config,
+                system_prompt=UNTRUSTED_DATA_BOUNDARY_RULE_ZH + "根据用户提供的资料拟一张手写索引卡。只返回 JSON 对象，包含 title、keywords 字符串数组和 summary。",
+                user_prompt=wrap_untrusted_json_payload({"title": title, "hint": payload.hint, "content": raw[:6000]}),
                 max_tokens=600, temperature=0.2, timeout_sec=30, enable_thinking=False,
             )
         except ByokUpstreamError:
             raise HTTPException(502, "Unable to generate card draft") from None
-        model = sanitize_secret_text(config.model, config.api_key)
+        model = redact_llm_output(config.model, config.api_key)
         title, words, summary = parse_ai_draft_json(
-            sanitize_secret_text(text, config.api_key), fallback_title=title, fallback_summary=summary,
+            redact_llm_output(text, config.api_key), fallback_title=title, fallback_summary=summary,
             api_key=config.api_key,
         )
+        title = redact_llm_output(title, config.api_key)
+        words = [redact_llm_output(word, config.api_key) for word in words]
+        summary = redact_llm_output(summary, config.api_key)
     return HandwrittenCardDraftResponse(
         title=title, keywords=words, summary=summary, used_ai=payload.use_ai, model=model,
         source_origin="ai_verified_note" if payload.use_ai else "user_note",

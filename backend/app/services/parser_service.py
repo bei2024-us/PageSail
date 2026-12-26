@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from html import unescape
 from html.parser import HTMLParser
-import json
 import logging
 import re
 import time
@@ -19,6 +18,9 @@ from app.core.http_timeouts import read_limited_bytes, remaining_timeout, upstre
 from app.services.academic_source_service import fetch_academic_source_markdown
 from app.services.byok_llm_client import complete_text
 from app.core.security import fetch_public_text, parse_allowed_hosts
+from app.services.prompt_safety import (
+    UNTRUSTED_DATA_BOUNDARY_RULE_ZH, normalize_untrusted_text, redact_llm_output, wrap_untrusted_json_payload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +224,8 @@ def summarize_with_qwen(markdown_text: str, *, byok_config: ByokLlmConfig | None
     """Generate <=50-char summary with the configured OpenAI-compatible LLM."""
     if byok_config is not None:
         messages = _build_summary_messages(clean_markdown_for_summary(markdown_text), max_chars=4500)
-        return complete_text(byok_config, system_prompt=messages[0]["content"], user_prompt=messages[1]["content"])
+        content = complete_text(byok_config, system_prompt=messages[0]["content"], user_prompt=messages[1]["content"])
+        return redact_llm_output(content, byok_config.api_key)
     if not settings.qwen_api_key:
         raise ValueError("QWEN_API_KEY is required for Qwen summary")
 
@@ -273,7 +276,7 @@ def summarize_with_qwen(markdown_text: str, *, byok_config: ByokLlmConfig | None
             )
 
         content = completion.choices[0].message.content or ""
-        return content.strip()
+        return redact_llm_output(content.strip())
     finally:
         http_client.close()
 
@@ -315,15 +318,13 @@ def clean_markdown_for_summary(markdown_text: str) -> str:
 
 
 def _build_summary_messages(cleaned_text: str, *, max_chars: int) -> list[dict[str, str]]:
-    source_payload = json.dumps(
-        {"source_text": cleaned_text[:max_chars]},
-        ensure_ascii=False,
-        separators=(",", ":"),
+    source_payload = wrap_untrusted_json_payload(
+        {"source_text": normalize_untrusted_text(cleaned_text, max_length=max_chars)},
     )
     return [
         {
             "role": "system",
-            "content": SUMMARY_SYSTEM_PROMPT,
+            "content": UNTRUSTED_DATA_BOUNDARY_RULE_ZH + SUMMARY_SYSTEM_PROMPT,
         },
         {
             "role": "user",

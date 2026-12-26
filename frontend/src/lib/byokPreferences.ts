@@ -3,7 +3,16 @@ import type { OpenMode } from './readerRagLocalFirst';
 
 export type ByokLlmProtocol = 'openai_chat' | 'openai_responses' | 'anthropic_messages';
 
+export type ByokStorageMode = 'local' | 'session';
+
+type ByokStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type ByokStoragePair = {
+  localStorage?: ByokStorage | null;
+  sessionStorage?: ByokStorage | null;
+};
+
 export type ByokConfig = {
+  storageMode?: ByokStorageMode;
   enabled: boolean;
   protocol: ByokLlmProtocol;
   baseUrl: string;
@@ -91,6 +100,7 @@ const SUPPORTED_PROTOCOLS = new Set<ByokLlmProtocol>([
 ]);
 
 export const DEFAULT_BYOK_CONFIG: ByokConfig = {
+  storageMode: 'local',
   enabled: false,
   protocol: 'openai_chat',
   baseUrl: 'https://api.openai.com/v1',
@@ -156,21 +166,28 @@ export const validateByokConfig = (
   return null;
 };
 
-export const loadByokConfig = (
-  storage: Pick<Storage, 'getItem'> | null = typeof window !== 'undefined' ? window.localStorage : null,
-  deviceUuid?: string,
-): ByokConfig => {
-  if (!storage) return { ...DEFAULT_BYOK_CONFIG };
+export const resolveByokStorageMode = (config?: Partial<ByokConfig> | null): ByokStorageMode =>
+  config?.storageMode === 'session' ? 'session' : 'local';
+
+const browserStorage = (): ByokStoragePair => typeof window === 'undefined' ? globalThis : window;
+
+const readConfig = (
+  storage: Pick<Storage, 'getItem'> | ByokStoragePair,
+  key: string,
+  mode?: ByokStorageMode,
+): ByokConfig | null => {
   try {
-    const raw = storage.getItem(getByokStorageKey(deviceUuid));
-    if (!raw) return { ...DEFAULT_BYOK_CONFIG };
+    const source = 'getItem' in storage ? storage : mode === 'session' ? storage.sessionStorage : storage.localStorage;
+    const raw = source?.getItem(key);
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ByokConfig> | null;
-    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_BYOK_CONFIG };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const protocol = normalizeByokProtocol(parsed.protocol);
     const defaultBaseUrl =
       BYOK_PROTOCOL_OPTIONS.find((item) => item.value === protocol)?.defaultBaseUrl ??
       DEFAULT_BYOK_CONFIG.baseUrl;
     return {
+      storageMode: mode ?? resolveByokStorageMode(parsed),
       enabled: Boolean(parsed.enabled),
       protocol,
       baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : defaultBaseUrl,
@@ -178,32 +195,91 @@ export const loadByokConfig = (
       model: typeof parsed.model === 'string' ? parsed.model.trim() : '',
     };
   } catch {
+    return null;
+  }
+};
+
+export const loadByokConfig = (
+  storage: Pick<Storage, 'getItem'> | ByokStoragePair | null = browserStorage(),
+  deviceUuid?: string,
+): ByokConfig => {
+  try {
+    if (!storage) return { ...DEFAULT_BYOK_CONFIG };
+    const key = getByokStorageKey(deviceUuid);
+    const config = 'getItem' in storage
+      ? readConfig(storage, key)
+      : readConfig(storage, key, 'session') ?? readConfig(storage, key, 'local');
+    return config ?? { ...DEFAULT_BYOK_CONFIG };
+  } catch {
     return { ...DEFAULT_BYOK_CONFIG };
+  }
+};
+
+const removeConfig = (pair: ByokStoragePair, key: string, slot: keyof ByokStoragePair): boolean => {
+  try {
+    pair[slot]?.removeItem(key);
+    return true;
+  } catch {
+    return false;
   }
 };
 
 export const saveByokConfig = (
   config: ByokConfig,
-  storage: Pick<Storage, 'setItem'> | null = typeof window !== 'undefined' ? window.localStorage : null,
+  storage: Pick<Storage, 'setItem'> | ByokStoragePair | null = browserStorage(),
   deviceUuid?: string,
-): void => {
-  if (!storage) return;
-  const sanitized: ByokConfig = {
-    enabled: Boolean(config.enabled),
-    protocol: normalizeByokProtocol(config.protocol),
-    baseUrl: config.baseUrl.trim().replace(/\/+$/, ''),
-    apiKey: config.apiKey.trim(),
-    model: config.model.trim(),
-  };
-  storage.setItem(getByokStorageKey(deviceUuid), JSON.stringify(sanitized));
+): boolean => {
+  if (!storage) return false;
+  try {
+    const key = getByokStorageKey(deviceUuid);
+    const storageMode = resolveByokStorageMode(config);
+    const sanitized: ByokConfig = {
+      storageMode,
+      enabled: Boolean(config.enabled),
+      protocol: normalizeByokProtocol(config.protocol),
+      baseUrl: config.baseUrl.trim().replace(/\/+$/, ''),
+      apiKey: config.apiKey.trim(),
+      model: config.model.trim(),
+    };
+    const value = JSON.stringify(sanitized);
+    if ('setItem' in storage) {
+      storage.setItem(key, value);
+      return true;
+    }
+    if (storageMode === 'session') {
+      // Honor the request to stop persisting the key even if session storage is blocked.
+      const removed = removeConfig(storage, key, 'localStorage');
+      const session = storage.sessionStorage;
+      if (!session) return false;
+      session.setItem(key, value);
+      return removed;
+    }
+    const local = storage.localStorage;
+    if (!local) return false;
+    local.setItem(key, value);
+    return removeConfig(storage, key, 'sessionStorage');
+  } catch {
+    return false;
+  }
 };
 
 export const clearByokConfig = (
-  storage: Pick<Storage, 'removeItem'> | null = typeof window !== 'undefined' ? window.localStorage : null,
+  storage: Pick<Storage, 'removeItem'> | ByokStoragePair | null = browserStorage(),
   deviceUuid?: string,
-): void => {
-  if (!storage) return;
-  storage.removeItem(getByokStorageKey(deviceUuid));
+): boolean => {
+  if (!storage) return false;
+  try {
+    const key = getByokStorageKey(deviceUuid);
+    if ('removeItem' in storage) {
+      storage.removeItem(key);
+      return true;
+    }
+    const localCleared = removeConfig(storage, key, 'localStorage');
+    const sessionCleared = removeConfig(storage, key, 'sessionStorage');
+    return localCleared && sessionCleared;
+  } catch {
+    return false;
+  }
 };
 
 export const buildByokHeaders = (

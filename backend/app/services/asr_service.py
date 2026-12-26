@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import re
 import time
 from pathlib import Path
@@ -13,6 +12,9 @@ from openai import APITimeoutError, OpenAI
 
 from app.core.config import settings
 from app.core.http_timeouts import remaining_timeout, upstream_timeout
+from app.services.prompt_safety import (
+    UNTRUSTED_DATA_BOUNDARY_RULE_ZH, normalize_untrusted_text, redact_llm_output, wrap_untrusted_json_payload,
+)
 
 VOICE_SUMMARY_SYSTEM_PROMPT = (
     "你是 ReadVerse 的语音速记整理助手。"
@@ -177,7 +179,7 @@ def summarize_voice_note_transcript(transcript_text: str) -> str:
         result = _compact_text(content)
         if not result:
             raise RuntimeError("Qwen summary returned empty content")
-        return result
+        return redact_llm_output(result)
     finally:
         http_client.close()
 
@@ -188,15 +190,13 @@ def _build_voice_summary_messages(
     max_chars: int,
     sentence_instruction: str,
 ) -> list[dict[str, str]]:
-    source_payload = json.dumps(
-        {"source_text": normalized_text[:max_chars]},
-        ensure_ascii=False,
-        separators=(",", ":"),
+    source_payload = wrap_untrusted_json_payload(
+        {"source_text": normalize_untrusted_text(normalized_text, max_length=max_chars)},
     )
     return [
         {
             "role": "system",
-            "content": f"{VOICE_SUMMARY_SYSTEM_PROMPT}{sentence_instruction}",
+            "content": f"{UNTRUSTED_DATA_BOUNDARY_RULE_ZH}{VOICE_SUMMARY_SYSTEM_PROMPT}{sentence_instruction}",
         },
         {
             "role": "user",

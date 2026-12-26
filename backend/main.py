@@ -6,6 +6,8 @@ import anyio
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1.study_guides import router as study_guides_router
 from app.api.v1.translations import router as translations_router
@@ -32,15 +34,45 @@ app.state.rate_limiter = build_rate_limiter_from_settings()
 app.state.byok_quota_store = build_byok_quota_store_from_settings()
 
 
+_SENSITIVE_PATHS = ("/api/v1/llm", "/api/v1/reader/qa", "/api/v1/translations/ephemeral")
+
+
+def _secure_headers(scope: Scope, headers: MutableHeaders) -> None:
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["X-Frame-Options"] = "DENY"
+    headers["Referrer-Policy"] = "no-referrer"
+    headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
+    if scope["path"].startswith(_SENSITIVE_PATHS) or "x-llm-api-key" in Headers(scope=scope):
+        cache = ", ".join(headers.getlist("cache-control"))
+        if "no-store" not in {part.strip().lower() for part in cache.split(",")}:
+            headers["Cache-Control"] = f"{cache}, no-store" if cache else "no-store"
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_response(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                _secure_headers(scope, MutableHeaders(scope=message))
+            await send(message)
+
+        await self.app(scope, receive, send_response)
+
+
 @app.exception_handler(Exception)
 async def _handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
     """Defense-in-depth: any uncaught error returns a sanitized body, never a traceback."""
     trace_id = new_trace_id()
     logger.exception("Unhandled error [trace=%s] path=%s", trace_id, request.url.path)
-    return JSONResponse(
+    response = JSONResponse(
         status_code=500,
         content={"code": "internal_error", "trace_id": trace_id, "message": "服务暂时出错，请稍后重试"},
     )
+    # ServerErrorMiddleware handles unhandled exceptions outside user middleware.
+    _secure_headers(request.scope, response.headers)
+    return response
 
 
 app.add_middleware(
@@ -54,9 +86,14 @@ app.add_middleware(
         "capacitor://localhost",
     ],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    allow_headers=[
+        "Accept", "Authorization", "Content-Type", "Range", "X-Device-UUID", "X-Device-Secret",
+        "X-Idempotency-Key", "X-LLM-Protocol", "X-LLM-Api-Key", "X-LLM-Model", "X-LLM-Base-Url",
+    ],
+    expose_headers=["Accept-Ranges", "Content-Range", "Content-Length", "Retry-After"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(documents_router)
 app.include_router(study_guides_router)
 app.include_router(translations_router)

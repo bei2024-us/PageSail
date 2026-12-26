@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ByokSettingsCard from '../components/ByokSettingsCard';
 import {
   DEFAULT_BYOK_CONFIG,
   buildByokHeaders,
@@ -135,4 +138,84 @@ test('buildByokHeadersForExplicitEphemeralRequest requires explicit disclosure c
     ),
     {},
   );
+});
+
+const pair = () => ({ localStorage: createMemoryStorage(), sessionStorage: createMemoryStorage() });
+const localConfig: ByokConfig = { ...DEFAULT_BYOK_CONFIG, apiKey: 'test-local-key', model: 'test' };
+const sessionConfig: ByokConfig = { ...localConfig, storageMode: 'session', apiKey: 'test-session-key' };
+const key = getByokStorageKey('dev-a');
+
+test('switching BYOK storage removes the previous copy in both directions', () => {
+  const storage = pair();
+  saveByokConfig(localConfig, storage, 'dev-a');
+  saveByokConfig(sessionConfig, storage, 'dev-a');
+  assert.equal(storage.localStorage.getItem(key), null);
+  assert.deepEqual(loadByokConfig(storage.sessionStorage, 'dev-a'), sessionConfig);
+  saveByokConfig(localConfig, storage, 'dev-a');
+  assert.equal(storage.sessionStorage.getItem(key), null);
+  assert.deepEqual(loadByokConfig(storage.localStorage, 'dev-a'), localConfig);
+});
+
+test('BYOK uses the actual storage mode, prioritizes session and clears both copies', () => {
+  const storage = pair();
+  storage.localStorage.setItem(key, JSON.stringify({ ...localConfig, storageMode: 'session' }));
+  storage.sessionStorage.setItem(key, JSON.stringify({ ...sessionConfig, storageMode: 'local' }));
+  assert.deepEqual(loadByokConfig(storage, 'dev-a'), sessionConfig);
+  storage.sessionStorage.setItem(key, '{');
+  assert.deepEqual(loadByokConfig(storage, 'dev-a'), localConfig);
+  saveByokConfig(sessionConfig, storage.sessionStorage, 'dev-a');
+  clearByokConfig(storage, 'dev-a');
+  assert.equal(storage.sessionStorage.getItem(key), null);
+  assert.equal(storage.localStorage.getItem(key), null);
+});
+
+test('single storage normalizes legacy and unknown modes and preserves session mode', () => {
+  const storage = createMemoryStorage();
+  for (const storageMode of [undefined, 'invalid']) {
+    storage.setItem(key, JSON.stringify({ ...localConfig, storageMode }));
+    assert.deepEqual(loadByokConfig(storage, 'dev-a'), localConfig);
+  }
+  saveByokConfig(sessionConfig, storage, 'dev-a');
+  assert.deepEqual(loadByokConfig(storage, 'dev-a'), sessionConfig);
+});
+
+test('omitted storage uses browser globals for session and local modes', (t) => {
+  const storage = pair();
+  for (const [name, value] of Object.entries(storage)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  saveByokConfig(localConfig, undefined, 'dev-a');
+  assert.deepEqual(loadByokConfig(undefined, 'dev-a'), localConfig);
+  saveByokConfig(sessionConfig, undefined, 'dev-a');
+  assert.equal(storage.localStorage.getItem(key), null);
+  assert.deepEqual(loadByokConfig(undefined, 'dev-a'), sessionConfig);
+  clearByokConfig(undefined, 'dev-a');
+  assert.equal(storage.sessionStorage.getItem(key), null);
+});
+
+test('restricted storage does not crash, persist a session key or prevent other cleanup', () => {
+  const localStorage = createMemoryStorage();
+  const blocked = { localStorage, get sessionStorage(): never { throw new Error('blocked'); } };
+  saveByokConfig(localConfig, localStorage, 'dev-a');
+  assert.deepEqual(loadByokConfig(blocked, 'dev-a'), localConfig);
+  assert.equal(saveByokConfig(sessionConfig, blocked, 'dev-a'), false);
+  assert.equal(localStorage.getItem(key), null);
+  const sessionStorage = createMemoryStorage();
+  saveByokConfig(sessionConfig, sessionStorage, 'dev-a');
+  const restricted = { sessionStorage, get localStorage(): never { throw new Error('blocked'); } };
+  assert.deepEqual(loadByokConfig(restricted, 'dev-a'), sessionConfig);
+  assert.equal(clearByokConfig(restricted, 'dev-a'), false);
+  assert.equal(sessionStorage.getItem(key), null);
+});
+
+test('ByokSettingsCard renders both storage choices without a browser', () => {
+  const html = renderToStaticMarkup(createElement(ByokSettingsCard, { isDarkMode: false }));
+  assert.match(html, /密钥保存方式/);
+  assert.match(html, /仅本次会话/);
+  assert.match(html, /长期保存在本机/);
 });
