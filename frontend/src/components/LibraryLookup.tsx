@@ -553,7 +553,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                             } else setFeedback('未能保存，请检查本机存储');
                           }}
                         >
-                          <b>{hit.title} · 关联这段原文 ＋</b>
+                          <b><MathRichText text={hit.title} inline compact /> · 关联这段原文 ＋</b>
                           <span className="mt-1 block"><MathRichText text={hit.excerpt} inline compact /></span>
                         </button>
                       ))
@@ -588,7 +588,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                     onClick={() => handleOpenHit(group.primaryHit)}
                   >
                     <span className="flex items-center gap-2">
-                      <strong className="flex-1 break-words">{group.title}</strong>
+                      <strong className="flex-1 break-words"><MathRichText text={group.title} inline compact /></strong>
                       <ArrowUpRight size={15} className="shrink-0" />
                     </span>
                     {renderHitMeta(group.primaryHit, group.previewOnly)}

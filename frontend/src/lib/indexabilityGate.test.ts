@@ -94,3 +94,7 @@ test('validateHandwrittenCardInput enforces title and confirmation before RAG in
     null,
   );
 });
+
+test('normalizeCardKeywords does not split separators inside math spans', () => {
+  assert.deepEqual(normalizeCardKeywords('$a/b$, $f(x, y)$, LoRA'), ['$a/b$', '$f(x, y)$', 'LoRA']);
+});

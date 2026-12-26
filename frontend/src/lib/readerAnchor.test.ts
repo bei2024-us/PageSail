@@ -133,3 +133,7 @@ test('splitMarkdownBlockSegments 与后端 M-04 稳定段落 ID 严格一致', (
     ['rvp-016p6na', 'rvp-03jhkbz', 'rvp-0ywmzi9', 'rvp-016p6na-2'],
   );
 });
+
+test('stripMarkdownSyntax preserves math span interiors', () => {
+  assert.equal(stripMarkdownSyntax('公式 $W_0$ 与 $a_i * b_j > c$'), '公式 $W_0$ 与 $a_i * b_j > c$');
+});

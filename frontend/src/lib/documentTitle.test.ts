@@ -23,3 +23,8 @@ test('cleans markdown images, empty links and navigation noise from titles', () 
 test('formats long document ids without losing their distinguishing suffix', () => {
   assert.equal(formatCompactDocumentId('06f8aad1-1234-5678-9012-abcdef005100'), '06f8aad1...5100');
 });
+
+test('preserves math interiors while cleaning and capping document titles', () => {
+  assert.equal(formatReadableDocumentTitle('推导 $W_0$ 的 LoRA 讲义'), '推导 $W_0$ 的 LoRA 讲义');
+  assert.equal(formatReadableDocumentTitle('$a_i * b_j > c$ 结论'), '$a_i * b_j > c$ 结论');
+});

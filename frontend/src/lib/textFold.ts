@@ -4,6 +4,7 @@ import type {
   StudyDifficultyItem,
   StudySkeletonItem,
 } from '../api/studyGuides';
+import { mathAwareExcerpt } from './mathText';
 
 export type TextFoldLevel = 'l1_map' | 'l2_brief' | 'l3_full';
 
@@ -90,7 +91,7 @@ export const buildLocalFallbackStudyMap = (
       const next = blocks[i + 1];
       skeleton.push({
         heading,
-        summary: next ? extractCoreSentences(next.plainText || next.markdown, 1).slice(0, 120) : '',
+        summary: next ? mathAwareExcerpt(extractCoreSentences(next.plainText || next.markdown, 1), 120, '') : '',
         anchor_id: block.id,
         page_index: null,
       });
@@ -98,7 +99,7 @@ export const buildLocalFallbackStudyMap = (
     if (DISPLAY_MATH_RE.test(raw) && difficulty_items.length < 10) {
       difficulty_items.push({
         title: '核心公式推导',
-        reason: raw.replace(/\s+/g, ' ').slice(0, 90),
+        reason: mathAwareExcerpt(raw.replace(/\s+/g, ' '), 90, ''),
         anchor_id: block.id,
         page_index: null,
         level: 'formula',
@@ -106,7 +107,7 @@ export const buildLocalFallbackStudyMap = (
     } else if (HARD_TERM_RE.test(block.plainText || raw) && difficulty_items.length < 10) {
       difficulty_items.push({
         title: '重点难点段落',
-        reason: extractCoreSentences(block.plainText || raw, 1).slice(0, 90),
+        reason: mathAwareExcerpt(extractCoreSentences(block.plainText || raw, 1), 90, ''),
         anchor_id: block.id,
         page_index: null,
         level: 'hard',
@@ -131,7 +132,7 @@ export const buildLocalFallbackStudyMap = (
   if (skeleton.length === 0 && blocks.length > 0) {
     skeleton.push({
       heading: title || '全文导览',
-      summary: extractCoreSentences(blocks[0].plainText || blocks[0].markdown, 1).slice(0, 120),
+      summary: mathAwareExcerpt(extractCoreSentences(blocks[0].plainText || blocks[0].markdown, 1), 120, ''),
       anchor_id: blocks[0].id,
       page_index: null,
     });

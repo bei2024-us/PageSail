@@ -1,7 +1,24 @@
+import { mathAwareExcerpt } from './mathText';
+
 const IMAGE_MARKDOWN_PATTERN = /!\[[^\]]*\]\([^)]*\)/g;
 const EMPTY_LINK_PATTERN = /\[\s*\]\([^)]*\)/g;
 const LINK_PATTERN = /\[([^\]]+)\]\([^)]*\)/g;
 const NOISE_PATTERN = /^(跳至主要内容|跳转到主要内容|skip to main content|关闭|close|logo|image\s*\d*|图片\s*\d*)$/i;
+
+const protectMathSpans = (text: string): { text: string; restore: (value: string) => string } => {
+  const spans: string[] = [];
+  const protectedText = text.replace(
+    /(\$\$[\s\S]*?\$\$|\$(?!\$)[^$\n]+?\$(?!\$)|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g,
+    (match) => {
+      spans.push(match);
+      return `\u0000MATHTOKEN${spans.length - 1}\u0000`;
+    },
+  );
+  return {
+    text: protectedText,
+    restore: (value) => value.replace(/\u0000MATHTOKEN(\d+)\u0000/g, (_match, index: string) => spans[Number(index)] || ''),
+  };
+};
 
 const fallbackFromUrl = (sourceUrl?: string | null): string => {
   if (!sourceUrl) {
@@ -35,7 +52,9 @@ export const formatReadableDocumentTitle = (
   title: string | null | undefined,
   sourceUrl?: string | null,
 ): string => {
-  const cleaned = (title || '')
+  const protectedTitle = protectMathSpans(title || '');
+  const cleaned = protectedTitle.restore(
+    protectedTitle.text
     .replace(IMAGE_MARKDOWN_PATTERN, '')
     .replace(/\[\s*\]\(\s*javascript:void\(0\)\s*\)/gi, '')
     .replace(EMPTY_LINK_PATTERN, '')
@@ -45,7 +64,8 @@ export const formatReadableDocumentTitle = (
     .replace(/跳至主要内容|跳转到主要内容|skip to main content/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/^[-|｜·—–\s]+|[-|｜·—–\s]+$/g, '');
+    .replace(/^[-|｜·—–\s]+|[-|｜·—–\s]+$/g, ''),
+  );
 
   if (
     !cleaned ||
@@ -55,7 +75,7 @@ export const formatReadableDocumentTitle = (
   ) {
     return fallbackFromUrl(sourceUrl);
   }
-  return cleaned.slice(0, 120);
+  return mathAwareExcerpt(cleaned, 120, '');
 };
 
 export const formatReadableVectorDocTitle = formatReadableDocumentTitle;

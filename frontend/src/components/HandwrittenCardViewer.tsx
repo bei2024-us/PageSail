@@ -498,7 +498,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold">{card.title}</span>
+                      <span className="font-semibold"><MathRichText text={card.title} inline compact /></span>
                       <span
                         className={cn(
                           'rounded-full px-2 py-0.5 text-[10px] font-medium',
@@ -527,7 +527,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
                             key={kw}
                             className="rounded-md bg-black/6 px-1.5 py-0.5 text-[11px] dark:bg-white/10"
                           >
-                            #{kw}
+                            #<MathRichText text={kw} inline compact />
                           </span>
                         ))}
                       </div>

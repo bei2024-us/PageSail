@@ -186,14 +186,22 @@ const ANCHOR_LEAK_PATTERNS = [
 
 export function sanitizeReaderQaDisplayAnswer(text: string): string {
   if (!text) return '';
-  let cleaned = text;
-  for (const pattern of ANCHOR_LEAK_PATTERNS) {
-    cleaned = cleaned.replace(pattern, '');
-  }
-  return cleaned
+  const anchorSentinel = '\u0000ANCHOR_REMOVED\u0000';
+  return text
+    .split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g)
+    .map((part, index) => {
+      if (index % 2 === 1) return part;
+      let cleaned = part;
+      for (const pattern of ANCHOR_LEAK_PATTERNS) {
+        cleaned = cleaned.replace(pattern, anchorSentinel);
+      }
+      return cleaned
+        .replace(/[（(]\s*\u0000ANCHOR_REMOVED\u0000\s*[）)]/g, '')
+        .replace(/[ \t]+\u0000ANCHOR_REMOVED\u0000/g, '')
+        .replace(/\u0000ANCHOR_REMOVED\u0000/g, '')
+        .replace(/[ \t]{2,}/g, ' ');
+    })
+    .join('')
     .replace(/[ \t]+([，。；：、,.!?;:）)])/g, '$1')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/（\s*）/g, '')
-    .replace(/\(\s*\)/g, '')
     .trim();
 }

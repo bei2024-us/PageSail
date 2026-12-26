@@ -42,6 +42,7 @@ import {
 } from '../api/translations';
 import { loadByokConfig } from '../lib/byokPreferences';
 import { MathRichText } from './MathRichText';
+import { ActionChecklistItemCard } from './ActionChecklistItemCard';
 
 export type QuickLookupSheetProps = {
   payload: QuickLookupPayload;
@@ -602,35 +603,12 @@ export default function QuickLookupSheet({
                   CHECKLIST_DATE_STATUS_META[item.due_date_status] ??
                   CHECKLIST_DATE_STATUS_META.unspecified;
                 return (
-                  <div
+                  <ActionChecklistItemCard
                     key={`${item.task}-${idx}`}
-                    className="space-y-1 rounded-lg bg-white/80 p-2.5 dark:bg-black/25"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-semibold">{item.task}</span>
-                      <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}>
-                        {statusMeta.label}
-                      </span>
-                    </div>
-                    <p>截止时间：{item.due_date || '原文未写明'}</p>
-                    {item.due_date_note && (
-                      <p className="text-amber-800 dark:text-amber-200">歧义提示：{item.due_date_note}</p>
-                    )}
-                    <p>格式要求：{item.format_requirement || '原文未写明'}</p>
-                    <p>提交方式：{item.submission_method || '原文未写明'}</p>
-                    {item.quote && (
-                      <p className="border-l-2 border-current/20 pl-2 opacity-75">“{item.quote}”</p>
-                    )}
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => handleSaveChecklistExcerpt(item)}
-                        className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
-                      >
-                        确认存为摘录
-                      </button>
-                    </div>
-                  </div>
+                    {...item}
+                    statusMeta={statusMeta}
+                    onSaveExcerpt={() => handleSaveChecklistExcerpt(item)}
+                  />
                 );
               })}
             </div>

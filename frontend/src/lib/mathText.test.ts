@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeMathText } from './mathText';
+import { mathAwareExcerpt, normalizeMathText } from './mathText';
 
 test('normalizeMathText preserves existing inline LaTeX math untouched', () => {
   const input = 'LoRA 的核心公式为 $W = W_0 + \\frac{\\alpha}{r}BA$，其中 $W_0$ 是冻结的基础权重，$A$ 和 $B$ 是待训练的低秩矩阵。';
@@ -39,7 +39,7 @@ test('normalizeMathText leaves code, config assignments, URLs, and currency unto
     '```python\nW = W_0 + (α/r)BA\nval = sqrt(d_k)\n```',
     '配置 parse_status = ready，max_tokens = 3000，device_uuid = abc_123。',
     '链接 https://example.com/search?q=a_b&x=1 保持原样。',
-    '价格为 $100 左右。',
+    '价格为 \\$100 左右。',
   ];
   for (const input of cases) {
     assert.equal(normalizeMathText(input), input);
@@ -78,12 +78,63 @@ test('normalizeMathText handles B7 URL parens, B8 Greek spacing, B9 English pros
     '公式为 $W = W_0 + (\\alpha / r) B A$，其中 $W_0$ 冻结。',
   );
   assert.equal(normalizeMathText('代码 `const x = a_b` 与 `npm run build` 保持原样。'), '代码 `const x = a_b` 与 `npm run build` 保持原样。');
-  assert.equal(normalizeMathText('价格从 $100 涨到 $200。'), '价格从 $100 涨到 $200。');
+  assert.equal(normalizeMathText('价格从 $100 涨到 $200。'), '价格从 \\$100 涨到 \\$200。');
 
   // Spaced inline math delimiters emitted by live LLMs (`$ W = W_0 + (\alpha / r) B A $`).
   assert.equal(
     normalizeMathText('公式为 $ W = W_0 + (\\alpha / r) B A $，其中 $ W_0 $ 冻结，而 $ A $ 和 $ B $ 可训练。'),
     '公式为 $W = W_0 + (\\alpha / r) B A$，其中 $W_0$ 冻结，而 $A$ 和 $B$ 可训练。',
   );
-  assert.equal(normalizeMathText('预算 $ 100 $ 元不变。'), '预算 $ 100 $ 元不变。');
+  assert.equal(normalizeMathText('预算 $ 100 $ 元不变。'), '预算 \\$ 100 \\$ 元不变。');
+});
+
+
+test('normalizeMathText escapes currency and env vars without swallowing later math', () => {
+  for (const input of ['$100 to $200', '$100 至 $200', '价格从 $100 涨到 $200。', '$HOME and $PATH']) {
+    assert.match(normalizeMathText(input), /\\\$/);
+  }
+  assert.equal(
+    normalizeMathText('价格 $100 至 $200，公式 $W_0 + A$ 成立'),
+    '价格 \\$100 至 \\$200，公式 $W_0 + A$ 成立',
+  );
+});
+
+test('normalizeMathText protects both fenced code styles and multiline environments', () => {
+  assert.equal(normalizeMathText('```\n$100\n```'), '```\n$100\n```');
+  assert.equal(normalizeMathText('~~~\n$HOME and $PATH\n~~~'), '~~~\n$HOME and $PATH\n~~~');
+  const block = '\\begin{align}\na &= b \\\\ c &= d\n\\end{align}';
+  assert.equal(normalizeMathText(block), `$$\n${block}\n$$`);
+  assert.equal(normalizeMathText(block, { inline: true }), '$\\begin{align} a &= b \\\\ c &= d \\end{align}$');
+});
+
+test('normalizeMathText scans long spaced dollar runs linearly', () => {
+  const start = performance.now();
+  normalizeMathText(`$${' '.repeat(2000)}$`);
+  assert.ok(performance.now() - start < 50);
+});
+
+test('mathAwareExcerpt avoids cutting math and code tokens', () => {
+  assert.equal(mathAwareExcerpt('说明 $W_0 + A$ 后续内容', 8, ''), '说明 $W_0 + A$');
+  const excerpt = mathAwareExcerpt('说明 $W_0$ 后续内容', 12, '');
+  assert.ok(excerpt.startsWith('说明 $W_0$'));
+  assert.equal(mathAwareExcerpt('说明 $' + 'x'.repeat(40) + '$ 后续', 12, ''), '说明');
+  assert.equal(mathAwareExcerpt('前缀 `const x = 1` 后文', 10, ''), '前缀 `const x = 1`');
+  assert.equal(mathAwareExcerpt('短文 $x$ 完整', 100), '短文 $x$ 完整');
+});
+
+test('normalizeMathText avoids double-wrapping set membership and preserves text after orphan backtick', () => {
+  const combined = normalizeMathText('其中 A ∈ ℝ^{r×k} 且 W = W_0 + (α/r)BA。');
+  assert.ok(combined.includes('$A \\in \\mathbb{R}^{r \\times k}$'), combined);
+  assert.ok(combined.includes('$W = W_0 + (\\alpha/r)BA$'), combined);
+  assert.ok(!combined.includes('$$'), combined);
+
+  const orphan = normalizeMathText('孤立反引号 ` 之后仍有 $W_0$ 与 $100。');
+  assert.ok(orphan.includes('$W_0$'), orphan);
+  assert.ok(orphan.includes('\\$100'), orphan);
+
+  const standaloneMatrix = '$$\\mathbf{M} = \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$$';
+  assert.equal(
+    normalizeMathText(standaloneMatrix),
+    '$$\n\\mathbf{M} = \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n$$',
+  );
 });

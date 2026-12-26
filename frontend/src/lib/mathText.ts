@@ -1,7 +1,16 @@
-const CODE_OR_MATH_TOKEN_RE =
-  /(```[\s\S]*?```|`[^`\n]+`|https?:\/\/(?:[^\s"'<>()[\]]|\([^\s"'<>()]*\))+|\bwww\.(?:[^\s"'<>()[\]]|\([^\s"'<>()]*\))+|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?!\s)(?:[^$\n]*?[^\s$])\$|\$(?=[^\s$\d])[^\s$]\$)/g;
-
-const DANGLING_MATH_SPLIT_RE = /(\$\$[\s\S]*?\$\$|\$(?!\s)(?:[^$\n]*?[^\s$])\$|\$(?=[^\s$\d])[^\s$]\$)/g;
+const ALLOWED_ENVIRONMENTS = new Set([
+  'align',
+  'align*',
+  'equation',
+  'equation*',
+  'gather',
+  'gather*',
+  'cases',
+  'matrix',
+  'bmatrix',
+  'pmatrix',
+  'vmatrix',
+]);
 
 const UNICODE_LATEX_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\s*∈\s*/g, ' \\in '],
@@ -35,37 +44,41 @@ const UNICODE_LATEX_REPLACEMENTS: Array<[RegExp, string]> = [
 
 const SET_MEMBERSHIP_RE =
   /(?<![A-Za-z0-9_\\])([A-Za-z][A-Za-z0-9_]*\s*∈\s*(?:ℝ|[A-Za-zℕℤℚℂ])(?:\^\{[^}\n]+\}|\^[A-Za-z0-9_]+)?)(?![A-Za-z0-9_])/g;
-
-// Match a plausible mathematical equation starting at a math token LHS (e.g. `W`, `W_0`, `Attention(Q, K, V)`)
-// and continuing through math/ASCII characters until CJK text, sentence punctuation, or `$`/backtick.
 const BARE_EQUATION_RE =
   /(?<![A-Za-z0-9_\\$])([A-Za-zα-ωΑ-ΩΔΣ][A-Za-z0-9_α-ωΑ-ΩΔΣ^]*(?:\s*\([^()\n]{1,40}\))?\s*=\s*[^。！？!?，；：、\n$`\u4e00-\u9fff]+)/g;
-
 const ENGLISH_PROSE_BOUNDARY_RE =
   /\s+(?:where|when|while|with|for|and|or|which|that|if|is|are|was|were|prevents|reduces|denotes|represents|gives|shows|such|in|on|at|to|from|by|of|the)\b/i;
-
 const STANDALONE_SQRT_RE = /(?<![A-Za-z0-9_\\])sqrt\(([^()\n]+)\)/g;
-
 const SNAKE_CASE_RE = /[a-z]{2,}_[a-z]{2,}/;
 const MATH_MARKER_RE =
   /[\^∈ℝ]|sqrt\(|softmax\(|[α-ωΑ-Ω]|\\frac|\\sqrt|\\alpha|\\beta|\\gamma|\\theta|\\lambda|\\sigma|\\Delta|\\Sigma|\\top|\\mathbb|\\operatorname|(?<![A-Za-z0-9_])[A-Za-z]_[A-Za-z0-9]{1,2}(?![A-Za-z0-9_])/;
-
 const EXPLICIT_LATEX_CMD_RE =
   /\\(?:alpha|beta|gamma|theta|lambda|sigma|Delta|Sigma|frac|sqrt|sum|prod|int|top|mathbb|operatorname|text|cdot|times|le|ge|approx|neq|in)\b/;
 const CODE_KEYWORD_RE =
   /\b(?:const|let|var|function|return|import|export|class|def|async|await|npm|git|pip|curl|SELECT|FROM)\b/;
 const PATH_LIKE_RE = /(?:^\.\/|^\/[A-Za-z]|--|\.[a-z]{2,4}(?:\b|$))/;
+const PROSE_CONNECTOR_RE =
+  /\s+(?:to|and|or|from|is|are|with|for|the|in|on|at)\b/i;
 
-function hasUnbalancedClosingParen(text: string): boolean {
-  let depth = 0;
-  for (const ch of text) {
-    if (ch === '(') depth += 1;
-    else if (ch === ')') {
-      depth -= 1;
-      if (depth < 0) return true;
-    }
-  }
-  return false;
+function formatBareLatex(expr: string): string {
+  let out = expr.trim();
+  out = out.replace(/\b(sqrt)\(([^()\n]+)\)/g, (_m, _name: string, inner: string) => `\\sqrt{${inner.trim()}}`);
+  out = out.replace(/\^T(?![A-Za-z0-9_])/g, '^\\top');
+  out = out.replace(
+    /\bsoftmax\(\s*([^()/\n]+?)\s*\/\s*([^()\n]+?)\s*\)/g,
+    (_m, num: string, den: string) => `\\operatorname{softmax}\\!\\left(\\frac{${num.trim()}}{${den.trim()}}\\right)`,
+  );
+  out = out.replace(/\bsoftmax\(/g, '\\operatorname{softmax}(');
+  for (const [pattern, replacement] of UNICODE_LATEX_REPLACEMENTS) out = out.replace(pattern, replacement);
+  return out.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+function isSafeBareEquation(candidate: string): boolean {
+  return candidate.includes('=') &&
+    !candidate.includes('://') &&
+    !/\bwww\./i.test(candidate) &&
+    !SNAKE_CASE_RE.test(candidate) &&
+    MATH_MARKER_RE.test(candidate);
 }
 
 function trimEquationTrailing(raw: string): string {
@@ -73,193 +86,271 @@ function trimEquationTrailing(raw: string): string {
   const proseMatch = ENGLISH_PROSE_BOUNDARY_RE.exec(s);
   if (proseMatch && proseMatch.index > s.indexOf('=')) {
     const candidate = s.slice(0, proseMatch.index).trimEnd();
-    if (candidate.length > s.indexOf('=') + 1) {
-      s = candidate;
-    }
+    if (candidate.length > s.indexOf('=') + 1) s = candidate;
   }
-  // Drop trailing prose punctuation or unmatched closing parentheses.
-  while (s.length > 0) {
-    const last = s[s.length - 1];
-    if (last === '.' || last === ',' || last === ';' || last === ':' || last === ' ') {
-      s = s.slice(0, -1);
-      continue;
-    }
-    if (last === ')' && hasUnbalancedClosingParen(s)) {
-      s = s.slice(0, -1);
-      continue;
-    }
-    break;
+  while (/[.,;: ]$/.test(s)) s = s.slice(0, -1);
+
+  // Count parenthesis balance once, then remove only trailing unmatched closers.
+  let balance = 0;
+  for (const ch of s) {
+    if (ch === '(') balance += 1;
+    else if (ch === ')') balance -= 1;
+  }
+  while (balance < 0 && s.endsWith(')')) {
+    s = s.slice(0, -1).trimEnd();
+    balance += 1;
   }
   return s.trim();
 }
 
-function formatBareLatex(expr: string): string {
-  let out = expr.trim();
-
-  // Step 1: convert `sqrt(...)` first so `softmax(a / sqrt(b))` has no nested parens.
-  out = out.replace(STANDALONE_SQRT_RE, (_m, inner: string) => `\\sqrt{${inner.trim()}}`);
-
-  // Step 2: convert transpose `^T` (when not followed by another identifier character).
-  out = out.replace(/\^T(?![A-Za-z0-9_])/g, '^\\top');
-
-  // Step 3: convert `softmax(num / den)` or generic `softmax(`.
-  out = out.replace(
-    /\bsoftmax\(\s*([^()/\n]+?)\s*\/\s*([^()\n]+?)\s*\)/g,
-    (_m, num: string, den: string) => `\\operatorname{softmax}\\!\\left(\\frac{${num.trim()}}{${den.trim()}}\\right)`,
-  );
-  out = out.replace(/\bsoftmax\(/g, '\\operatorname{softmax}(');
-
-  // Step 4: convert Unicode math symbols and Greek letters (with safe spacing before ASCII letters).
-  for (const [pattern, replacement] of UNICODE_LATEX_REPLACEMENTS) {
-    out = out.replace(pattern, replacement);
-  }
-
-  return out.replace(/[ \t]{2,}/g, ' ').trim();
-}
-
-function isSafeBareEquation(candidate: string): boolean {
-  if (!candidate.includes('=')) return false;
-  if (candidate.includes('://') || /\bwww\./i.test(candidate)) return false;
-  if (SNAKE_CASE_RE.test(candidate)) return false;
-  if (!MATH_MARKER_RE.test(candidate)) return false;
-  return true;
-}
-
-/**
- * Rescue LLM-emitted inline code spans that explicitly contain LaTeX commands
- * (e.g. `` `W = W_0 + (\alpha / r) B A` ``) while preserving real code spans verbatim.
- */
 function tryUnwrapInlineCodeMath(codeToken: string): string | null {
-  if (!codeToken.startsWith('`') || !codeToken.endsWith('`') || codeToken.length < 3) {
-    return null;
-  }
+  if (!codeToken.startsWith('`') || !codeToken.endsWith('`') || codeToken.length < 3) return null;
   const inner = codeToken.slice(1, -1).trim();
-  if (!inner || inner.includes('\n')) return null;
-  if (inner.includes('://') || /\bwww\./i.test(inner)) return null;
-  if (inner.includes('"') || inner.includes("'")) return null;
-  if (CODE_KEYWORD_RE.test(inner) || PATH_LIKE_RE.test(inner) || SNAKE_CASE_RE.test(inner)) {
-    return null;
-  }
-  if (!EXPLICIT_LATEX_CMD_RE.test(inner)) return null;
+  if (!inner || inner.includes('\n') || inner.includes('://') || /\bwww\./i.test(inner)) return null;
+  if (inner.includes('"') || inner.includes("'") || CODE_KEYWORD_RE.test(inner) || PATH_LIKE_RE.test(inner)) return null;
+  if (SNAKE_CASE_RE.test(inner) || !EXPLICIT_LATEX_CMD_RE.test(inner)) return null;
   return `$${formatBareLatex(inner)}$`;
 }
 
 function transformPlainGaps(text: string, transformer: (gap: string) => string): string {
-  // Split around existing `$...$` / `$$...$$` created by earlier passes so we never double-wrap.
-  const parts = text.split(DANGLING_MATH_SPLIT_RE);
-  return parts
-    .map((part, idx) => (idx % 2 === 1 ? part : transformer(part)))
-    .join('');
-}
-
-function escapeDanglingDoubleDollar(text: string): string {
-  if (!text.includes('$$')) return text;
-  // If `$$` is strictly trailing at the end of a truncated/streaming chunk, strip it cleanly;
-  // otherwise escape it so remark-math does not swallow subsequent prose.
-  const stripped = text.replace(/\$\$\s*$/, '');
-  return stripped.replace(/\$\$/g, '\\$\\$');
+  const parts = text.split(/(\$\$[\s\S]*?\$\$|\$(?!\s)(?:[^$\n]*?[^\s$])\$|\$(?=[^\s$\d])[^\s$]\$)/g);
+  return parts.map((part, index) => (index % 2 === 1 ? part : transformer(part))).join('');
 }
 
 function upgradeBareMathInPlainText(raw: string): string {
-  let out = escapeDanglingDoubleDollar(raw);
-
-  // Rule A: set/matrix membership expressions like `A ∈ ℝ^{r×k}`, `B ∈ ℝ^{d×r}`.
-  out = transformPlainGaps(out, (gap) =>
-    gap.replace(SET_MEMBERSHIP_RE, (match) => `$${formatBareLatex(match)}$`),
-  );
-
-  // Rule B: explicit mathematical equations with `=` and unmistakable math tokens.
-  out = transformPlainGaps(out, (gap) =>
-    gap.replace(BARE_EQUATION_RE, (match) => {
-      const cleaned = trimEquationTrailing(match);
-      if (!isSafeBareEquation(cleaned)) {
-        return match;
-      }
-      const trailing = match.slice(cleaned.length);
-      return `$${formatBareLatex(cleaned)}$${trailing}`;
-    }),
-  );
-
-  // Rule C: standalone `sqrt(...)` outside already-wrapped math.
-  out = transformPlainGaps(out, (gap) =>
-    gap.replace(STANDALONE_SQRT_RE, (match) => `$${formatBareLatex(match)}$`),
-  );
-
+  let out = raw;
+  out = transformPlainGaps(out, (gap) => gap.replace(SET_MEMBERSHIP_RE, (match) => `$${formatBareLatex(match)}$`));
+  out = transformPlainGaps(out, (gap) => gap.replace(BARE_EQUATION_RE, (match) => {
+    const cleaned = trimEquationTrailing(match);
+    if (!isSafeBareEquation(cleaned)) return match;
+    return `$${formatBareLatex(cleaned)}$${match.slice(cleaned.length)}`;
+  }));
+  out = transformPlainGaps(out, (gap) => gap.replace(STANDALONE_SQRT_RE, (match) => `$${formatBareLatex(match)}$`));
   return out;
 }
 
-function isCurrencyDollarPair(token: string): boolean {
-  // Guard against matching `$100 ... $200` style text if both sides look like bare numbers.
-  return /^\$\d[\d,.]*\s+.*\s*\$$/.test(token);
+function hasCjkOutsideText(inner: string): boolean {
+  let textDepth = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner.startsWith('\\text{', i)) {
+      textDepth += 1;
+      i += 5;
+      continue;
+    }
+    if (textDepth > 0 && inner[i] === '}') {
+      textDepth -= 1;
+      continue;
+    }
+    if (textDepth === 0 && /[\u3400-\u9fff]/.test(inner[i])) return true;
+  }
+  return false;
 }
 
-// Trim spaces immediately inside `$ ... $` when the interior is unmistakably math
-// (e.g. LLM output like `$ W = W_0 + (\alpha / r) B A $` or `$ W_0 $`), never matching CJK or currency.
-const SPACED_INLINE_MATH_RE =
-  /(?<!\$)\$[ \t]+([^$\n\u4e00-\u9fff]+?)[ \t]+\$(?!\$)/g;
-
-function normalizeSpacedInlineMath(raw: string): string {
-  return raw.replace(SPACED_INLINE_MATH_RE, (match, inner: string) => {
-    const trimmed = inner.trim();
-    if (!trimmed) return match;
-    if (/^\d[\d,.]*$/.test(trimmed)) return match;
-    if (!/^[A-Za-z\\α-ωΑ-ΩΔΣ(]/.test(trimmed)) return match;
-    if (!/[\\=^_+\-*/()α-ωΑ-ΩΔΣ]/.test(trimmed) && !/^[A-Za-z]$/.test(trimmed)) return match;
-    return `$${trimmed}$`;
-  });
+function isGenuineInlineMath(inner: string): boolean {
+  const value = inner.trim();
+  if (!value || hasCjkOutsideText(value)) return false;
+  if (/^\d[\d,.]*(?:\s|$)/.test(value)) return false;
+  if (
+    /^[A-Z][A-Z0-9_]{2,}(?:\s|$)/.test(value) &&
+    /\s/.test(value) &&
+    !/[\\^_=+\-*/(){}]/.test(value)
+  ) return false;
+  if (PROSE_CONNECTOR_RE.test(value)) return false;
+  if (/^[A-Za-z]$/.test(value)) return true;
+  return /[\\^_=+\-*/(){}]|[α-ωΑ-ΩΔΣ]|\d/.test(value) || MATH_MARKER_RE.test(value);
 }
 
-/**
- * Normalize LaTeX delimiters and safely upgrade obvious bare ASCII/Unicode math formulas
- * so KaTeX can render formulas consistently inside small cards, snippets, and QA answers.
- */
+function isEscaped(text: string, index: number): boolean {
+  let slashCount = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i -= 1) slashCount += 1;
+  return slashCount % 2 === 1;
+}
+
+function findUnescaped(text: string, needle: string, start: number, sameLine = false): number {
+  for (let i = start; i <= text.length - needle.length; i += 1) {
+    if (sameLine && text[i] === '\n') return -1;
+    if (text.startsWith(needle, i) && !isEscaped(text, i)) return i;
+  }
+  return -1;
+}
+
+function readFence(text: string, start: number): number {
+  const marker = text.slice(start, start + 3);
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  if (
+    (marker !== '```' && marker !== '~~~') ||
+    !/^[ \t]*$/.test(text.slice(lineStart, start))
+  ) return -1;
+  const close = new RegExp(`^\\s*${marker}\\s*$`, 'm');
+  const rest = text.slice(start + 3);
+  const match = close.exec(rest);
+  return match ? start + 3 + match.index + match[0].length : text.length;
+}
+
+function readInlineCode(text: string, start: number): number {
+  const end = findUnescaped(text, '`', start + 1);
+  return end < 0 ? -1 : end + 1;
+}
+
+function readEnvironment(text: string, start: number): number {
+  const match = /^\\begin\{([^}]+)\}/.exec(text.slice(start));
+  if (!match || !ALLOWED_ENVIRONMENTS.has(match[1])) return -1;
+  const close = `\\end{${match[1]}}`;
+  const end = findUnescaped(text, close, start + match[0].length);
+  return end < 0 ? -1 : end + close.length;
+}
+
+function normalizeScannedText(raw: string, inline: boolean): string {
+  if (!raw) return '';
+  let result = '';
+  let plainStart = 0;
+  const flushPlain = (end: number) => {
+    if (end > plainStart) result += upgradeBareMathInPlainText(raw.slice(plainStart, end));
+  };
+  let i = 0;
+  while (i < raw.length) {
+    let end = -1;
+    let token = '';
+    if (raw.startsWith('```', i) || raw.startsWith('~~~', i)) end = readFence(raw, i);
+    else if (raw[i] === '`') end = readInlineCode(raw, i);
+    else if (raw.startsWith('http://', i) || raw.startsWith('https://', i) || raw.startsWith('www.', i)) {
+      const match = /(?:https?:\/\/|www\.)[^\s"'<>]+/.exec(raw.slice(i));
+      end = i + (match?.[0].length || 0);
+    } else if (raw.startsWith('$$', i)) {
+      const close = findUnescaped(raw, '$$', i + 2);
+      if (close < 0) {
+        flushPlain(i);
+        i += 2;
+        plainStart = i;
+        continue;
+      }
+      end = close + 2;
+    } else if (raw.startsWith('\\[', i)) {
+      const close = findUnescaped(raw, '\\]', i + 2);
+      end = close < 0 ? -1 : close + 2;
+    } else if (raw.startsWith('\\(', i)) {
+      const close = findUnescaped(raw, '\\)', i + 2);
+      end = close < 0 ? -1 : close + 2;
+    }
+    else if (raw.startsWith('\\begin{', i)) end = readEnvironment(raw, i);
+
+    if (end > i) {
+      flushPlain(i);
+      token = raw.slice(i, end);
+      if (token.startsWith('`')) result += tryUnwrapInlineCodeMath(token) ?? token;
+      else if (token.startsWith('$$') || token.startsWith('\\[')) {
+        const inner = token.slice(2, -2);
+        if (inline) {
+          result += `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$`;
+        } else {
+          const lineStart = raw.lastIndexOf('\n', i - 1) + 1;
+          const nextNewline = raw.indexOf('\n', end);
+          const lineEnd = nextNewline < 0 ? raw.length : nextNewline;
+          const standalone =
+            /^[ \t]*$/.test(raw.slice(lineStart, i)) &&
+            /^[ \t]*$/.test(raw.slice(end, lineEnd));
+          if (standalone && !inner.includes('\n')) {
+            result += `$$\n${inner.trim()}\n$$`;
+          } else {
+            result += token.startsWith('\\[') ? `$$${inner}$$` : token;
+          }
+        }
+      } else if (token.startsWith('\\(')) result += `$${token.slice(2, -2).trim()}$`;
+      else if (token.startsWith('\\begin{')) {
+        const content = token.replace(/\s*\n\s*/g, ' ').trim();
+        result += inline ? `$${content}$` : `$$\n${token}\n$$`;
+      } else result += token;
+      i = end;
+      plainStart = i;
+      continue;
+    }
+
+    if (raw[i] === '$' && !isEscaped(raw, i)) {
+      const next = raw[i + 1];
+      if (next === '$') {
+        i += 2;
+        continue;
+      }
+      const close = findUnescaped(raw, '$', i + 1, true);
+      if (close >= 0) {
+        const inner = raw.slice(i + 1, close);
+        if (isGenuineInlineMath(inner)) {
+          flushPlain(i);
+          result += `$${inner.trim()}$`;
+          i = close + 1;
+          plainStart = i;
+          continue;
+        }
+        flushPlain(i);
+        result += '\\$';
+        i += 1;
+        plainStart = i;
+        continue;
+      }
+      if (
+        /^\$?\d/.test(raw.slice(i)) ||
+        /^[A-Z][A-Z0-9_]{2,}(?![A-Za-z0-9_])/.test(raw.slice(i + 1)) ||
+        (/\s/.test(raw[i + 1] || '') && /\d/.test(raw.slice(Math.max(0, i - 8), i)))
+      ) {
+        flushPlain(i);
+        result += '\\$';
+        i += 1;
+        plainStart = i;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  flushPlain(raw.length);
+  return result;
+}
+
 export function normalizeMathText(raw: string, options?: { inline?: boolean }): string {
   if (!raw) return '';
-  const inline = Boolean(options?.inline);
-  const prepared = normalizeSpacedInlineMath(raw);
+  return normalizeScannedText(raw, Boolean(options?.inline));
+}
 
-  let result = '';
-  let lastIndex = 0;
-  CODE_OR_MATH_TOKEN_RE.lastIndex = 0;
-
-  let match: RegExpExecArray | null;
-  while ((match = CODE_OR_MATH_TOKEN_RE.exec(prepared)) !== null) {
-    if (match.index > lastIndex) {
-      result += upgradeBareMathInPlainText(prepared.slice(lastIndex, match.index));
-    }
-
-    const token = match[0];
-    if (token.startsWith('```')) {
-      result += token;
-    } else if (token.startsWith('`')) {
-      result += tryUnwrapInlineCodeMath(token) ?? token;
-    } else if (
-      token.startsWith('http://') ||
-      token.startsWith('https://') ||
-      token.startsWith('www.')
-    ) {
-      result += token;
-    } else if (token.startsWith('$$') && token.endsWith('$$') && token.length >= 4) {
-      const inner = token.slice(2, -2);
-      result += inline ? `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$` : token;
-    } else if (token.startsWith('\\[') && token.endsWith('\\]') && token.length >= 4) {
-      const inner = token.slice(2, -2);
-      result += inline ? `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$` : `$$${inner}$$`;
-    } else if (token.startsWith('\\(') && token.endsWith('\\)') && token.length >= 4) {
-      const inner = token.slice(2, -2);
-      result += `$${inner.trim()}$`;
-    } else if (isCurrencyDollarPair(token)) {
-      result += upgradeBareMathInPlainText(token);
-    } else {
-      result += token;
-    }
-
-    lastIndex = CODE_OR_MATH_TOKEN_RE.lastIndex;
+function protectedTokenEnd(text: string, start: number): number {
+  if (text.startsWith('```', start) || text.startsWith('~~~', start)) return readFence(text, start);
+  if (text[start] === '`') return readInlineCode(text, start);
+  if (text.startsWith('$$', start)) {
+    const end = findUnescaped(text, '$$', start + 2);
+    return end < 0 ? text.length : end + 2;
   }
-
-  if (lastIndex < prepared.length) {
-    result += upgradeBareMathInPlainText(prepared.slice(lastIndex));
+  if (text.startsWith('\\(', start)) {
+    const end = findUnescaped(text, '\\)', start + 2);
+    return end < 0 ? text.length : end + 2;
   }
+  if (text.startsWith('\\[', start)) {
+    const end = findUnescaped(text, '\\]', start + 2);
+    return end < 0 ? text.length : end + 2;
+  }
+  if (text[start] === '$' && !text.startsWith('$$', start) && !isEscaped(text, start)) {
+    const end = findUnescaped(text, '$', start + 1);
+    return end < 0 ? -1 : end + 1;
+  }
+  return -1;
+}
 
-  return result;
+export function mathAwareExcerpt(text: string, maxLen: number, suffix = '…'): string {
+  const limit = Math.max(0, Math.floor(maxLen));
+  if (text.length <= limit) return text;
+  if (limit === 0) return suffix;
+  let position = 0;
+  let output = '';
+  while (position < text.length && output.length < limit) {
+    const tokenEnd = protectedTokenEnd(text, position);
+    if (tokenEnd > position) {
+      if (tokenEnd <= limit + 24) {
+        output += text.slice(position, tokenEnd);
+        position = tokenEnd;
+        continue;
+      }
+      break;
+    }
+    output += text[position];
+    position += 1;
+  }
+  if (position >= text.length) return output;
+  return `${output.trimEnd()}${suffix}`;
 }

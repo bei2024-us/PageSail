@@ -11,6 +11,7 @@ import { useAppStore } from '../store/useAppStore';
 import { dispatchOpenReadLaterInbox } from '../lib/tempReadingBridge';
 import { ExperienceShelf } from './ExperienceShelf';
 import './quiet.css';
+import { MathRichText } from './MathRichText';
 
 type Props = {
   active:boolean; dark:boolean; loading:boolean; docs:DocumentItem[];
@@ -147,7 +148,7 @@ export function QuietLibrary({active,docs,loading,dark,open,manage,create,search
     {home ? <>
       {lead ? <button className="q-lead" onClick={()=>open(lead.id)}>
         <span className="q-eyebrow"><BookOpen size={16}/>{progress ? '继续阅读' : '从这里开始'}</span>
-        <strong>{title(lead)}</strong>
+        <strong><MathRichText text={title(lead)} inline compact /></strong>
         <span className="q-detail">{progress ? '上次读到第 '+(progress.paragraphIndex+1)+' 段' : folders.find(f=>f.id===locations[lead.id])?.name || '最近收藏'}</span>
         <span className="q-read">{progress?'接着读':'开始阅读'}<ArrowRight size={17}/></span>
       </button> : !loading && <button className="q-lead" onClick={add}>
@@ -187,7 +188,7 @@ export function QuietLibrary({active,docs,loading,dark,open,manage,create,search
         return <div key={d.id} className="q-row">
           <button className="q-item" aria-pressed={selected ? selectedHere : undefined} onClick={()=>selected ? select(selectedHere ? selected.filter(id=>id!==d.id):[...selected,d.id]) : open(d.id)}>
             <span className="q-symbol">{selected ? selectedHere && <Check size={18}/> : <Icon size={19}/>}</span>
-            <span><b>{title(d)}</b><small>{getParseStatusLabel(d.parse_status) || parent}{d.created_at && '  ·  '+new Date(d.created_at).toLocaleDateString('zh-CN')}</small></span>
+            <span><b><MathRichText text={title(d)} inline compact /></b><small>{getParseStatusLabel(d.parse_status) || parent}{d.created_at && '  ·  '+new Date(d.created_at).toLocaleDateString('zh-CN')}</small></span>
           </button>
           {!selected && <><button aria-label={'移动 '+title(d)} onClick={()=>move([d.id])}><FolderInput size={18}/></button>
             <button aria-label={'管理 '+title(d)} onClick={e=>manage(d,e.currentTarget.getBoundingClientRect())}><Ellipsis size={19}/></button></>}
