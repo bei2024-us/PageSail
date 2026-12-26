@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { classic } from '../lib/quietMode';
 import { scheduledFor } from '../lib/exploration';
 import { shouldDeferReaderBlock } from '../lib/readerBlockDefer';
@@ -7,6 +8,17 @@ import { Rediscovery } from '../components/Rediscovery';
 import { MathRichText } from '../components/MathRichText';
 import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
 import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
+import { ReaderBlockView, ReaderMarkdownImage, renderInlineMarkdown } from '../components/ReaderContentBlocks';
+import { DegradedNoticeCard, WebImportFeedback, WebSourceCard } from '../components/ReaderSourceCards';
+import {
+  buildReaderBlocks,
+  FALLBACK_PARAGRAPHS,
+  hasComplexInlineMarkdown,
+  pickHighlightPhrase,
+  resolveRagDebugHighlight,
+  shouldUseRichMarkdown,
+  type ReaderBlock,
+} from '../lib/readerBlocks';
 import { TextFoldToggle, TextFoldView } from '../components/TextFoldView';
 import type { TextFoldLevel } from '../lib/textFold';
 import {
@@ -68,7 +80,7 @@ import { Exploration } from '../components/Exploration';
 import { RecallPicker } from '../components/RecallPicker';
 import { sheetMotion } from '../lib/sheetMotion';
 import { ReaderOutlineContents } from '../components/ReaderOutlineContents';
-import { memo, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type CSSProperties, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type CSSProperties } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { ReaderMarkdownParagraph } from '../components/ReaderMarkdownParagraph';
 import rehypeKatex from 'rehype-katex';
@@ -90,13 +102,9 @@ import {
   Pause,
   MessageCircle,
   Send,
-  ExternalLink,
-  Globe2,
   ThumbsDown,
   ThumbsUp,
   AlertTriangle,
-  Check,
-  Copy,
   List,
   Highlighter,
   PenLine,
@@ -133,15 +141,11 @@ import type { DocumentPodcastItem } from '../types/documentPodcast';
 import type { AppView } from '../lib/navigation';
 import VoiceNoteCard from '../components/VoiceNoteCard';
 import { parseVoiceNoteContent } from '../lib/voiceNote';
-import { resolveDegradedNotice, type DegradedDocumentNotice } from '../lib/degradedDocument';
+import { resolveDegradedNotice } from '../lib/degradedDocument';
 import { getDocumentReadBlockReason } from '../lib/documentReadiness';
 import { readerSanitizeSchema } from '../lib/readerSanitizeSchema';
 import { sanitizeExternalHref } from '../lib/safeUrl';
 import { formatReadableDocumentTitle } from '../lib/documentTitle';
-import {
-  resolveReaderImageAspectRatio,
-  resolveReaderImageSource,
-} from '../lib/readerImageSource';
 import {
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
@@ -152,11 +156,9 @@ import {
 } from '../lib/readingPreferences';
 import { buildReaderOutline } from '../lib/readerOutline';
 import {
-  buildStableParagraphIds,
   paragraphIdFromIndex,
   paragraphIndexFromId,
   resolveParagraphIndexByContent,
-  splitMarkdownBlockSegments,
 } from '../lib/readerAnchor';
 import {
   addReaderAnnotation,
@@ -211,9 +213,6 @@ import {
   summarizeReaderQaSourcesForUserEvent,
   type RagUserFeedbackValue,
 } from '../offline/userRagFeedback';
-import type { ImageAssetItem } from '../types/document';
-
-import { stripMarkdownSyntax } from '../lib/readerAnchor';
 import { normalizeMathText } from '../lib/mathText';
 import { generateLocalPodcast } from '../offline/localPodcast';
 
@@ -263,12 +262,6 @@ const READER_QA_ACTIONS: Array<{
 
 const FALLBACK_TITLE = '端侧大模型部署白皮书：重塑移动计算的未来';
 const NO_PARAGRAPHS: string[] = [];
-const FALLBACK_PARAGRAPHS = [
-  '在过去的几年里，人工智能的重心主要集中在云端。巨大的算力池和海量的数据让云端模型变得无所不能。然而，随着用户对隐私、延迟和离线可用性的要求不断提高，将 AI 能力下放到边缘设备已成为不可逆转的趋势。',
-  '端侧部署的核心挑战在于如何在极其有限的内存和功耗预算下，运行参数量庞大的模型。这需要我们在模型压缩、量化技术以及异构计算调度上取得突破。',
-  '通过利用 NPU（神经网络处理单元）的专用矩阵运算能力，我们不仅能够显著降低推理延迟，还能将功耗控制在移动设备可接受的范围内。这使得“始终在线”的个人 AI 助理成为可能，它们能够理解你的上下文，却无需将你的私人数据发送到云端。',
-  '未来的操作系统将深度整合这些端侧模型，使其成为系统级的基础设施，为所有应用提供统一的认知能力接口。',
-];
 const VOICE_NOTE_EMPTY_PARAGRAPHS = [
   '原始录音已保存。',
   '自动转写能力接入后，这里会展示整理后的正文内容。',
@@ -317,825 +310,11 @@ const applyReaderRagDisplayState = (
   setters.setRagLoading(state.loading);
 };
 
-const resolveSourceHost = (sourceUrl: string): string => {
-  try {
-    return new URL(sourceUrl).host.replace(/^www\./, '');
-  } catch {
-    return sourceUrl.replace(/^https?:\/\//, '').split('/')[0] || '原文链接';
-  }
-};
-
 const isHttpSourceUrl = (sourceUrl: string | null | undefined): sourceUrl is string => {
   if (!sourceUrl) {
     return false;
   }
   return /^https?:\/\//i.test(sourceUrl.trim());
-};
-
-function WebSourceCard({
-  sourceUrl,
-  parseStatus,
-  isDarkMode,
-}: {
-  sourceUrl: string;
-  parseStatus?: string | null;
-  isDarkMode: boolean;
-}) {
-  const host = resolveSourceHost(sourceUrl);
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const copyResetTimerRef = useRef<number | null>(null);
-  const normalizedStatus = parseStatus?.trim().toLowerCase() || '';
-  const statusMeta =
-    normalizedStatus === 'degraded'
-      ? { label: '需处理', dark: 'border-amber-300/30 bg-amber-500/10 text-amber-200', light: 'border-amber-200 bg-amber-50 text-amber-700' }
-      : normalizedStatus === 'error'
-        ? { label: '解析失败', dark: 'border-red-300/30 bg-red-500/10 text-red-200', light: 'border-red-200 bg-red-50 text-red-600' }
-        : normalizedStatus === 'ready'
-          ? { label: '已就绪', dark: 'border-emerald-300/25 bg-emerald-500/10 text-emerald-200', light: 'border-emerald-200 bg-emerald-50 text-emerald-700' }
-          : null;
-
-  useEffect(() => {
-    return () => {
-      if (copyResetTimerRef.current !== null) {
-        window.clearTimeout(copyResetTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleCopySourceUrl = async (event: React.MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(sourceUrl);
-      copied = true;
-    } catch {
-      // WebView 下 Clipboard API 可能未授权，回退到隐藏 textarea 复制。
-      try {
-        const textarea = document.createElement('textarea');
-        textarea.value = sourceUrl;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        copied = document.execCommand('copy');
-        document.body.removeChild(textarea);
-      } catch {
-        copied = false;
-      }
-    }
-    setCopyState(copied ? 'copied' : 'failed');
-    if (copyResetTimerRef.current !== null) {
-      window.clearTimeout(copyResetTimerRef.current);
-    }
-    copyResetTimerRef.current = window.setTimeout(() => setCopyState('idle'), 2000);
-  };
-
-  return (
-    <motion.a
-      href={sourceUrl}
-      target="_blank"
-      rel="noreferrer"
-      initial={{ opacity: 0, y: 10, scale: 0.99 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ type: 'spring', stiffness: 230, damping: 24 }}
-      className={cn(
-        'group mb-8 block overflow-hidden rounded-[24px] border shadow-[0_16px_42px_rgba(0,0,0,0.09)] backdrop-blur-2xl transition-transform hover:-translate-y-0.5',
-        isDarkMode ? 'border-white/10 bg-[#1B1D22]/82' : 'border-[#D6DCE8] bg-white/84',
-      )}
-    >
-      <div className="relative px-4 py-4">
-        <div
-          className={cn(
-            'absolute inset-0 opacity-80',
-            isDarkMode
-              ? 'bg-[radial-gradient(circle_at_top_right,rgba(98,139,166,0.26),transparent_36%),linear-gradient(135deg,rgba(255,255,255,0.04),rgba(255,255,255,0))]'
-              : 'bg-[radial-gradient(circle_at_top_right,rgba(98,139,166,0.15),transparent_36%),linear-gradient(135deg,rgba(107,70,193,0.04),rgba(255,255,255,0))]',
-          )}
-        />
-        <div className="relative flex items-center gap-3">
-          <div
-            className={cn(
-              'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border',
-              isDarkMode
-                ? 'border-white/10 bg-white/10 text-[#C8D5E6]'
-                : 'border-[#C7D2E2] bg-[#F7F8FB] text-[#42536B]',
-            )}
-          >
-            <Globe2 className="h-5 w-5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-[#6B46C1]">
-              原文来源
-              {statusMeta && (
-                <span
-                  className={cn(
-                    'inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal',
-                    isDarkMode ? statusMeta.dark : statusMeta.light,
-                  )}
-                >
-                  {statusMeta.label}
-                </span>
-              )}
-            </div>
-            <div className="mt-1 flex min-w-0 items-center gap-2">
-              <span className={cn('truncate text-[15px] font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
-                {host}
-              </span>
-              <ExternalLink className={cn('h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5', isDarkMode ? 'text-gray-400' : 'text-[#6C7D96]')} />
-            </div>
-            <p className={cn('mt-1 truncate text-xs', isDarkMode ? 'text-gray-400' : 'text-[#5E708B]')}>
-              {sourceUrl}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="复制原文链接"
-            onClick={handleCopySourceUrl}
-            className={cn(
-              'flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
-              copyState === 'copied'
-                ? isDarkMode
-                  ? 'border-emerald-300/30 bg-emerald-500/10 text-emerald-200'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : isDarkMode
-                  ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
-                  : 'border-[#C7D2E2] bg-white/70 text-[#42536B] hover:bg-[#F1F4F9]',
-            )}
-          >
-            {copyState === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制链接'}
-          </button>
-        </div>
-      </div>
-    </motion.a>
-  );
-}
-
-function WebImportFeedback({
-  selected,
-  onFeedback,
-  isDarkMode,
-}: {
-  selected?: RagUserFeedbackValue;
-  onFeedback: (feedback: RagUserFeedbackValue) => void;
-  isDarkMode: boolean;
-}) {
-  const idleClass = isDarkMode
-    ? 'border-white/10 bg-white/6 text-white/72 hover:bg-white/10'
-    : 'border-[#D5DCE8] bg-white text-[#5D6F8B] hover:bg-[#F7F9FC]';
-
-  return (
-    <div className={cn(
-      '-mt-5 mb-8 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 font-sans text-xs',
-      isDarkMode ? 'border-white/8 bg-white/[0.04] text-gray-400' : 'border-[#D9E0EA] bg-white/65 text-[#5E708B]',
-    )}>
-      <span>这次网页导入结果准确吗？</span>
-      <span className="inline-flex shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => onFeedback('helpful')}
-          className={cn(
-            'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 font-medium transition-colors',
-            selected === 'helpful'
-              ? isDarkMode
-                ? 'border-emerald-300/35 bg-emerald-300/14 text-emerald-100'
-                : 'border-emerald-300 bg-emerald-50 text-emerald-700'
-              : idleClass,
-          )}
-        >
-          <ThumbsUp className="h-3.5 w-3.5" />
-          有帮助
-        </button>
-        <button
-          type="button"
-          onClick={() => onFeedback('not_helpful')}
-          className={cn(
-            'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 font-medium transition-colors',
-            selected === 'not_helpful'
-              ? isDarkMode
-                ? 'border-amber-300/35 bg-amber-300/12 text-amber-100'
-                : 'border-amber-300 bg-amber-50 text-amber-700'
-              : idleClass,
-          )}
-        >
-          <ThumbsDown className="h-3.5 w-3.5" />
-          不准确
-        </button>
-      </span>
-    </div>
-  );
-}
-
-function DegradedNoticeCard({
-  notice,
-  sourceUrl,
-  isDarkMode,
-}: {
-  notice: DegradedDocumentNotice;
-  sourceUrl: string | null;
-  isDarkMode: boolean;
-}) {
-  return (
-    <motion.section
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ type: 'spring', stiffness: 230, damping: 24 }}
-      className={cn(
-        'mb-8 overflow-hidden rounded-[24px] border px-5 py-4 shadow-[0_16px_42px_rgba(0,0,0,0.09)] backdrop-blur-2xl',
-        isDarkMode ? 'border-amber-300/25 bg-[#2A2113]/85' : 'border-amber-200 bg-[#FFFBEB]/90',
-      )}
-    >
-      <div className={cn('flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.24em]', isDarkMode ? 'text-amber-200' : 'text-amber-700')}>
-        <AlertTriangle className="h-3.5 w-3.5" />
-        网页导入已降级保存
-      </div>
-      <p className={cn('mt-2 text-[13px] leading-6', isDarkMode ? 'text-amber-100/90' : 'text-amber-900')}>
-        {notice.friendlyLabel}。下方内容是降级占位说明，不是原网页正文，不会作为知识库正文参与 AI 联想检索。
-      </p>
-      <p className={cn('mt-1 text-xs leading-5', isDarkMode ? 'text-amber-200/70' : 'text-amber-700/90')}>
-        {sourceUrl
-          ? '建议打开原网页确认内容后重新导入，或改用文本速记手动保存正文。'
-          : '建议确认原网页内容后重新导入，或改用文本速记手动保存正文。'}
-        {notice.reasonCode ? `（原因码：${notice.reasonCode}）` : null}
-      </p>
-    </motion.section>
-  );
-}
-
-type ReaderBlockKind = 'paragraph' | 'heading' | 'unordered-list' | 'ordered-list' | 'blockquote' | 'code' | 'table';
-type ReaderBlock = {
-  id: string;
-  legacyId: string;
-  kind: ReaderBlockKind;
-  markdown: string;
-  plainText: string;
-  level?: number;
-  items?: string[];
-};
-
-type ReaderMarkdownImageProps = {
-  src?: string | null;
-  alt?: string | null;
-  title?: string | null;
-  width?: string | number | null;
-  height?: string | number | null;
-  imageAssets?: ImageAssetItem[] | null;
-  documentSourceUrl?: string | null;
-  isDarkMode: boolean;
-};
-
-const ReaderMarkdownImage = memo(function ReaderMarkdownImage({
-  src,
-  alt,
-  title,
-  width,
-  height,
-  imageAssets,
-  documentSourceUrl,
-  isDarkMode,
-}: ReaderMarkdownImageProps) {
-  const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const resolved = useMemo(
-    () => resolveReaderImageSource(src, imageAssets, documentSourceUrl),
-    [src, imageAssets, documentSourceUrl],
-  );
-  const previousSrcRef = useRef<string | null>(resolved.src);
-  const imageDescription = alt || title || resolved.asset?.caption || '文档图片';
-  // Keep the reserved frame stable even when the decoded image has a different ratio.
-  const aspectRatio = resolveReaderImageAspectRatio(width, height, resolved.asset?.bbox);
-  const aspectRatioStyle = `${Math.min(6, Math.max(0.45, aspectRatio))}`;
-
-  useEffect(() => {
-    if (previousSrcRef.current === resolved.src) {
-      return;
-    }
-    previousSrcRef.current = resolved.src;
-    setLoadState(resolved.src ? 'loading' : 'error');
-  }, [resolved.src]);
-
-  return (
-    <figure className="my-3 flex w-full flex-col items-center gap-2">
-      <div
-        className={cn(
-          'reader-markdown-image-frame',
-          'relative w-full max-w-full overflow-hidden rounded-2xl border shadow-[0_10px_30px_rgba(0,0,0,0.08)]',
-          isDarkMode ? 'border-white/8 bg-white/[0.04]' : 'border-black/6 bg-black/[0.02]',
-        )}
-        style={{ aspectRatio: aspectRatioStyle }}
-      >
-        {resolved.src && loadState !== 'error' ? (
-          <img
-            src={resolved.src}
-            alt={imageDescription}
-            title={title || undefined}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onLoad={() => setLoadState('loaded')}
-            onError={() => setLoadState((current) => (current === 'error' ? current : 'error'))}
-            className={cn(
-              'reader-markdown-image absolute inset-0 h-full w-full object-contain',
-              loadState === 'loaded' ? 'opacity-100' : 'opacity-0',
-            )}
-          />
-        ) : null}
-        {loadState !== 'loaded' ? (
-          <div
-            className={cn(
-              'absolute inset-0 flex items-center justify-center px-4 text-center font-sans text-xs leading-5',
-              isDarkMode ? 'text-gray-400' : 'text-gray-500',
-            )}
-          >
-            {resolved.src && loadState !== 'error' ? '图片加载中' : '图片暂不可用'}
-          </div>
-        ) : null}
-      </div>
-    </figure>
-  );
-}, (previous, next) =>
-  previous.src === next.src &&
-  previous.alt === next.alt &&
-  previous.title === next.title &&
-  previous.width === next.width &&
-  previous.height === next.height &&
-  previous.imageAssets === next.imageAssets &&
-  previous.documentSourceUrl === next.documentSourceUrl &&
-  previous.isDarkMode === next.isDarkMode
-);
-
-type ReaderBlockViewProps = {
-  block: ReaderBlock;
-  isDarkMode: boolean;
-  isDeferred: boolean;
-  isWormholeHit: boolean;
-  shouldShowRagVisibility: boolean;
-  ragRenderKey: string;
-  ragVisibilityStatus: ReaderRagVisibilityStatus | null;
-  annotationItems: ReaderAnnotation[] | undefined;
-  documentImageAssetsVersion: string;
-  renderBlockBody: (block: ReaderBlock) => ReactNode;
-  renderRagVisibilityStatus: (status: ReaderRagVisibilityStatus | null) => ReactNode;
-  onRecallJump: (docId: string, excerpt: string) => void;
-  onRemoveAnnotation: (annotationId: string) => void;
-  translationViewMode?: TranslationViewMode;
-  translatedText?: string | null;
-  isTranslationPending?: boolean;
-  isTranslationSkipped?: boolean;
-};
-
-const ReaderBlockView = memo(function ReaderBlockView({
-  block,
-  isDarkMode,
-  isDeferred,
-  isWormholeHit,
-  shouldShowRagVisibility,
-  ragVisibilityStatus,
-  annotationItems,
-  renderBlockBody,
-  renderRagVisibilityStatus,
-  onRemoveAnnotation,
-  onRecallJump,
-  translationViewMode = 'original',
-  translatedText = null,
-  isTranslationPending = false,
-  isTranslationSkipped = false,
-}: ReaderBlockViewProps) {
-  return (
-    <motion.div
-      data-rag-paragraph={block.id}
-      data-active={shouldShowRagVisibility || undefined}
-      data-rag-legacy-paragraph={block.legacyId}
-      initial={false}
-      animate={
-        isWormholeHit
-          ? {
-              backgroundColor: isDarkMode
-                ? ['rgba(107, 70, 193, 0.08)', 'rgba(107, 70, 193, 0.18)', 'rgba(107, 70, 193, 0.08)']
-                : ['rgba(107, 70, 193, 0.05)', 'rgba(107, 70, 193, 0.12)', 'rgba(107, 70, 193, 0.05)'],
-              boxShadow: isDarkMode
-                ? [
-                    '0 0 0 rgba(107,70,193,0)',
-                    '0 12px 40px rgba(107,70,193,0.14)',
-                    '0 0 0 rgba(107,70,193,0)',
-                  ]
-                : [
-                    '0 0 0 rgba(107,70,193,0)',
-                    '0 12px 30px rgba(107,70,193,0.10)',
-                    '0 0 0 rgba(107,70,193,0)',
-                  ],
-            }
-          : {
-              backgroundColor: 'rgba(0,0,0,0)',
-              boxShadow: '0 0 0 rgba(0,0,0,0)',
-            }
-      }
-      transition={
-        isWormholeHit
-          ? { duration: 3, ease: 'easeInOut', times: [0, 0.5, 1] }
-          : { duration: 0.2 }
-      }
-      className={cn(
-        "wormhole-target-shell relative -mx-4 rounded-[28px] px-4 py-3",
-        isDeferred && 'reader-block-deferred',
-        isWormholeHit && "wormhole-jump-hit",
-        isWormholeHit && (isDarkMode ? "wormhole-jump-hit-dark" : "wormhole-jump-hit-light"),
-      )}
-    >
-      {isWormholeHit && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "wormhole-jump-rail absolute left-0 top-3 bottom-3 w-[2px] rounded-full",
-            isDarkMode ? "wormhole-jump-rail-dark" : "wormhole-jump-rail-light",
-          )}
-        />
-      )}
-      {translationViewMode === 'translated' && !isTranslationSkipped && translatedText ? (
-        <div
-          data-testid="reader-translated-block"
-          className={cn(
-            'font-sans text-[0.98em] leading-relaxed',
-            isDarkMode ? 'text-[#E2E4EC]' : 'text-[#242934]',
-          )}
-        >
-          <MathRichText text={translatedText} />
-        </div>
-      ) : (
-        renderBlockBody(block)
-      )}
-      {translationViewMode === 'bilingual' && !isTranslationSkipped && translatedText ? (
-        <div
-          data-testid="reader-bilingual-translation"
-          className={cn(
-            'mt-2 rounded-xl border-l-2 px-3 py-2 font-sans text-[0.93em] leading-relaxed',
-            isDarkMode
-              ? 'border-[#A78BFA]/50 bg-white/[0.03] text-[#D7DBE6]'
-              : 'border-[#6B46C1]/45 bg-[#6B46C1]/[0.04] text-[#353C4A]',
-          )}
-        >
-          <MathRichText text={translatedText} />
-        </div>
-      ) : null}
-      {translationViewMode !== 'original' && !isTranslationSkipped && !translatedText && isTranslationPending ? (
-        <span className={cn('mt-1 inline-block rounded-full px-2 py-0.5 font-sans text-[10px] opacity-65', isDarkMode ? 'bg-white/10' : 'bg-black/5')}>
-          正在翻译此段…
-        </span>
-      ) : null}
-      {annotationItems?.map((annotation) => (
-        <div
-          key={annotation.id}
-          className={cn(
-            'mt-2 flex items-start gap-2 rounded-2xl border px-3 py-2 text-[12px] leading-5 font-sans',
-            annotation.kind === 'highlight'
-              ? isDarkMode
-                ? 'border-amber-300/25 bg-amber-500/[0.07] text-amber-100'
-                : 'border-amber-200 bg-amber-50/80 text-amber-900'
-              : annotation.kind === 'note'
-                ? isDarkMode
-                  ? 'border-[#D6BCFA]/25 bg-[#6B46C1]/[0.10] text-[#E6DBFF]'
-                  : 'border-[#E9D5FF] bg-[#F8F4FF]/90 text-[#4C3A78]'
-                : isDarkMode
-                  ? 'border-sky-300/25 bg-sky-500/[0.08] text-sky-100'
-                  : 'border-sky-200 bg-sky-50/80 text-sky-900',
-          )}
-        >
-          <span className="mt-0.5 shrink-0">
-            {annotation.kind === 'highlight' ? (
-              <Highlighter className="h-3.5 w-3.5" />
-            ) : annotation.kind === 'note' ? (
-              <PenLine className="h-3.5 w-3.5" />
-            ) : (
-              <BookmarkPlus className="h-3.5 w-3.5" />
-            )}
-          </span>
-          <div className="min-w-0 flex-1 break-words">
-            {annotation.kind === 'recall' ? (
-              <details>
-                <summary className="cursor-pointer font-medium">先回忆一下 · <MathRichText text={annotation.question} inline compact /></summary>
-                {annotation.originalIdea && <div className="break-words"><MathRichText text={annotation.originalIdea} inline compact /></div>}
-                <span className="block opacity-75">「{annotation.selectedText}」{annotation.via && ' · ' + annotation.via}</span>
-                <div className="my-2 border-l-2 border-current/30 pl-3"><MathRichText text={annotation.note} compact /></div>
-                <button type="button" className="text-left font-semibold underline underline-offset-4"
-                  onClick={() => annotation.sourceDocId && onRecallJump(annotation.sourceDocId, annotation.note)}>
-                  回到原文 · {annotation.sourceTitle || '来源文档'} ↗
-                </button>
-              </details>
-            ) : annotation.kind === 'qa_excerpt' ? (
-              <>
-                <span className="font-medium">Q：<MathRichText text={annotation.question} inline compact /></span>
-                <br />
-                <MathRichText text={annotation.note} inline compact />
-              </>
-            ) : (
-              <>
-                {annotation.selectedText && (
-                  <span className={cn('opacity-80', annotation.kind === 'note' && 'block')}>
-                    「{annotation.selectedText}」
-                  </span>
-                )}
-                {annotation.note && <span className="font-medium"><MathRichText text={annotation.note} inline compact /></span>}
-              </>
-            )}
-          </div>
-          <button
-            type="button"
-            aria-label="删除批注"
-            onClick={() => onRemoveAnnotation(annotation.id)}
-            className={cn(
-              'mt-0.5 shrink-0 rounded-full p-0.5 transition-colors',
-              isDarkMode ? 'hover:bg-white/10' : 'hover:bg-black/10',
-            )}
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
-      ))}
-      <AnimatePresence>
-        {shouldShowRagVisibility ? renderRagVisibilityStatus(ragVisibilityStatus) : null}
-      </AnimatePresence>
-    </motion.div>
-  );
-}, (previous, next) =>
-  previous.block === next.block &&
-  previous.isDarkMode === next.isDarkMode &&
-  previous.isDeferred === next.isDeferred &&
-  previous.isWormholeHit === next.isWormholeHit &&
-  previous.shouldShowRagVisibility === next.shouldShowRagVisibility &&
-  previous.ragRenderKey === next.ragRenderKey &&
-  previous.ragVisibilityStatus === next.ragVisibilityStatus &&
-  previous.annotationItems === next.annotationItems &&
-  previous.documentImageAssetsVersion === next.documentImageAssetsVersion &&
-  previous.onRemoveAnnotation === next.onRemoveAnnotation &&
-  previous.translationViewMode === next.translationViewMode &&
-  previous.translatedText === next.translatedText &&
-  previous.isTranslationPending === next.isTranslationPending &&
-  previous.isTranslationSkipped === next.isTranslationSkipped
-);
-
-const HIGHLIGHT_STOPWORDS = new Set([
-  '用户',
-  '系统',
-  '内容',
-  '方法',
-  '结果',
-  '能力',
-  '场景',
-  '流程',
-  '方式',
-  '问题',
-  '方案',
-]);
-
-const normalizeForMatch = (text: string): string =>
-  text
-    .replace(/[，。！？；：、“”‘’（）《》【】,.!?;:()\[\]\-]/g, '')
-    .replace(/\s+/g, '');
-
-const buildReaderBlocks = (
-  raw: string,
-  readingTitle: string,
-  fallbackParagraphs: string[] = FALLBACK_PARAGRAPHS,
-): ReaderBlock[] => {
-  const normalized = raw.replace(/\r\n/g, '\n').trim();
-  const sourceSegments = normalized
-    ? splitMarkdownBlockSegments(normalized)
-    : fallbackParagraphs;
-
-  const parsedBlocks = sourceSegments.map((segment) => {
-    const lines = segment.split('\n').map((line) => line.trimEnd());
-    const firstLine = lines[0]?.trim() || '';
-    const plainText = stripMarkdownSyntax(segment);
-
-    let kind: ReaderBlockKind = 'paragraph';
-    let level: number | undefined;
-    let items: string[] | undefined;
-
-    if (/^#{1,6}\s+/.test(firstLine)) {
-      kind = 'heading';
-      level = firstLine.match(/^#+/)?.[0].length || 1;
-    } else if (lines.length > 1 && lines.every((line) => /^\s*[-*+]\s+/.test(line))) {
-      kind = 'unordered-list';
-      items = lines.map((line) => line.replace(/^\s*[-*+]\s+/, '').trim()).filter(Boolean);
-    } else if (lines.length > 1 && lines.every((line) => /^\s*\d+\.\s+/.test(line))) {
-      kind = 'ordered-list';
-      items = lines.map((line) => line.replace(/^\s*\d+\.\s+/, '').trim()).filter(Boolean);
-    } else if (lines.every((line) => /^\s*>/.test(line))) {
-      kind = 'blockquote';
-    } else if (segment.startsWith('```') && segment.endsWith('```')) {
-      kind = 'code';
-    } else if (lines.length >= 2 && lines[0].includes('|') && /^\s*\|?[-:\s|]+\|?\s*$/.test(lines[1])) {
-      kind = 'table';
-    }
-
-    return {
-      kind,
-      markdown: segment,
-      plainText,
-      level,
-      items,
-    };
-  });
-
-  const normalizedTitle = normalizeForMatch(readingTitle);
-  const blocksWithoutTitle =
-    parsedBlocks.length > 1 &&
-    parsedBlocks[0].kind === 'heading' &&
-    normalizeForMatch(parsedBlocks[0].plainText) === normalizedTitle
-      ? parsedBlocks.slice(1)
-      : parsedBlocks;
-  const stableIds = buildStableParagraphIds(
-    blocksWithoutTitle.map((block) => block.plainText || block.markdown),
-  );
-
-  return blocksWithoutTitle.map((block, index) => ({
-    ...block,
-    id: stableIds[index],
-    legacyId: paragraphIdFromIndex(index),
-  })) satisfies ReaderBlock[];
-};
-
-const findEarliestInlineMatch = (text: string) => {
-  const patterns = [
-    { type: 'link', regex: /\[([^\]]+)\]\(([^)]+)\)/ },
-    { type: 'bold', regex: /\*\*([^*]+)\*\*|__([^_]+)__/ },
-    { type: 'italic', regex: /\*([^*]+)\*|_([^_]+)_/ },
-    { type: 'code', regex: /`([^`]+)`/ },
-  ] as const;
-
-  let earliest: {
-    type: 'link' | 'bold' | 'italic' | 'code';
-    index: number;
-    match: RegExpExecArray;
-  } | null = null;
-
-  for (const pattern of patterns) {
-    const match = pattern.regex.exec(text);
-    if (!match || match.index < 0) {
-      continue;
-    }
-    if (!earliest || match.index < earliest.index) {
-      earliest = { type: pattern.type, index: match.index, match };
-    }
-  }
-
-  return earliest;
-};
-
-const renderInlineMarkdown = (text: string, keyPrefix: string): ReactNode[] => {
-  const earliest = findEarliestInlineMatch(text);
-  if (!earliest) {
-    return [text];
-  }
-
-  const { type, index, match } = earliest;
-  const full = match[0];
-  const before = text.slice(0, index);
-  const after = text.slice(index + full.length);
-  const nodes: ReactNode[] = [];
-
-  if (before) {
-    nodes.push(...renderInlineMarkdown(before, `${keyPrefix}-b`));
-  }
-
-  if (type === 'link') {
-    const safeHref = sanitizeExternalHref(match[2]);
-    nodes.push(
-      safeHref ? (
-        <a
-          key={`${keyPrefix}-link-${index}`}
-          href={safeHref}
-          target="_blank"
-          rel="noreferrer"
-          className="text-[#6B46C1] underline decoration-[#8A8BE8]/70 underline-offset-4"
-        >
-          {match[1]}
-        </a>
-      ) : (
-        <span key={`${keyPrefix}-link-${index}`}>{match[1]}</span>
-      ),
-    );
-  } else if (type === 'bold') {
-    nodes.push(
-      <strong key={`${keyPrefix}-strong-${index}`} className="font-semibold text-inherit">
-        {renderInlineMarkdown(match[1] || match[2] || '', `${keyPrefix}-strong-inner`)}
-      </strong>,
-    );
-  } else if (type === 'italic') {
-    nodes.push(
-      <em key={`${keyPrefix}-italic-${index}`} className="italic text-inherit">
-        {renderInlineMarkdown(match[1] || match[2] || '', `${keyPrefix}-italic-inner`)}
-      </em>,
-    );
-  } else if (type === 'code') {
-    nodes.push(
-      <code
-        key={`${keyPrefix}-code-${index}`}
-        className="rounded-md bg-black/8 px-1.5 py-0.5 font-mono text-[0.92em] dark:bg-white/8"
-      >
-        {match[1] || ''}
-      </code>,
-    );
-  }
-
-  if (after) {
-    nodes.push(...renderInlineMarkdown(after, `${keyPrefix}-a`));
-  }
-
-  return nodes;
-};
-
-const hasComplexInlineMarkdown = (text: string): boolean =>
-  /!\[[^\]]*\]\(([^)]+)\)|\[[^\]]+\]\(([^)]+)\)|\*\*|__|`|\$\$?[^$]+\$\$?|(?<!\*)\*(?!\*)|(?<!_)_(?!_)|~~|^\s*[-*+]\s+\[[ xX]\]/m.test(text);
-
-const hasRawHtml = (text: string): boolean => /<\/?[a-z][\s\S]*?>/i.test(text);
-
-const shouldUseRichMarkdown = (text: string, normalizedText: string): boolean =>
-  normalizedText !== text ||
-  hasComplexInlineMarkdown(text) ||
-  hasRawHtml(text) ||
-  /[|]|\\\(|\\\[|\\begin\{/.test(text);
-
-const pickHighlightPhrase = (paragraph: string, hitContent: string): string | null => {
-  const source = hitContent.replace(/\s+/g, ' ').trim();
-  if (!source) {
-    return null;
-  }
-
-  const cnCandidates = source.match(/[\u4e00-\u9fff]{3,16}/g) || [];
-  const enCandidates = source.match(/[a-zA-Z][a-zA-Z0-9\-\s]{3,20}/g) || [];
-  const candidates = [...cnCandidates, ...enCandidates]
-    .map((item) => item.trim())
-    .filter((item) => item.length >= 4)
-    .filter((item) => !HIGHLIGHT_STOPWORDS.has(item))
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-
-  for (const candidate of candidates) {
-    // Keep highlight conservative: only show when overlap is explicit enough.
-    if (paragraph.includes(candidate) && candidate.length >= 4) {
-      return candidate;
-    }
-  }
-
-  // Fallback: longest explicit common phrase (still exact, min length 4)
-  const normalizedParagraph = normalizeForMatch(paragraph);
-  const normalizedSource = normalizeForMatch(source);
-  const maxLen = Math.min(14, normalizedSource.length);
-  for (let len = maxLen; len >= 4; len -= 1) {
-    for (let i = 0; i + len <= normalizedSource.length; i += 1) {
-      const piece = normalizedSource.slice(i, i + len);
-      if (HIGHLIGHT_STOPWORDS.has(piece)) {
-        continue;
-      }
-      if (normalizedParagraph.includes(piece) && paragraph.includes(piece)) {
-        return piece;
-      }
-    }
-  }
-  return null;
-};
-
-const resolveRagDebugHighlight = (
-  paragraphText: string,
-  hits: RagInlineHit[],
-  options?: { loading?: boolean; error?: string | null },
-): Pick<ReaderRagDebugInfo, 'highlightPhrase' | 'noHighlightReason'> => {
-  if (options?.loading) {
-    return {
-      highlightPhrase: null,
-      noHighlightReason: 'RAG 请求仍在等待中，暂不渲染波浪线',
-    };
-  }
-  if (options?.error) {
-    return {
-      highlightPhrase: null,
-      noHighlightReason: `RAG 状态为错误：${options.error}`,
-    };
-  }
-  if (hits.length === 0) {
-    return {
-      highlightPhrase: null,
-      noHighlightReason: '当前没有可展示的 RAG 命中',
-    };
-  }
-
-  for (const hit of hits) {
-    const phrase = pickHighlightPhrase(paragraphText, hit.content);
-    if (phrase) {
-      return {
-        highlightPhrase: phrase,
-        noHighlightReason: null,
-      };
-    }
-  }
-
-  return {
-    highlightPhrase: null,
-    noHighlightReason: '命中内容与当前段落没有形成可高亮的连续短语',
-  };
 };
 
 const PODCAST_RESUME_RESTART_THRESHOLD_SEC = 2;
@@ -1260,12 +439,9 @@ export default function Reader({
     isPlaying,
     togglePlay,
     currentTime,
-    duration,
     audioUrl,
     currentAudioKind,
     currentAudioDocumentId,
-    currentDocumentPodcastId,
-    currentMindSyncArchiveId,
     currentReadingDocument,
     isReaderQaOpen,
     setReaderQaOpen,
@@ -1278,15 +454,44 @@ export default function Reader({
     documents,
     findDocumentById,
     ensureDocumentDetail,
-    pausePlayback,
-    clearAudio,
     setAudioData,
     seekTo,
     readingPreferences,
     updateReadingPreferences,
     readerQaPreferences,
     ttsPreferences,
-  } = useAppStore();
+  } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+    toggleTheme: state.toggleTheme,
+    isInsightOpen: state.isInsightOpen,
+    currentInsight: state.currentInsight,
+    openInsight: state.openInsight,
+    closeInsight: state.closeInsight,
+    isPlaying: state.isPlaying,
+    togglePlay: state.togglePlay,
+    currentTime: state.currentTime,
+    audioUrl: state.audioUrl,
+    currentAudioKind: state.currentAudioKind,
+    currentAudioDocumentId: state.currentAudioDocumentId,
+    currentReadingDocument: state.currentReadingDocument,
+    isReaderQaOpen: state.isReaderQaOpen,
+    setReaderQaOpen: state.setReaderQaOpen,
+    readerQaHistoryByDocId: state.readerQaHistoryByDocId,
+    appendReaderQaHistory: state.appendReaderQaHistory,
+    pendingWormholeTarget: state.pendingWormholeTarget,
+    clearPendingWormholeTarget: state.clearPendingWormholeTarget,
+    setPendingWormholeTarget: state.setPendingWormholeTarget,
+    setCurrentReadingDocument: state.setCurrentReadingDocument,
+    documents: state.documents,
+    findDocumentById: state.findDocumentById,
+    ensureDocumentDetail: state.ensureDocumentDetail,
+    setAudioData: state.setAudioData,
+    seekTo: state.seekTo,
+    readingPreferences: state.readingPreferences,
+    updateReadingPreferences: state.updateReadingPreferences,
+    readerQaPreferences: state.readerQaPreferences,
+    ttsPreferences: state.ttsPreferences,
+  })));
   const isDarkMode = theme === 'dark';
   const moreTools = useRef<HTMLDialogElement>(null);
   const [isTypographyOpen, setIsTypographyOpen] = useState(false);

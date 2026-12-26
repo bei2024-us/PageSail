@@ -3,7 +3,9 @@ import test from 'node:test';
 
 import {
   __resetDocumentRepositoryForTests,
+  clearCachedDocuments,
   DOCUMENT_CACHE_KEY,
+  removeCachedDocumentById,
   hydrateCachedDocumentsFromIndexedDb,
   readCachedDocuments,
   writeCachedDocuments,
@@ -150,4 +152,68 @@ test('document cache payloads from another device are isolated', () => {
     documents: [createDocument('other', 'other content')],
   }));
   assert.deepEqual(readCachedDocuments(), []);
+});
+
+test('identical writes are skipped but same-length edits and clear force persistence', (t) => {
+  const storage = installWindowShim();
+  storage.setItem('readverse_device_uuid', '11111111-1111-4111-8111-111111111111');
+  const writes = t.mock.method(storage, 'setItem');
+  const doc = createDocument('doc', 'x'.repeat(3000));
+  writeCachedDocuments([doc]);
+  writeCachedDocuments([{ ...doc }]);
+  assert.equal(writes.mock.callCount(), 1);
+  const edited = { ...doc, raw_content: `y${doc.raw_content.slice(1)}` };
+  writeCachedDocuments([edited]);
+  assert.equal(writes.mock.callCount(), 2);
+  assert.equal(readCachedDocuments()[0].raw_content, edited.raw_content);
+  clearCachedDocuments();
+  assert.equal(storage.getItem(DOCUMENT_CACHE_KEY), null);
+  writeCachedDocuments([edited]);
+  assert.equal(writes.mock.callCount(), 3);
+  assert.ok(storage.getItem(DOCUMENT_CACHE_KEY));
+});
+
+test('deduplication respects device, backend, and removal and skips duplicate IndexedDB puts', () => {
+  const storage = installWindowShim();
+  const docs = [createDocument('first', 'a'), createDocument('second', 'b')];
+  writeCachedDocuments(docs);
+  const device = '22222222-2222-4222-8222-222222222222';
+  storage.setItem('readverse_device_uuid', device);
+  writeCachedDocuments(docs);
+  assert.equal(JSON.parse(storage.getItem(DOCUMENT_CACHE_KEY)!).deviceUuid, device);
+  const db = __installIndexedDbJsonMemoryStoreForTests();
+  writeCachedDocuments(docs);
+  const key = `${DOCUMENT_CACHE_KEY}:full`;
+  const record = db.get(key);
+  assert.ok(record);
+  writeCachedDocuments(docs);
+  assert.equal(db.get(key), record);
+  removeCachedDocumentById('first');
+  assert.deepEqual(readCachedDocuments(), [docs[1]]);
+  removeCachedDocumentById('second');
+  assert.equal(db.has(key), false);
+  assert.deepEqual(readCachedDocuments(), []);
+});
+
+test('220 oversized previews keep the longest prefix within the UTF-8 payload budget', () => {
+  const storage = installWindowShim();
+  __installIndexedDbJsonMemoryStoreForTests();
+  const docs = Array.from({ length: 220 }, (_, index) => ({
+    ...createDocument(String(index), '中'.repeat(1200)),
+    content_preview: '中'.repeat(1200),
+    content_is_preview: true,
+    raw_content_length: 5000,
+    title: '文'.repeat(250),
+  }));
+  assert.doesNotThrow(() => writeCachedDocuments(docs));
+  const raw = storage.getItem(DOCUMENT_CACHE_KEY);
+  assert.ok(raw);
+  assert.ok(Buffer.byteLength(raw) <= 1_500_000);
+  const payload = JSON.parse(raw) as { documents: DocumentItem[] };
+  const count = payload.documents.length;
+  assert.ok(count > 50 && count < 200);
+  assert.deepEqual(payload.documents, docs.slice(0, count));
+  payload.documents.push(docs[count]);
+  assert.ok(Buffer.byteLength(JSON.stringify(payload)) > 1_500_000);
+  assert.equal(readCachedDocuments().length, 200);
 });

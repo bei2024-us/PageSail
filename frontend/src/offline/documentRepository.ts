@@ -54,7 +54,30 @@ const normalizeDocuments = (value: unknown): DocumentItem[] => {
   return value.filter(isDocumentItem);
 };
 
-const measureStorageBytes = (value: string): number => new TextEncoder().encode(value).length;
+const encoder = new TextEncoder();
+const measureStorageBytes = (value: string): number => encoder.encode(value).length;
+
+let lastWrittenFingerprint: string | null = null;
+let lastWrittenDeviceUuid: string | null = null;
+
+const resetWriteFingerprint = () => {
+  lastWrittenFingerprint = null;
+  lastWrittenDeviceUuid = null;
+};
+
+const contentHash = (text: string): number => {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  }
+  return hash >>> 0;
+};
+
+const writeFingerprint = (documents: DocumentItem[], deviceUuid: string, indexedDb: boolean) =>
+  JSON.stringify([deviceUuid, indexedDb, documents.length, documents.map(({ raw_content, content_preview, ...metadata }) => [
+    contentHash(JSON.stringify(metadata)), raw_content.length, contentHash(raw_content),
+    content_preview?.length, content_preview == null ? content_preview : contentHash(content_preview),
+  ])]);
 
 const toPreviewDocument = (document: DocumentItem): DocumentItem => {
   const rawContentLength = document.raw_content_length ?? document.raw_content.length;
@@ -68,77 +91,51 @@ const toPreviewDocument = (document: DocumentItem): DocumentItem => {
   };
 };
 
-const buildCachePayload = (documents: DocumentItem[]): DocumentCachePayload => ({
-  version: 1,
-  updatedAt: new Date().toISOString(),
-  documents,
-  deviceUuid: currentDeviceUuid(),
-});
-
-const serializeCachePayload = (documents: DocumentItem[]): string =>
-  JSON.stringify(buildCachePayload(documents));
-
 const belongsToCurrentDevice = (payload: Partial<DocumentCachePayload>): boolean =>
   !payload.deviceUuid || payload.deviceUuid === currentDeviceUuid();
 
-const prepareDocumentsForStorage = (documents: DocumentItem[]): DocumentItem[] => {
-  const uniqueDocuments = Array.from(new Map(documents.map((document) => [document.id, document])).values())
-    .slice(0, DOCUMENT_CACHE_MAX_ITEMS);
-  let raw = serializeCachePayload(uniqueDocuments);
-  if (measureStorageBytes(raw) <= DOCUMENT_CACHE_MAX_BYTES) {
-    return uniqueDocuments;
-  }
-
-  let previewDocuments = uniqueDocuments.map(toPreviewDocument);
-  raw = serializeCachePayload(previewDocuments);
-  while (previewDocuments.length > 0 && measureStorageBytes(raw) > DOCUMENT_CACHE_MAX_BYTES) {
-    previewDocuments = previewDocuments.slice(0, -1);
-    raw = serializeCachePayload(previewDocuments);
-  }
-  return previewDocuments;
-};
-
-const prepareDocumentsForIndexedDb = (documents: DocumentItem[]): DocumentItem[] =>
+const uniqueDocuments = (documents: DocumentItem[]): DocumentItem[] =>
   Array.from(new Map(documents.map((document) => [document.id, document])).values())
     .slice(0, DOCUMENT_CACHE_MAX_ITEMS);
 
-const writeDocumentsToIndexedDb = (documents: DocumentItem[]): void => {
-  if (!canUseIndexedDbJsonStore()) {
-    return;
+const prepareDocumentsForStorage = (payload: DocumentCachePayload, previewOnly: boolean) => {
+  const { documents, ...header } = payload;
+  if (!previewOnly) {
+    const raw = JSON.stringify(payload);
+    if (measureStorageBytes(raw) <= DOCUMENT_CACHE_MAX_BYTES) return { documents, raw };
   }
-  void putIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY, buildCachePayload(documents)).catch(() => {
-    // IndexedDB persistence is best effort; localStorage preview cache remains available.
-  });
+
+  // Count the exact UTF-8 envelope once, then reuse each encoded preview's JSON.
+  const prefix = `${JSON.stringify(header).slice(0, -1)},"documents":[`;
+  const suffix = ']}';
+  let bytes = measureStorageBytes(prefix + suffix);
+  const previews: DocumentItem[] = [];
+  const parts: string[] = [];
+  for (const document of documents) {
+    const preview = toPreviewDocument(document);
+    const part = JSON.stringify(preview);
+    bytes += measureStorageBytes(part) + (parts.length ? 1 : 0);
+    if (bytes > DOCUMENT_CACHE_MAX_BYTES) break;
+    previews.push(preview);
+    parts.push(part);
+  }
+  return { documents: previews, raw: prefix + parts.join(',') + suffix };
 };
 
-const writePreviewDocumentsToLocalStorage = (documents: DocumentItem[]): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  const previewDocuments = prepareDocumentsForStorage(documents.map(toPreviewDocument));
+const writeLocalCache = (payload: DocumentCachePayload, previewOnly: boolean): DocumentItem[] | null => {
   try {
-    window.localStorage.setItem(
-      DOCUMENT_CACHE_KEY,
-      JSON.stringify({
-        ...buildCachePayload(previewDocuments),
-        storageBackend: canUseIndexedDbJsonStore() ? 'indexedDB' : 'localStorage',
-      } satisfies DocumentCachePayload),
-    );
-    return true;
+    const prepared = prepareDocumentsForStorage(payload, previewOnly);
+    window.localStorage.setItem(DOCUMENT_CACHE_KEY, prepared.raw);
+    return prepared.documents;
   } catch {
+    resetWriteFingerprint();
     try {
-      window.localStorage.setItem(
-        DOCUMENT_CACHE_KEY,
-        JSON.stringify({
-          ...buildCachePayload(previewDocuments.map(toPreviewDocument).slice(0, 50)),
-          storageBackend: canUseIndexedDbJsonStore() ? 'indexedDB' : 'localStorage',
-        } satisfies DocumentCachePayload),
-      );
-      return true;
+      const fallback = prepareDocumentsForStorage({ ...payload, documents: payload.documents.slice(0, 50) }, true);
+      window.localStorage.setItem(DOCUMENT_CACHE_KEY, fallback.raw);
+      return fallback.documents;
     } catch {
       window.localStorage.removeItem(DOCUMENT_CACHE_KEY);
-      return false;
+      return null;
     }
   }
 };
@@ -171,34 +168,31 @@ export const writeCachedDocuments = (documents: DocumentItem[]): void => {
     return;
   }
 
-  const indexedDbDocuments = prepareDocumentsForIndexedDb(documents);
-  if (canUseIndexedDbJsonStore()) {
-    writePreviewDocumentsToLocalStorage(indexedDbDocuments);
-    documentCacheMemory = indexedDbDocuments;
-    documentCacheMemoryDeviceUuid = currentDeviceUuid();
-    writeDocumentsToIndexedDb(indexedDbDocuments);
+  const deviceUuid = currentDeviceUuid();
+  const indexedDb = canUseIndexedDbJsonStore();
+  const fingerprint = writeFingerprint(documents, deviceUuid, indexedDb);
+  if (documentCacheMemory !== null && lastWrittenDeviceUuid === deviceUuid && lastWrittenFingerprint === fingerprint) {
     return;
   }
 
-  const preparedDocuments = prepareDocumentsForStorage(documents);
-  try {
-    window.localStorage.setItem(DOCUMENT_CACHE_KEY, serializeCachePayload(preparedDocuments));
-    documentCacheMemory = preparedDocuments;
-    documentCacheMemoryDeviceUuid = currentDeviceUuid();
-  } catch {
-    try {
-      const fallbackDocuments = preparedDocuments.map(toPreviewDocument).slice(0, 50);
-      window.localStorage.setItem(
-        DOCUMENT_CACHE_KEY,
-        serializeCachePayload(fallbackDocuments),
-      );
-      documentCacheMemory = fallbackDocuments;
-      documentCacheMemoryDeviceUuid = currentDeviceUuid();
-    } catch {
-      window.localStorage.removeItem(DOCUMENT_CACHE_KEY);
-      documentCacheMemory = null;
-      documentCacheMemoryDeviceUuid = null;
-    }
+  const payload: DocumentCachePayload = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    deviceUuid,
+    documents: uniqueDocuments(documents),
+  };
+  lastWrittenDeviceUuid = deviceUuid;
+  lastWrittenFingerprint = fingerprint;
+  documentCacheMemoryDeviceUuid = deviceUuid;
+  if (indexedDb) {
+    documentCacheMemory = payload.documents;
+    writeLocalCache({ ...payload, storageBackend: 'indexedDB' }, true);
+    void putIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY, payload).catch(() => {
+      if (lastWrittenFingerprint === fingerprint) resetWriteFingerprint();
+    });
+  } else {
+    documentCacheMemory = writeLocalCache(payload, false);
+    if (!documentCacheMemory) documentCacheMemoryDeviceUuid = null;
   }
 };
 
@@ -215,9 +209,18 @@ export const hydrateCachedDocumentsFromIndexedDb = async (): Promise<DocumentIte
   if (documents.length === 0) {
     return [];
   }
-  documentCacheMemory = prepareDocumentsForIndexedDb(documents);
+  resetWriteFingerprint();
+  documentCacheMemory = uniqueDocuments(documents);
   documentCacheMemoryDeviceUuid = currentDeviceUuid();
-  writePreviewDocumentsToLocalStorage(documentCacheMemory);
+  if (typeof window !== 'undefined') {
+    writeLocalCache({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      deviceUuid: documentCacheMemoryDeviceUuid,
+      documents: documentCacheMemory,
+      storageBackend: 'indexedDB',
+    }, true);
+  }
   return documentCacheMemory;
 };
 
@@ -239,6 +242,7 @@ export const removeCachedDocumentById = (documentId: string): DocumentItem[] => 
 
 export const clearCachedDocuments = (): void => {
   cacheWriteVersion += 1;
+  resetWriteFingerprint();
   documentCacheMemory = null;
   documentCacheMemoryDeviceUuid = null;
   if (typeof window !== 'undefined') {
@@ -248,6 +252,7 @@ export const clearCachedDocuments = (): void => {
 };
 
 export const __resetDocumentRepositoryForTests = (): void => {
+  resetWriteFingerprint();
   documentCacheMemory = null;
   documentCacheMemoryDeviceUuid = null;
   cacheWriteVersion = 0;

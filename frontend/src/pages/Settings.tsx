@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, BookOpen, Play, Square, Headphones, MessageCircle, RotateCcw, Sparkles } from 'lucide-react';
@@ -49,7 +50,17 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     resetReaderQaPreferences,
     ttsPreferences,
     updateTtsPreferences,
-  } = useAppStore();
+  } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+    readingPreferences: state.readingPreferences,
+    updateReadingPreferences: state.updateReadingPreferences,
+    resetReadingPreferences: state.resetReadingPreferences,
+    readerQaPreferences: state.readerQaPreferences,
+    updateReaderQaPreferences: state.updateReaderQaPreferences,
+    resetReaderQaPreferences: state.resetReaderQaPreferences,
+    ttsPreferences: state.ttsPreferences,
+    updateTtsPreferences: state.updateTtsPreferences,
+  })));
   const preview = useRef<HTMLAudioElement | null>(null);
   const [playingPreview, setPlayingPreview] = useState('');
   const [previewError, setPreviewError] = useState('');

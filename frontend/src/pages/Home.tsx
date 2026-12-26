@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { QuietLibrary } from '../components/QuietLibrary';
 import { MathRichText } from '../components/MathRichText';
 import { classic } from '../lib/quietMode';
@@ -377,7 +378,34 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     clearReaderQaHistory,
     clearAudio,
     setPendingWormholeTarget,
-  } = useAppStore();
+  } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+    toggleTheme: state.toggleTheme,
+    activeCategory: state.activeCategory,
+    setCategory: state.setCategory,
+    isDrawerOpen: state.isDrawerOpen,
+    setDrawerOpen: state.setDrawerOpen,
+    activeFabPanel: state.activeFabPanel,
+    setFabPanel: state.setFabPanel,
+    documents: state.documents,
+    pendingUploadCount: state.pendingUploadCount,
+    isUsingOfflineDocuments: state.isUsingOfflineDocuments,
+    isDocumentsLoading: state.isDocumentsLoading,
+    documentsError: state.documentsError,
+    currentReadingDocument: state.currentReadingDocument,
+    currentAudioKind: state.currentAudioKind,
+    currentAudioDocumentId: state.currentAudioDocumentId,
+    refreshPendingUploadCount: state.refreshPendingUploadCount,
+    initialFetchDeferred: state.initialFetchDeferred,
+    hydrateDocumentsFromCache: state.hydrateDocumentsFromCache,
+    fetchDocuments: state.fetchDocuments,
+    findDocumentById: state.findDocumentById,
+    ensureDocumentDetail: state.ensureDocumentDetail,
+    setCurrentReadingDocument: state.setCurrentReadingDocument,
+    clearReaderQaHistory: state.clearReaderQaHistory,
+    clearAudio: state.clearAudio,
+    setPendingWormholeTarget: state.setPendingWormholeTarget,
+  })));
   useEffect(() => {
     if (!activeFabPanel) setAutoExplore(false);
   }, [activeFabPanel]);

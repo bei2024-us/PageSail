@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, ArchiveRestore, ChevronRight, Cpu, DownloadCloud, HardDrive, RefreshCw, Trash2 } from 'lucide-react';
@@ -137,9 +138,12 @@ export default function ResourceManagement({
   onNavigate: (view: AppView) => void;
   onBack: () => void;
 }) {
-  const { theme } = useAppStore();
+  const { theme, documents, fetchDocuments } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+    documents: state.documents,
+    fetchDocuments: state.fetchDocuments,
+  })));
   const isDarkMode = theme === 'dark';
-  const { documents, fetchDocuments } = useAppStore();
 
   const [vectorChunkCount, setVectorChunkCount] = useState(0);
   const [embeddingModelState, setEmbeddingModelState] = useState<LocalEmbeddingModelState>(() =>

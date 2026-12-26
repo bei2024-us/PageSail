@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { motion } from 'motion/react';
 import { AlertCircle, ArrowLeft, Play, Sparkles, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -156,7 +157,15 @@ export default function MindSyncArchive({
     currentAudioKind,
     currentMindSyncArchiveId,
     clearAudio,
-  } = useAppStore();
+  } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+    setAudioData: state.setAudioData,
+    seekTo: state.seekTo,
+    ttsPreferences: state.ttsPreferences,
+    currentAudioKind: state.currentAudioKind,
+    currentMindSyncArchiveId: state.currentMindSyncArchiveId,
+    clearAudio: state.clearAudio,
+  })));
   const isDarkMode = theme === 'dark';
   const [archives, setArchives] = useState<MindSyncArchiveItem[]>([]);
   const archivesRef = useRef<MindSyncArchiveItem[]>([]);

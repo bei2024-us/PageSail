@@ -1,3 +1,5 @@
+import { useShallow } from 'zustand/react/shallow';
+import { GlobalAudioBridge } from './components/GlobalAudioBridge';
 import { classic } from './lib/quietMode';
 import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, addTransitionType, ViewTransition, lazy, Suspense } from 'react';
 import { TabletSidebar } from './components/TabletSidebar';
@@ -68,20 +70,16 @@ export default function App() {
   const {
     theme,
     documents,
-    audioUrl,
-    isPlaying,
-    currentTime,
-    handleAudioEnded,
-    syncTime,
-    setDuration,
     setDrawerOpen,
-    isDrawerOpen,
-    pausePlayback,
-    setAudioError,
-    currentAudioKind,
     setCurrentReadingDocument,
     ensureDocumentDetail,
-  } = useAppStore();
+  } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+    documents: state.documents,
+    setDrawerOpen: state.setDrawerOpen,
+    setCurrentReadingDocument: state.setCurrentReadingDocument,
+    ensureDocumentDetail: state.ensureDocumentDetail,
+  })));
   const [tempSession, setTempSession] = useState<TempReadingSession | null>(null);
   const [isReadLaterOpen, setIsReadLaterOpen] = useState(false);
   const [quickLookup, setQuickLookup] = useState<QuickLookupPayload | null>(null);
@@ -142,16 +140,6 @@ export default function App() {
       if (window.history.state?.about) window.history.back();
     }
   };
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const playbackRate = useAppStore(s => s.ttsPreferences.playbackRate);
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.defaultPlaybackRate = playbackRate;
-      audio.playbackRate = playbackRate;
-      audio.preservesPitch = true;
-    }
-  }, [playbackRate, audioUrl]);
   const currentViewRef = useRef<AppView>('home');
   const navTransitionRef = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(false);
@@ -173,29 +161,6 @@ export default function App() {
       document.documentElement.classList.remove('dark');
     }
   }, [theme]);
-
-  useEffect(() => {
-    if (audioRef.current) {
-      if (isPlaying) {
-        const playingUrl = audioUrl;
-        audioRef.current.play().catch(() => {
-          if (useAppStore.getState().audioUrl === playingUrl) {
-            setAudioError('音频播放失败，请检查网络或重新下载后重试');
-          }
-        });
-      } else {
-        audioRef.current.pause();
-      }
-    }
-  }, [isPlaying, audioUrl, setAudioError]);
-
-  useEffect(() => {
-    if (audioRef.current) {
-      if (Math.abs(audioRef.current.currentTime - currentTime) > 0.5) {
-        audioRef.current.currentTime = currentTime;
-      }
-    }
-  }, [currentTime]);
 
   useEffect(() => {
     fetchHealth().catch((error) => {
@@ -259,18 +224,6 @@ export default function App() {
       cancelled = true;
     };
   }, []);
-
-  const handleTimeUpdate = () => {
-    if (audioRef.current) {
-      syncTime(audioRef.current.currentTime);
-    }
-  };
-
-  const handleLoadedMetadata = () => {
-    if (audioRef.current) {
-      setDuration(audioRef.current.duration);
-    }
-  };
 
   const runTransition = useCallback((task: () => Promise<void>) => {
     navTransitionRef.current = navTransitionRef.current.then(task).catch((error) => {
@@ -451,12 +404,6 @@ export default function App() {
     }
   }, [currentView, setDrawerOpen]);
 
-  useEffect(() => {
-    if (currentAudioKind === 'mind_sync' && currentView !== 'player' && isPlaying) {
-      pausePlayback();
-    }
-  }, [currentView, isPlaying, pausePlayback, currentAudioKind]);
-
   return (
     <>
       <div className="relative z-[202]">
@@ -507,17 +454,7 @@ export default function App() {
           />
         )}
       </Suspense>
-      {audioUrl && (
-        <audio
-          ref={audioRef}
-          src={audioUrl}
-          onEnded={handleAudioEnded}
-          onTimeUpdate={handleTimeUpdate}
-          onLoadedMetadata={handleLoadedMetadata}
-          onError={() => setAudioError('音频文件无法播放，请检查网络或重新下载后重试')}
-          className="hidden"
-        />
-      )}
+      <GlobalAudioBridge currentView={currentView} />
       {(classic || currentView !== 'home') && !['reader', 'player', 'tree'].includes(currentView) && <TabletSidebar collapsed={sidebarCollapsed} onCollapse={setSidebarCollapsed} view={currentView} navigate={navigateTo} about={() => showAbout(true)} />}
       <div className="page-content" data-fallback-motion={typeof document === 'undefined' || typeof document.startViewTransition !== 'function'} data-view={currentView}>
         {(currentView === 'home' || (currentView === 'reader' && readerOrigin.current === 'home')) && (
