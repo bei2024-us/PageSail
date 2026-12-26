@@ -7,9 +7,7 @@ import { HomeCreateMenu } from '../components/HomeCreateMenu';
 import { startVoiceRippleMeter } from '../lib/voiceRippleMeter';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction, type TouchEvent } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { History, BookmarkPlus, Search, Sparkles, X, Mic, Aperture, Sun, Moon, HardDrive, Info, Clipboard, UploadCloud, RotateCcw, Keyboard, File as FileIcon, Check, Play, Headphones, Layers, AlertCircle, Inbox, EyeOff, SlidersHorizontal, ArrowUp } from 'lucide-react';
-import { Skeleton, Spin } from 'antd';
-import { LoadingOutlined } from '@ant-design/icons';
+import { History, BookmarkPlus, Search, Sparkles, X, Mic, Aperture, Sun, Moon, HardDrive, Info, Clipboard, UploadCloud, RotateCcw, Keyboard, File as FileIcon, Check, Play, Headphones, Layers, AlertCircle, Inbox, EyeOff, SlidersHorizontal, ArrowUp, Loader2 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { cn } from '../lib/utils';
 import type { AppView } from '../lib/navigation';
@@ -2449,19 +2447,22 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           )}
         >
           <div className="mb-3 flex items-center gap-2">
-            <Spin
-              indicator={<LoadingOutlined style={{ fontSize: 16 }} spin />}
-              size="small"
+            <Loader2
+              aria-hidden="true"
+              className={cn("h-4 w-4 animate-spin", isDarkMode ? "text-[#C4B5FD]" : "text-[#6B46C1]")}
             />
             <span className={cn("text-sm", isDarkMode ? "text-gray-300" : "text-gray-600")}>
               正在加载文档...
             </span>
           </div>
-          <Skeleton
-            active
-            title={{ width: '58%' }}
-            paragraph={{ rows: 3, width: ['100%', '92%', '76%'] }}
-          />
+          <div className="space-y-3 animate-pulse motion-reduce:animate-none" role="status" aria-label="文档加载占位">
+            <div className={cn("h-4 w-[58%] rounded-full", isDarkMode ? "bg-white/10" : "bg-black/8")} />
+            <div className="space-y-2">
+              <div className={cn("h-3 w-full rounded-full", isDarkMode ? "bg-white/8" : "bg-black/6")} />
+              <div className={cn("h-3 w-[92%] rounded-full", isDarkMode ? "bg-white/8" : "bg-black/6")} />
+              <div className={cn("h-3 w-[76%] rounded-full", isDarkMode ? "bg-white/8" : "bg-black/6")} />
+            </div>
+          </div>
         </div>
       ) : documentsError ? (
         <div className="mx-1">

@@ -52,6 +52,7 @@ export function ReaderTranslationBar({
   const hasError = isActive && status === 'error';
   const [showDetails, setShowDetails] = useState(hasError);
   const panelId = useId();
+  const anchorName = `--tx-anchor-${panelId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const barRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const progress = `${translatedCount}/${totalTranslatable}`;
@@ -133,6 +134,7 @@ export function ReaderTranslationBar({
       {isActive ? (
         <button
           ref={triggerRef}
+          style={{ anchorName }}
           type="button"
           aria-label={`语言与进度：${TARGET_LANG_LABELS[targetLang]}，${statusLabel} ${progress}`}
           aria-expanded={showDetails}
@@ -155,8 +157,9 @@ export function ReaderTranslationBar({
       {isActive && showDetails && (
         <div
           id={panelId}
+          style={{ positionAnchor: anchorName }}
           className={cn(
-            'absolute top-full right-0 z-20 mt-1 w-full max-w-sm space-y-2 rounded-2xl border p-3 shadow-lg',
+            'reader-translation-details absolute top-full right-0 z-20 mt-1 w-full max-w-sm space-y-2 rounded-2xl border p-3 shadow-lg',
             isDarkMode ? 'border-white/15 bg-[#1B1D22]' : 'border-[#D6DCE8] bg-white',
           )}
         >
