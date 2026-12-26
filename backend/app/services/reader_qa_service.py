@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.http_timeouts import upstream_timeout
 from app.core.db import get_supabase_client
 from app.core.scoped_db import scoped_client
+from app.services.hybrid_rag_service import fetch_lexical_chunk_rows, score_bm25_documents
 from app.services.memory_rag_service import (
     authorized_memory_ids_for_metadatas, get_authorized_handwritten_card_ids,
     is_handwritten_card_metadata_authorized, is_memory_metadata_authorized,
@@ -271,16 +272,40 @@ def _retrieve_scoped_qa_candidates(
 ) -> list[VerifiedReaderQaRagHit]:
     if allowed_doc_ids == set() or limit <= 0:
         return []
-    where = {"device_uuid": device_uuid}
+    conditions = [{"device_uuid": device_uuid}, {"rag_status": "ready"}]
     if allowed_doc_ids:
-        where = {"$and": [where, {"doc_id": {"$in": sorted(allowed_doc_ids)}}]}
-    query, context = _rcs_terms(question), _rcs_terms(paragraph_text)
+        conditions.append({"doc_id": {"$in": sorted(allowed_doc_ids)}})
+    where = {"$and": conditions}
     try:
-        result = get_or_create_collection().get(where=where, include=["documents", "metadatas"])
-        raw_metas = result["metadatas"]
-        rows = zip(result["ids"], result["documents"], raw_metas)
+        collection = get_or_create_collection()
     except Exception:
         return []
+    probe = f"{question} {paragraph_text[:240]}"
+    rows = fetch_lexical_chunk_rows(collection, where=where, query=probe, limit=max(40, limit * 10))
+    seen = set(existing_chunk_ids)
+    query, context = _rcs_terms(question), _rcs_terms(paragraph_text)
+    hits = _scoped_qa_hits(rows, device_uuid, allowed_doc_ids, seen, query, context)
+    if len(hits) < limit:
+        try:
+            result = collection.get(where=where, limit=120, include=["documents", "metadatas"])
+        except Exception:
+            logger.warning("Bounded QA fallback failed; retaining lexical candidates")
+        else:
+            if isinstance(result, dict):
+                rows = (result.get("ids"), result.get("documents"), result.get("metadatas"))
+                if all(isinstance(column, list) for column in rows):
+                    hits.extend(_scoped_qa_hits(rows, device_uuid, allowed_doc_ids, seen, query, context))
+
+    bm25 = score_bm25_documents(probe, [(h.chunk_id, h.section_title or "", h.content) for h in hits])
+    ranked = [replace(h, score=0.5 * bm25[h.chunk_id] + 0.5 * h.score) for h in hits]
+    return sorted(ranked, key=lambda hit: hit.score, reverse=True)[:limit]
+
+
+def _scoped_qa_hits(
+    rows: tuple[list, list, list], device_uuid: str, allowed_doc_ids: set[str] | None,
+    seen: set[str], query: set[str], context: set[str],
+) -> list[VerifiedReaderQaRagHit]:
+    raw_metas = rows[2]
     authorized = authorized_memory_ids_for_metadatas(device_uuid, raw_metas)
     cards = (
         get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), device_uuid), device_uuid)
@@ -288,8 +313,7 @@ def _retrieve_scoped_qa_candidates(
         else set()
     )
     hits = []
-    seen = set(existing_chunk_ids)
-    for chunk_id, content, meta in rows:
+    for chunk_id, content, meta in zip(*rows):
         if not isinstance(chunk_id, str) or not chunk_id.strip() or chunk_id in seen:
             continue
         if not isinstance(content, str) or not content.strip() or not isinstance(meta, dict):
@@ -320,7 +344,7 @@ def _retrieve_scoped_qa_candidates(
             page_index=page if type(page) is int and page >= 0 else None,
             anchor_id=(anchor.strip() or None) if isinstance(anchor, str) else None,
         ))
-    return sorted(hits, key=lambda hit: hit.score, reverse=True)[:limit]
+    return hits
 
 
 def _build_sources(

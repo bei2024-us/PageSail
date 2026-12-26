@@ -31,7 +31,10 @@ def store(monkeypatch):
         assert device_uuid == DEVICE
         return {doc: titles[doc] for doc in doc_ids if doc in titles}
 
-    def get(*, ids, include):
+    def get(*, include, ids=None, where=None, where_document=None, limit=None):
+        if ids is None:
+            assert where and limit
+            ids = list(rows)[:limit]
         return dict(ids=ids, documents=[rows[key][0] for key in ids],
                     metadatas=[rows[key][1] for key in ids])
 
@@ -214,8 +217,14 @@ def test_question_time_retrieval(store, scope, doc, outside):
                    ready, dict(ready, page_index=0, stable_paragraph_id='abc', section_title='章节', content_type='text')],
     )
     ctx = build([store.hit(B)] if outside else [], qa_scope=scope, scope_doc_ids=[doc], qa_tier='tier3_rcs')
-    get.assert_called_once_with(where={'$and': [{'device_uuid': DEVICE}, {'doc_id': {'$in': [doc]}}]},
-                                include=['documents', 'metadatas'])
+    assert get.call_count == 2
+    probe, fallback = (call.kwargs for call in get.call_args_list)
+    assert probe['where_document'] and probe['limit'] == 60
+    assert probe['where'] == fallback['where'] == {'$and': [
+        {'device_uuid': DEVICE}, {'rag_status': 'ready'}, {'doc_id': {'$in': [doc]}},
+    ]}
+    assert fallback['limit'] == 120 and 'where_document' not in fallback
+    assert probe['include'] == fallback['include'] == ['documents', 'metadatas']
     assert ctx.used_rag and ctx.rcs_screened_count == 1
     source, = ctx.sources[1:]
     assert (source.doc_id, source.snippet, source.page_index, source.anchor_id) == (doc, '缓存策略', 0, 'abc')

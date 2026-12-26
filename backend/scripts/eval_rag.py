@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import re
 import statistics
@@ -425,6 +427,17 @@ def build_error_result(case: RagEvalCase, error: str) -> RagEvalResult:
     )
 
 
+def ndcg_at_k(retrieved_ids: Iterable[str], relevant_ids: Iterable[str], k: int) -> float:
+    """Binary relevance at document level; repeated chunks consume no extra ranks."""
+    relevant = set(relevant_ids)
+    if k <= 0 or not relevant:
+        return 0.0
+    ranking = list(dict.fromkeys(retrieved_ids))[:k]
+    dcg = sum(1 / math.log2(i + 2) for i, doc_id in enumerate(ranking) if doc_id in relevant)
+    ideal = sum(1 / math.log2(i + 2) for i in range(min(k, len(relevant))))
+    return dcg / ideal
+
+
 def compute_metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
     groups = defaultdict(list)
     for result in results:
@@ -436,6 +449,9 @@ def compute_metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
 def _metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
     completed = [result for result in results if result.ok]
     recall_results = [result for result in completed if result.recall_hit is not None]
+    ndcgs = [ndcg_at_k(r.returned_doc_ids, r.case.expected_doc_ids, r.case.top_k) for r in recall_results]
+    traces = [r.trace for r in completed if r.trace is not None]
+    fusion_methods = Counter(t.get("fusion_method") or "vector_only" for t in traces)
     evidence_results = [result for result in completed if result.evidence_hit is not None]
     latencies = [result.latency_ms for result in completed if result.latency_ms is not None]
     returned_counts = [result.returned_count for result in completed]
@@ -461,6 +477,14 @@ def _metrics(results: tuple[RagEvalResult, ...]) -> dict[str, Any]:
         "false_positive_count": false_positives,
         "false_positive_rate": _safe_ratio(false_positives, metrics["abstention_evaluable"]),
         "mrr": _safe_ratio(sum(1 / r.top_hit_rank for r in recall_results if r.top_hit_rank), len(recall_results)),
+        "mean_ndcg_at_k": _safe_ratio(sum(ndcgs), len(ndcgs)),
+        "hybrid_lexical_applied_rate": _safe_ratio(
+            sum(_bool_from_trace(t, "hybrid_lexical_applied") for t in traces), len(traces),
+        ),
+        "fusion_method_counts": dict(fusion_methods),
+        "avg_lexical_candidate_count": _safe_ratio(
+            sum(_int_from_trace(t, "lexical_candidate_count") or 0 for t in traces), len(traces),
+        ),
         "total_cases": len(results),
         "completed_cases": len(completed),
         "failed_requests": len(results) - len(completed),
@@ -614,6 +638,15 @@ def run_evaluation(
     return tuple(results)
 
 
+def _hybrid_report_lines(metrics: dict[str, Any]) -> list[str]:
+    return [
+        f"- Mean nDCG@K: {metrics['mean_ndcg_at_k']}",
+        f"- Hybrid lexical applied rate: {_format_metric(metrics['hybrid_lexical_applied_rate'])}",
+        f"- Fusion method counts: {json.dumps(metrics['fusion_method_counts'], sort_keys=True)}",
+        f"- Average lexical candidate count: {metrics['avg_lexical_candidate_count']}",
+    ]
+
+
 def build_markdown_report(results: tuple[RagEvalResult, ...], *, device_uuid: str) -> str:
     metrics = compute_metrics(results)
     generated_at = datetime.now(timezone.utc).isoformat()
@@ -633,6 +666,7 @@ def build_markdown_report(results: tuple[RagEvalResult, ...], *, device_uuid: st
         f"- False positives: {metrics['false_positive_count']}/{metrics['abstention_evaluable']}",
         f"- Strict pass: {_format_metric(metrics['strict_pass_rate'])}",
         f"- MRR: {metrics['mrr']}",
+        *_hybrid_report_lines(metrics),
         f"- Average latency ms: {_format_metric(metrics['avg_latency_ms'])}",
         f"- Average returned count: {_format_metric(metrics['avg_returned_count'])}",
         f"- Rerank applied cases: {metrics['rerank_applied_cases']}/{metrics['completed_cases']}",
@@ -853,6 +887,8 @@ def build_rerank_comparison_report(
                 warnings=metrics["trace_warning_count"],
             )
         )
+    for label, metrics in (("rerank off", disabled_metrics), ("rerank on", enabled_metrics)):
+        lines.extend(["", f"### {label}", "", *_hybrid_report_lines(metrics)])
     if strict_fixture:
         lines.extend(["", "| Mode | Anchor@K | Fact@K | Strict | False positives | MRR |",
                       "|---|---|---|---|---|---:|"])
@@ -936,7 +972,9 @@ def print_metrics(metrics: dict[str, Any]) -> None:
             total=metrics["evidence_evaluable"],
         )
     )
-    for key in ("anchor_hit_at_k", "fact_hit_at_k", "abstention_rate", "false_positive_rate", "strict_pass_rate", "mrr"):
+    for key in ("anchor_hit_at_k", "fact_hit_at_k", "abstention_rate", "false_positive_rate", "strict_pass_rate",
+                "mrr", "mean_ndcg_at_k", "hybrid_lexical_applied_rate", "fusion_method_counts",
+                "avg_lexical_candidate_count"):
         print(f"[RAG_EVAL] {key}={metrics[key]}")
     print(f"[RAG_EVAL] avg_latency_ms={_format_metric(metrics['avg_latency_ms'])}")
     print(f"[RAG_EVAL] avg_returned_count={_format_metric(metrics['avg_returned_count'])}")
@@ -999,6 +1037,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--entry-mode", choices=("default", *ENTRY_MODES, "all"), default="default")
     parser.add_argument("--terms-mode", choices=(*TERMS_MODES, "both"), default="without_terms")
+    parser.add_argument("--min-recall", type=float, help="Minimum Recall@K per run (0–1).")
+    parser.add_argument("--max-fp-rate", type=float, help="Maximum false positive rate per run (0–1).")
+    parser.add_argument("--min-strict-pass", type=float, help="Minimum strict pass rate per run (0–1).")
     parser.add_argument("--dry-run", action="store_true", help="Only validate and summarize the fixture.")
     return parser.parse_args(argv)
 
@@ -1018,6 +1059,23 @@ def _thresholds_from_args(args: argparse.Namespace) -> TraceThresholds:
         min_returned_count=max(0, args.min_returned_count),
         require_rerank_applied=args.require_rerank_applied,
     )
+
+
+def _gate_failures(metrics: dict[str, Any], args: argparse.Namespace) -> list[str]:
+    # Report rates are rounded to four decimals; compare the actual fractions for CI.
+    failures = []
+    for name, count, total, threshold, minimum in (
+        ("recall_at_k", "recall_hits", "recall_evaluable", args.min_recall, True),
+        ("false_positive_rate", "false_positive_count", "abstention_evaluable", args.max_fp_rate, False),
+        ("strict_pass_rate", "strict_passes", "strict_evaluable", args.min_strict_pass, True),
+    ):
+        if threshold is None or not metrics[total]:
+            continue
+        value = metrics[count] / metrics[total]
+        breached = value < threshold if minimum else value > threshold
+        if breached:
+            failures.append(f"{name}={value} {'<' if minimum else '>'} {threshold}")
+    return failures
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1041,6 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
     reranks = (False, True) if args.compare_rerank else (_rerank_override_from_mode(args.rerank_mode),)
     reports = []
     results = []
+    gate_failed = False
     for entry in entries:
         for mode in modes:
             runs = []
@@ -1051,7 +1110,11 @@ def main(argv: list[str] | None = None) -> int:
                     entry_mode=entry, terms_mode=mode, confirmed_terms=fixture.confirmed_terms,
                 )
                 print(f"[RAG_EVAL] entry={entry} terms={mode} rerank={enabled}")
-                print_metrics(compute_metrics(rows))
+                metrics = compute_metrics(rows)
+                print_metrics(metrics)
+                for failure in _gate_failures(metrics, args):
+                    print(f"[RAG_EVAL] gate failed: {failure}")
+                    gate_failed = True
                 runs.append(rows)
             if args.compare_rerank:
                 reports.append(f"## {entry} / {mode}")
@@ -1066,7 +1129,7 @@ def main(argv: list[str] | None = None) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n\n".join(reports), encoding="utf-8")
     print(f"[RAG_EVAL] {label}={path}")
-    return 0
+    return int(gate_failed)
 
 
 if __name__ == "__main__":
