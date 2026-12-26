@@ -34,6 +34,23 @@ import { createAudioSlice, type AudioSlice } from './audioSlice';
 export type { AudioKind, AudioSlice, TranscriptItem } from './audioSlice';
 
 type Theme = 'light' | 'dark';
+const THEME_PREFERENCE_STORAGE_KEY = 'readverse_theme_preference';
+
+function readStoredThemePreference(): Theme | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value = window.localStorage.getItem(THEME_PREFERENCE_STORAGE_KEY);
+    return value === 'light' || value === 'dark' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveInitialTheme(): Theme {
+  return readStoredThemePreference() ??
+    (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+}
+
 type FabPanel = 'text' | 'link' | 'file' | 'voice' | null;
 export type InsightCitation = {
   id: string;
@@ -56,6 +73,7 @@ export type WormholeTarget = {
 export interface AppState extends AudioSlice {
   theme: Theme;
   toggleTheme: () => void;
+  syncSystemTheme: (isDark: boolean) => void;
   activeCategory: string;
   setCategory: (category: string) => void;
   isDrawerOpen: boolean;
@@ -145,14 +163,20 @@ const mergeDocumentListWithKnownFullContent = (
 let latestDocumentFetchId = 0;
 
 export const useAppStore = create<AppState>((set, get, api) => ({
-  theme: 'light',
+  theme: resolveInitialTheme(),
+  syncSystemTheme: (isDark) => {
+    if (readStoredThemePreference() !== null) return;
+    if (typeof document !== 'undefined') document.documentElement.classList.toggle('dark', isDark);
+    set({ theme: isDark ? 'dark' : 'light' });
+  },
   toggleTheme: () => set((state) => {
     const newTheme = state.theme === 'light' ? 'dark' : 'light';
-    if (newTheme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
+    try {
+      if (typeof window !== 'undefined') window.localStorage.setItem(THEME_PREFERENCE_STORAGE_KEY, newTheme);
+    } catch {
+      // Storage may be disabled in the WebView.
     }
+    if (typeof document !== 'undefined') document.documentElement.classList.toggle('dark', newTheme === 'dark');
     return { theme: newTheme };
   }),
   activeCategory: '全部',

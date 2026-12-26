@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -12,6 +12,7 @@ export type MathRichTextProps = {
   inline?: boolean;
   compact?: boolean;
   className?: string;
+  components?: Pick<Components, 'img' | 'p'>;
 };
 
 const BLOCK_REMARK_PLUGINS = [remarkGfm, remarkMath];
@@ -52,6 +53,7 @@ export const MathRichText: React.FC<MathRichTextProps> = ({
   inline = false,
   compact = false,
   className,
+  components,
 }) => {
   const normalized = useMemo(() => normalizeMathText(text, { inline }), [text, inline]);
 
@@ -63,7 +65,7 @@ export const MathRichText: React.FC<MathRichTextProps> = ({
         <ReactMarkdown
           remarkPlugins={INLINE_REMARK_PLUGINS}
           rehypePlugins={REHYPE_PLUGINS}
-          components={INLINE_COMPONENTS}
+          components={components?.img ? { ...INLINE_COMPONENTS, img: components.img } : INLINE_COMPONENTS}
         >
           {normalized}
         </ReactMarkdown>
@@ -84,6 +86,7 @@ export const MathRichText: React.FC<MathRichTextProps> = ({
         remarkPlugins={BLOCK_REMARK_PLUGINS}
         rehypePlugins={REHYPE_PLUGINS}
         components={{
+          ...components,
           a: ({ href, children }) => {
             const safeHref = sanitizeExternalHref(href);
             if (!safeHref) return <span>{children}</span>;

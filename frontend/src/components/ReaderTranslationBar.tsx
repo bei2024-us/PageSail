@@ -159,7 +159,7 @@ export function ReaderTranslationBar({
           id={panelId}
           style={{ positionAnchor: anchorName }}
           className={cn(
-            'reader-translation-details absolute top-full right-0 z-20 mt-1 w-full max-w-sm space-y-2 rounded-2xl border p-3 shadow-lg',
+            'reader-translation-details absolute top-full right-0 z-20 mt-1 w-full max-w-sm max-h-[min(60dvh,24rem)] overflow-y-auto overscroll-contain space-y-2 rounded-2xl border p-3 shadow-lg',
             isDarkMode ? 'border-white/15 bg-[#1B1D22]' : 'border-[#D6DCE8] bg-white',
           )}
         >

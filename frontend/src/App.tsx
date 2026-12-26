@@ -69,12 +69,14 @@ export default function App() {
   const [currentView, setCurrentView] = useState<AppView>('home');
   const {
     theme,
+    syncSystemTheme,
     documents,
     setDrawerOpen,
     setCurrentReadingDocument,
     ensureDocumentDetail,
   } = useAppStore(useShallow((state) => ({
     theme: state.theme,
+    syncSystemTheme: state.syncSystemTheme,
     documents: state.documents,
     setDrawerOpen: state.setDrawerOpen,
     setCurrentReadingDocument: state.setCurrentReadingDocument,
@@ -141,6 +143,7 @@ export default function App() {
     }
   };
   const currentViewRef = useRef<AppView>('home');
+  const pendingViewRef = useRef<AppView | null>(null);
   const navTransitionRef = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(false);
   const backFallbackTimerRef = useRef<number | null>(null);
@@ -148,6 +151,7 @@ export default function App() {
 
   useLayoutEffect(() => {
     currentViewRef.current = currentView;
+    if (pendingViewRef.current === currentView) pendingViewRef.current = null;
   }, [currentView]);
 
   useEffect(() => {
@@ -155,12 +159,20 @@ export default function App() {
   }, [currentView, tempSession?.openMode]);
 
   useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+    document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!media) return;
+    const onChange = (event: MediaQueryListEvent) => syncSystemTheme(event.matches);
+    if (media.addEventListener) {
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    }
+    media.addListener?.(onChange);
+    return () => media.removeListener?.(onChange);
+  }, [syncSystemTheme]);
 
   useEffect(() => {
     fetchHealth().catch((error) => {
@@ -246,17 +258,32 @@ export default function App() {
   const routeIntent = useRef(0);
   const showView = useCallback(async (to: AppView, direction: 'nav-forward' | 'nav-back') => {
     const intent = ++routeIntent.current;
-    if (to === 'reader') loadedReader.current = (await loadReader()).default;
-    if (intent !== routeIntent.current) return;
+    pendingViewRef.current = to;
+    if (to === 'reader') {
+      try {
+        const reader = await loadReader();
+        if (intent !== routeIntent.current) return false;
+        loadedReader.current = reader.default;
+      } catch (error) {
+        if (intent === routeIntent.current) {
+          console.warn('[Navigation] Failed to load reader', error);
+          pendingViewRef.current = null;
+          const view = currentViewRef.current;
+          window.history.replaceState(isHomeView(view) ? getRootNavState() : getViewNavState(view), '');
+        }
+        return false;
+      }
+    }
     startTransition(() => {
       addTransitionType(direction);
       setCurrentView(to);
     });
+    return true;
   }, []);
 
   const navigateTo = useCallback((nextView: AppView) => {
     const from = currentViewRef.current;
-    if (from === nextView) {
+    if (from === nextView || pendingViewRef.current === nextView) {
       return;
     }
 
@@ -291,7 +318,7 @@ export default function App() {
         if (reader) reader.dataset.leaving = 'true';
       }
       await applyNavigationTransition({ from, to: target, reason });
-      await showView(target, 'nav-back');
+      if (!await showView(target, 'nav-back')) return;
       if (typeof window !== 'undefined' && reason !== 'history') {
         if (isHomeView(target)) {
           window.history.replaceState(getRootNavState(), '');
@@ -374,6 +401,7 @@ export default function App() {
 
       if (from === target) {
         routeIntent.current++;
+        pendingViewRef.current = null;
         // Supersede a pending lazy route even if its transition hasn't committed yet.
         setCurrentView(target);
         return;

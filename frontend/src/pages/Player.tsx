@@ -218,7 +218,7 @@ export default function Player({
     if (
       state.currentAudioKind !== 'document' ||
       !state.currentDocumentPodcastId ||
-      !state.currentReadingDocument?.id
+      !state.currentAudioDocumentId
     ) {
       return;
     }
@@ -231,7 +231,7 @@ export default function Player({
     );
     try {
       await updateDocumentPodcastProgress(
-        state.currentReadingDocument.id,
+        state.currentAudioDocumentId,
         state.currentDocumentPodcastId,
         {
           progress_sec: progressSec,

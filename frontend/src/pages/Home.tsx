@@ -2706,7 +2706,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
                   }
                 }}
                 placeholder="粘贴网址或输入 www.example.com"
-                className={`flex-1 bg-transparent outline-none px-4 py-3 text-[15px] ${isDarkMode ? 'text-gray-200 placeholder:text-gray-600' : 'text-gray-800 placeholder:text-gray-400'}`}
+                className={`flex-1 bg-transparent outline-none px-4 py-3 text-base sm:text-sm ${isDarkMode ? 'text-gray-200 placeholder:text-gray-600' : 'text-gray-800 placeholder:text-gray-400'}`}
               />
               <button
                 onClick={handlePasteLink}
@@ -2968,7 +2968,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
                   }
                 }}
                 placeholder={recordedVoiceByteSize > 0 ? '可选补充一句备注，便于后续识别这段录音...' : '输入语音转写内容（MVP 兜底模式）...'}
-                className="w-full h-24 resize-none bg-transparent outline-none text-sm leading-6 text-white placeholder:text-white/60"
+                className="w-full h-24 resize-none bg-transparent outline-none text-base sm:text-sm leading-6 text-white placeholder:text-white/60"
               />
               {voiceErrorMessage ? (
                 <p className="mt-2 text-xs text-red-200">{voiceErrorMessage}</p>
@@ -3052,7 +3052,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
                     maxLength={200}
                     placeholder="输入新标题"
                     className={cn(
-                      "min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm outline-none transition-colors",
+                      "min-w-0 flex-1 rounded-xl border px-3 py-2 text-base sm:text-sm outline-none transition-colors",
                       isDarkMode
                         ? "border-white/10 bg-white/[0.04] text-gray-100 placeholder:text-gray-600 focus:border-[#6B46C1]/60"
                         : "border-black/8 bg-white text-gray-900 placeholder:text-gray-400 focus:border-[#6B46C1]/50"

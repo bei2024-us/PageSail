@@ -44,6 +44,16 @@ test('MathRichText inline mode maps block markdown to inline-safe elements', () 
   assert.doesNotMatch(html, /<(?:h5|hr|table)(?:\s|>)/);
 });
 
+test('MathRichText forwards document image and paragraph renderers for translated Markdown', () => {
+  const html = renderToStaticMarkup(
+    <MathRichText text="![图一](images/1.png)" components={{
+      p: ({ children }) => <div>{children}</div>,
+      img: ({ src, alt }) => <figure data-asset={src}>{alt}</figure>,
+    }} />,
+  );
+  assert.match(html, /<div><figure data-asset="images\/1.png">图一<\/figure><\/div>/);
+});
+
 test('MathRichText renders standalone single-line $$...$$ as katex-display', () => {
   const html = render('$$\\mathbf{M} = \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$$');
   assert.match(html, /class="katex-display"/);

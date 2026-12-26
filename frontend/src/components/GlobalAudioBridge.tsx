@@ -8,6 +8,7 @@ export const GlobalAudioBridge = memo(function GlobalAudioBridge({ currentView }
     audioUrl,
     isPlaying,
     currentTime,
+    seekRequestId,
     currentAudioKind,
     playbackRate,
     handleAudioEnded,
@@ -19,6 +20,7 @@ export const GlobalAudioBridge = memo(function GlobalAudioBridge({ currentView }
     audioUrl: state.audioUrl,
     isPlaying: state.isPlaying,
     currentTime: state.currentTime,
+    seekRequestId: state.seekRequestId,
     currentAudioKind: state.currentAudioKind,
     playbackRate: state.ttsPreferences.playbackRate,
     handleAudioEnded: state.handleAudioEnded,
@@ -28,6 +30,8 @@ export const GlobalAudioBridge = memo(function GlobalAudioBridge({ currentView }
     setAudioError: state.setAudioError,
   })));
   const audioRef = useRef<HTMLAudioElement>(null);
+  const lastAppliedSeekIdRef = useRef(seekRequestId);
+  const playRequestIdRef = useRef(0);
   useEffect(() => {
     const audio = audioRef.current;
     if (audio) {
@@ -38,27 +42,31 @@ export const GlobalAudioBridge = memo(function GlobalAudioBridge({ currentView }
   }, [playbackRate, audioUrl]);
 
   useEffect(() => {
-    if (audioRef.current) {
-      if (isPlaying) {
-        const playingUrl = audioUrl;
-        audioRef.current.play().catch(() => {
-          if (useAppStore.getState().audioUrl === playingUrl) {
-            setAudioError('音频播放失败，请检查网络或重新下载后重试');
-          }
-        });
-      } else {
-        audioRef.current.pause();
-      }
+    const audio = audioRef.current;
+    const requestId = ++playRequestIdRef.current;
+    if (!audio) return;
+    if (!isPlaying) {
+      audio.pause();
+      return;
     }
+    let active = true;
+    audio.play().catch(() => {
+      const state = useAppStore.getState();
+      if (active && requestId === playRequestIdRef.current && state.isPlaying && state.audioUrl === audioUrl) {
+        setAudioError('音频播放失败，请检查网络或重新下载后重试');
+      }
+    });
+    return () => { active = false; };
   }, [isPlaying, audioUrl, setAudioError]);
 
   useEffect(() => {
-    if (audioRef.current) {
-      if (Math.abs(audioRef.current.currentTime - currentTime) > 0.5) {
-        audioRef.current.currentTime = currentTime;
-      }
+    if (!audioRef.current) return;
+    const requested = seekRequestId !== lastAppliedSeekIdRef.current;
+    if (requested || Math.abs(audioRef.current.currentTime - currentTime) > 0.5) {
+      lastAppliedSeekIdRef.current = seekRequestId;
+      audioRef.current.currentTime = currentTime;
     }
-  }, [currentTime]);
+  }, [currentTime, seekRequestId]);
 
   useEffect(() => {
     if (currentAudioKind === 'mind_sync' && currentView !== 'player' && isPlaying) {

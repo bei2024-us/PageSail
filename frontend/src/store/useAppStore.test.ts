@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { useAppStore } from './useAppStore';
+import { resolveInitialTheme, useAppStore } from './useAppStore';
 
 const createStorage = () => {
   const values = new Map<string, string>();
@@ -11,6 +11,39 @@ const createStorage = () => {
     removeItem: (key: string) => { values.delete(key); },
   };
 };
+
+test('theme follows the system until an explicit toggle overrides it', (t) => {
+  const storage = createStorage();
+  const { theme, syncSystemTheme, toggleTheme } = useAppStore.getState();
+  assert.equal(theme, 'light');
+  const toggle = t.mock.fn();
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { documentElement: { classList: { toggle } } },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      localStorage: storage,
+      matchMedia: (query: string) => ({ matches: query === '(prefers-color-scheme: dark)' }),
+    },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'document');
+    Reflect.deleteProperty(globalThis, 'window');
+    useAppStore.setState({ theme });
+  });
+  assert.equal(resolveInitialTheme(), 'dark');
+  syncSystemTheme(true);
+  assert.equal(useAppStore.getState().theme, 'dark');
+  assert.equal(storage.getItem('readverse_theme_preference'), null);
+  toggleTheme();
+  assert.equal(storage.getItem('readverse_theme_preference'), 'light');
+  assert.equal(resolveInitialTheme(), 'light');
+  syncSystemTheme(true);
+  assert.equal(useAppStore.getState().theme, 'light');
+  assert.deepEqual(toggle.mock.calls.map(call => call.arguments), [['dark', true], ['dark', false]]);
+});
 
 test('fetchDocuments tracks deferred cold-start failure and clears it after success', async () => {
   const storage = createStorage();
@@ -58,6 +91,35 @@ const transcript = [
   { id: 'first', speaker: 'A', text: '第一句。', startTime: 0, endTime: 1 },
   { id: 'second', speaker: 'B', text: '第二句。', startTime: 1, endTime: 2 },
 ];
+
+test('ended snaps playback and the active transcript to the known duration', (t) => {
+  const { setAudioData, setDuration, togglePlay, handleAudioEnded, clearAudio } = useAppStore.getState();
+  t.after(clearAudio);
+  setAudioData('audio', transcript);
+  setDuration(20);
+  togglePlay();
+  assert.equal(useAppStore.getState().activeTranscriptId, 'first');
+  handleAudioEnded();
+  const state = useAppStore.getState();
+  assert.equal(state.isPlaying, false);
+  assert.equal(state.currentTime, 20);
+  assert.equal(state.activeTranscriptId, 'second');
+});
+
+test('explicit short and repeated seeks have distinct ids across tracks', (t) => {
+  const { seekRequestId, seekTo, syncTime, clearAudio, setAudioData } = useAppStore.getState();
+  t.after(clearAudio);
+  setAudioData('audio', transcript);
+  syncTime(0.4);
+  seekTo(0);
+  assert.equal(useAppStore.getState().currentTime, 0);
+  assert.equal(useAppStore.getState().seekRequestId, seekRequestId + 1);
+  seekTo(0);
+  assert.equal(useAppStore.getState().seekRequestId, seekRequestId + 2);
+  clearAudio();
+  setAudioData('next', transcript);
+  assert.equal(useAppStore.getState().seekRequestId, seekRequestId + 2);
+});
 
 test('syncTime skips sub-50ms updates unless the active transcript changes', (t) => {
   const { setAudioData, syncTime, clearAudio } = useAppStore.getState();

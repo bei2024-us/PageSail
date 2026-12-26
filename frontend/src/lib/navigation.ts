@@ -95,11 +95,11 @@ const persistCurrentAudioProgress = async (keepalive = true): Promise<void> => {
   if (
     state.currentAudioKind === 'document' &&
     state.currentDocumentPodcastId &&
-    state.currentReadingDocument?.id
+    state.currentAudioDocumentId
   ) {
     try {
       await updateDocumentPodcastProgress(
-        state.currentReadingDocument.id,
+        state.currentAudioDocumentId,
         state.currentDocumentPodcastId,
         {
           progress_sec: progressSec,

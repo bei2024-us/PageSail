@@ -45,6 +45,7 @@ def test_compose_services():
     probe = backend["healthcheck"]["test"]
     assert probe[:3] == ["CMD", "python", "-c"]
     assert HEALTH_URL in probe[3]
+    assert "urllib.request.build_opener(urllib.request.ProxyHandler({})).open(" in probe[3]
     dockerfile = (BACKEND / "Dockerfile").read_text().replace("\\\n", " ")
     healthcheck = next(line for line in dockerfile.splitlines() if line.startswith("HEALTHCHECK "))
     assert json.loads(healthcheck.split(" CMD ", 1)[1]) == probe[1:]
@@ -65,5 +66,18 @@ def test_offline_ci():
     env = jobs["backend-offline-test"]["env"]
     assert env["SUPABASE_URL"] == "https://offline.invalid"
     assert env["SUPABASE_SERVICE_KEY"] == "offline-test"
-    steps = jobs["docker-compose-validate"]["steps"]
-    assert any(step.get("run") == "docker compose --profile worker config --quiet" for step in steps)
+    assert jobs["backend-offline-test"]["timeout-minutes"] == 15
+    assert jobs["frontend-lint-test-build"]["timeout-minutes"] == 15
+    assert jobs["docker-compose-validate"]["timeout-minutes"] == 20
+
+    backend_steps = jobs["backend-offline-test"]["steps"]
+    setup = next(step["with"] for step in backend_steps if step.get("uses", "").startswith("actions/setup-python@"))
+    assert setup["cache"] == "pip"
+    assert {"backend/requirements.txt", "backend/constraints-deploy.txt"} <= set(setup["cache-dependency-path"].splitlines())
+    installs = [step["run"] for step in backend_steps if "pip install" in step.get("run", "")]
+    assert installs and all("--no-cache-dir" not in command for command in installs)
+
+    frontend_steps = jobs["frontend-lint-test-build"]["steps"]
+    assert any("node --import tsx --test $(find src scripts " in step.get("run", "") for step in frontend_steps)
+    commands = [step.get("run") for step in jobs["docker-compose-validate"]["steps"]]
+    assert commands.index("docker compose --profile worker config --quiet") < commands.index("docker compose build backend")

@@ -9,7 +9,7 @@ import { sanitizeExternalHref } from '../lib/safeUrl';
 import { cn } from '../lib/utils';
 import type { ReaderAnnotation } from '../offline/readerAnnotations';
 import type { ImageAssetItem } from '../types/document';
-import { MathRichText } from './MathRichText';
+import { MathRichText, type MathRichTextProps } from './MathRichText';
 
 type ReaderMarkdownImageProps = {
   src?: string | null;
@@ -113,6 +113,7 @@ type ReaderBlockViewProps = {
   annotationItems: ReaderAnnotation[] | undefined;
   documentImageAssetsVersion: string;
   renderBlockBody: (block: ReaderBlock) => ReactNode;
+  markdownImageComponents?: MathRichTextProps['components'];
   renderRagVisibilityStatus: (status: ReaderRagVisibilityStatus | null) => ReactNode;
   onRecallJump: (docId: string, excerpt: string) => void;
   onRemoveAnnotation: (annotationId: string) => void;
@@ -131,6 +132,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
   ragVisibilityStatus,
   annotationItems,
   renderBlockBody,
+  markdownImageComponents,
   renderRagVisibilityStatus,
   onRemoveAnnotation,
   onRecallJump,
@@ -197,7 +199,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
             isDarkMode ? 'text-[#E2E4EC]' : 'text-[#242934]',
           )}
         >
-          <MathRichText text={translatedText} />
+          <MathRichText text={translatedText} components={markdownImageComponents} />
         </div>
       ) : (
         renderBlockBody(block)
@@ -212,7 +214,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
               : 'border-[#6B46C1]/45 bg-[#6B46C1]/[0.04] text-[#353C4A]',
           )}
         >
-          <MathRichText text={translatedText} />
+          <MathRichText text={translatedText} components={markdownImageComponents} />
         </div>
       ) : null}
       {translationViewMode !== 'original' && !isTranslationSkipped && !translatedText && isTranslationPending ? (
@@ -304,6 +306,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
   previous.ragVisibilityStatus === next.ragVisibilityStatus &&
   previous.annotationItems === next.annotationItems &&
   previous.documentImageAssetsVersion === next.documentImageAssetsVersion &&
+  previous.markdownImageComponents === next.markdownImageComponents &&
   previous.onRemoveAnnotation === next.onRemoveAnnotation &&
   previous.translationViewMode === next.translationViewMode &&
   previous.translatedText === next.translatedText &&
