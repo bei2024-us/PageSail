@@ -16,6 +16,7 @@ from app.core import byok
 from app.core.config import settings
 from app.core.deps import get_device_uuid
 from app.core.rate_limit import RateLimiter
+from app.schemas.reader_qa import ReaderQaSource
 from app.services import byok_llm_client as gateway, parser_service, reader_qa_service as qa
 
 DEVICE = "11111111-1111-1111-1111-111111111111"
@@ -83,7 +84,11 @@ def events(response):
 
 
 def sse(*items):
-    data = [json.dumps(item) if isinstance(item, dict) else item for item in items]
+    data = []
+    for item in items:
+        if item == "[DONE]":
+            data.append(json.dumps({"choices": [{"delta": {}, "finish_reason": "stop"}]}))
+        data.append(json.dumps(item) if isinstance(item, dict) else item)
     return httpx.Response(200, text=": keepalive\n\n" + "".join(f"data: {line}\n\n" for line in data))
 
 
@@ -241,6 +246,37 @@ def test_secret_in_stream_and_exceptions(client, upstream, caplog, monkeypatch):
     assert SECRET not in caplog.text + response.text + failure.text + timeout.text + generic.text
 
 
+def test_reader_meta_sources_redact_byok_key(client, upstream, monkeypatch):
+    source = ReaderQaSource(
+        source_type="rag_doc",
+        doc_id=DEVICE,
+        title=f"title {SECRET}",
+        snippet=f"snippet {SECRET}",
+        section_title=f"section {SECRET}",
+    )
+    monkeypatch.setattr(
+        reader_qa,
+        "resolve_generative_llm_access",
+        Mock(return_value=byok.ResolvedLlmAccess(
+            byok.ByokLlmConfig(CHAT, URLS[CHAT], SECRET, "offline-model"),
+            False,
+            None,
+        )),
+    )
+    monkeypatch.setattr(
+        reader_qa,
+        "build_reader_qa_context",
+        Mock(return_value=qa.ReaderQaContext([source], False, None, "sys", "user", 77)),
+    )
+    upstream.return_value = sse(delta(CHAT, "ok"), "[DONE]")
+
+    response = client.post(STREAM, headers=HEADERS, json=PAYLOAD)
+    meta = events(response)[0][1]
+    assert SECRET not in json.dumps(meta, ensure_ascii=False)
+    assert meta["sources"][0]["title"] == "title [REDACTED]"
+    assert meta["sources"][0]["snippet"] == "snippet [REDACTED]"
+
+
 def test_quota_and_status(client, upstream, monkeypatch):
     def status(mode, limit, remaining):
         assert client.get(STATUS).json() == {
@@ -329,6 +365,13 @@ def test_alternate_stream_terminators():
     assert list(gateway._deltas(sse(delta(RESPONSES, 'ok'), '[DONE]'), RESPONSES)) == ['ok']
     with pytest.raises(gateway.ByokUpstreamError):
         list(gateway._deltas(sse('[DONE]'), ANTHROPIC))
+
+
+def test_stream_line_limit_applies_before_unterminated_line_assembly():
+    response = httpx.Response(200, content=b"data: " + b"x" * (gateway._MAX_SSE_LINE_BYTES + 1))
+    with pytest.raises(gateway.ByokUpstreamError) as exc:
+        list(gateway._deltas(response, CHAT, max_wire_bytes=2 * gateway._MAX_SSE_LINE_BYTES))
+    assert exc.value.error_code == "byok_response_too_large"
 
 
 def test_non_stream_size_limit_stops_reading(upstream):

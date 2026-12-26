@@ -27,7 +27,15 @@ export const sanitizeExternalHref = (value?: string | null): string | undefined 
       if (parsed.origin !== baseUrl.origin) {
         return undefined;
       }
-      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      if (
+        normalized.startsWith('//')
+        || parsed.pathname.startsWith('//')
+        || /^\/(?:\.\.?\/)+\//.test(parsed.pathname)
+      ) {
+        return undefined;
+      }
+      return normalized;
     }
 
     return parsed.toString();

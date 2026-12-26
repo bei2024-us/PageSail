@@ -213,6 +213,20 @@ test('restricted storage does not crash, persist a session key or prevent other 
   assert.equal(sessionStorage.getItem(key), null);
 });
 
+test('switching to local rolls back the local write when session cleanup is blocked', () => {
+  const localStorage = createMemoryStorage();
+  localStorage.setItem(key, JSON.stringify(localConfig));
+  const blocked = {
+    localStorage,
+    get sessionStorage(): never {
+      throw new Error('blocked');
+    },
+  };
+
+  assert.equal(saveByokConfig({ ...localConfig, apiKey: 'replacement-key' }, blocked, 'dev-a'), false);
+  assert.equal(localStorage.getItem(key), JSON.stringify(localConfig));
+});
+
 test('ByokSettingsCard renders both storage choices without a browser', () => {
   const html = renderToStaticMarkup(createElement(ByokSettingsCard, { isDarkMode: false }));
   assert.match(html, /密钥保存方式/);

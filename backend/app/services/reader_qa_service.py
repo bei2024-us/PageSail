@@ -576,14 +576,20 @@ def _stream_answer(system_prompt: str, user_prompt: str, max_tokens: int) -> Ite
             {"role": "user", "content": user_prompt},
         ],
     )
+    completed = False
     try:
         for chunk in stream:
             if not chunk.choices:
                 continue
+            finish_reason = getattr(chunk.choices[0], "finish_reason", None)
+            if isinstance(finish_reason, str) and finish_reason.strip():
+                completed = True
             delta = chunk.choices[0].delta
             content = getattr(delta, "content", None)
             if content:
                 yield content
+        if not completed:
+            raise RuntimeError("platform_stream_truncated")
     finally:
         close = getattr(stream, "close", None)
         if close is not None:
@@ -652,17 +658,19 @@ def build_reader_qa_context(*, client, device_uuid: str, payload: ReaderQaReques
     )
 
 
-_ANCHOR = r"锚点\s*=\s*(?:<<<\s*)?rvp-[0-9a-z-]+(?:\s*>>>)?"
+_RVP_ID = r"rvp-[0-9a-z-]+"
+_ANCHOR = rf"锚点\s*=\s*(?:<<<\s*)?{_RVP_ID}(?:\s*>>>)?"
 _LEAK = re.compile(
-    rf"[（(]\s*{_ANCHOR}\s*[）)]|{_ANCHOR}|<<<\s*rvp-[0-9a-z-]+\s*>>>|<<<|>>>|rvp-[0-9a-z-]*"
+    rf"[（(]\s*{_ANCHOR}\s*[）)]|{_ANCHOR}|<<<\s*{_RVP_ID}\s*>>>"
+    rf"|(?<![A-Za-z0-9_-]){_RVP_ID}(?![A-Za-z0-9_-])|<<<[^>\n]*>>>"
 )
 # A label may span multiple deltas, including its optional closing parenthesis.
-_ID_PREFIX = r"r|rv|rvp|rvp-[0-9a-z-]*"
+_ID_PREFIX = r"(?:r|rv|rvp|rvp-[0-9a-z-]*)"
 _VALUE_PREFIX = rf"<{{1,2}}|(?:<<<\s*)?(?:{_ID_PREFIX})\s*(?:>{{1,3}}\s*)?|<<<\s*"
 _LABEL_PREFIX = rf"锚(?:点\s*(?:=\s*(?:{_VALUE_PREFIX})?)?)?"
 _PARTIAL_LEAK = re.compile(
     rf"[（(]\s*(?:{_LABEL_PREFIX})?|{_LABEL_PREFIX}|<<<\s*(?:(?:{_ID_PREFIX})\s*>{{0,2}})?"
-    rf"|<{{1,2}}|>{{1,2}}|{_ID_PREFIX}"
+    rf"|<<<[^>\n]*|(?<![A-Za-z0-9_-]){_ID_PREFIX}"
 )
 
 
@@ -670,6 +678,8 @@ class _AnswerCleaner:
     def __init__(self, byok_config: ByokLlmConfig | None):
         self.pending = self.gap = ""
         self.removed = False
+        self.in_fenced_code = False
+        self.line_start = True
         self.redactor = StreamingSecretRedactor((
             byok_config.api_key if byok_config else None, settings.qwen_api_key, settings.supabase_service_key,
         ))
@@ -682,13 +692,31 @@ class _AnswerCleaner:
         pos = 0
         while pos < len(text):
             char = text[pos]
-            if char in "（(锚<>r":
+            if char == "`" and self.line_start:
+                if text.startswith("```", pos):
+                    output.append("```")
+                    pos += 3
+                    self.in_fenced_code = not self.in_fenced_code
+                    self.line_start = False
+                    continue
+                if text[pos:] in ("`", "``"):
+                    pending = text[pos:]
+                    break
+            if not self.in_fenced_code and char == "<" and text[pos:] in ("<", "<<"):
+                pending = text[pos:]
+                break
+            if not self.in_fenced_code and char in "（(锚<r":
                 if _PARTIAL_LEAK.fullmatch(text, pos):
                     # Retain only the shape of an unusually long unfinished ID.
                     pending = re.sub(r"rvp-[0-9a-z-]+", "rvp-x", text[pos:])[:256]
                     break
                 marker = _LEAK.match(text, pos)
                 if marker:
+                    marker_text = marker.group()
+                    if marker_text.startswith("<<<") and "rvp-" not in marker_text:
+                        output.append(marker_text[3:-3])
+                        pos = marker.end()
+                        continue
                     removed = True
                     pos = marker.end()
                     continue
@@ -700,6 +728,7 @@ class _AnswerCleaner:
                 output.extend((gap, char))
                 gap = ""
                 removed = False
+            self.line_start = char == "\n"
             pos += 1
         self.pending, self.gap, self.removed = pending, gap, removed
         return self.redactor.feed("".join(output))
@@ -844,13 +873,18 @@ async def _astream_platform_answer(context: ReaderQaContext) -> AsyncIterator[st
             ],
         )
         try:
+            completed = False
             async for chunk in stream:
                 if not chunk.choices:
                     continue
+                finish_reason = getattr(chunk.choices[0], "finish_reason", None)
+                if isinstance(finish_reason, str) and finish_reason.strip():
+                    completed = True
                 content = getattr(chunk.choices[0].delta, "content", None)
-                if not content:
-                    continue
-                yield content
+                if content:
+                    yield content
+            if not completed:
+                raise RuntimeError("platform_stream_truncated")
         finally:
             close = getattr(stream, "aclose", None) or getattr(stream, "close", None)
             if close is not None:

@@ -6,6 +6,7 @@ import {
   BYOK_PROTOCOL_OPTIONS,
   DEFAULT_BYOK_CONFIG,
   clearByokConfig,
+  getByokStorageKey,
   loadByokConfig,
   resolveByokStorageMode,
   saveByokConfig,
@@ -24,6 +25,18 @@ const STORAGE_OPTIONS = [
   { value: 'session', label: '仅本次会话', hint: '关闭标签页后自动清除，适合公用设备。' },
   { value: 'local', label: '长期保存在本机', hint: '保存在当前设备，下次打开时可直接复用。' },
 ] as const;
+
+const normalizedOrigin = (value: string): string | null => {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return null;
+  }
+};
+
+const providerKeyClearedNotice = '服务商已切换，出于安全考虑，之前服务商的 API Key 已清除，请重新填写。';
 
 export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }) {
   const [config, setConfig] = useState<ByokConfig>(() => loadByokConfig());
@@ -52,6 +65,19 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const storageKey = getByokStorageKey();
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== storageKey && event.key !== null) return;
+      setConfig(loadByokConfig());
+      setTestResult(null);
+      setNotice({ tone: 'ok', text: '已同步其他标签页的 BYOK 配置变更。' });
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
   const inputClass = cn(
     'w-full rounded-xl border px-3 py-2 text-base sm:text-sm outline-none transition-colors',
     isDarkMode
@@ -77,25 +103,35 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
   const handleProtocolChange = (protocol: ByokLlmProtocol) => {
     const prevDefault = BYOK_PROTOCOL_OPTIONS.find((item) => item.value === config.protocol)?.defaultBaseUrl;
     const nextDefault = BYOK_PROTOCOL_OPTIONS.find((item) => item.value === protocol)?.defaultBaseUrl ?? config.baseUrl;
+    const nextBaseUrl = !config.baseUrl.trim()
+      || config.baseUrl.trim().replace(/\/+$/, '') === prevDefault
+      ? nextDefault
+      : config.baseUrl;
+    const shouldClearKey = Boolean(config.apiKey.trim())
+      && normalizedOrigin(config.baseUrl) !== normalizedOrigin(nextBaseUrl);
     setTestResult(null);
-    setNotice(null);
+    setNotice(shouldClearKey ? { tone: 'ok', text: providerKeyClearedNotice } : null);
     setConfig((prev) => ({
       ...prev,
       protocol,
-      baseUrl: !prev.baseUrl.trim() || prev.baseUrl.trim().replace(/\/+$/, '') === prevDefault ? nextDefault : prev.baseUrl,
+      baseUrl: nextBaseUrl,
+      apiKey: shouldClearKey ? '' : prev.apiKey,
     }));
   };
 
   const handlePreset = (presetId: string) => {
     const preset = BYOK_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
+    const shouldClearKey = Boolean(config.apiKey.trim())
+      && normalizedOrigin(config.baseUrl) !== normalizedOrigin(preset.baseUrl);
     setTestResult(null);
-    setNotice(null);
+    setNotice(shouldClearKey ? { tone: 'ok', text: providerKeyClearedNotice } : null);
     setConfig((prev) => ({
       ...prev,
       protocol: preset.protocol,
       baseUrl: preset.baseUrl,
       model: prev.model.trim() || preset.modelPlaceholder,
+      apiKey: shouldClearKey ? '' : prev.apiKey,
     }));
   };
 

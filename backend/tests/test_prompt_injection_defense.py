@@ -57,6 +57,16 @@ def test_credentials_at_every_split(token):
         assert first + redactor.feed(token[i:] + '!') + redactor.feed('', final=True) == expected
 
 
+def test_credential_heuristics_keep_token_embedded_text_intact():
+    ordinary = (
+        'https://example.com/task-20261226-reading-guide '
+        r'Let $\mathcal{L}_{mask-regularization-parameter}$'
+    )
+    redactor = safety.StreamingSecretRedactor()
+    assert redactor.feed(ordinary) + redactor.feed('', final=True) == ordinary
+    assert safety.redact_sensitive_output(ordinary) == ordinary
+
+
 def fake_completion(monkeypatch, module, result):
     call = Mock(return_value=result)
     monkeypatch.setattr(module, 'complete_text', call)
@@ -136,7 +146,13 @@ def test_async_qa(monkeypatch, byok):
     async def source(*args, **kwargs):
         try:
             for char in raw:
-                yield char if byok else SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=char))])
+                yield char if byok else SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content=char), finish_reason=None)]
+                )
+            if not byok:
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content=None), finish_reason='stop')]
+                )
         finally:
             closed.append(True)
 
@@ -162,6 +178,27 @@ def test_async_qa(monkeypatch, byok):
     with pytest.raises(TimeoutError):
         asyncio.run(collect(max_duration_sec=-1))
     assert closed == [True] * 3
+
+
+def test_truncated_platform_stream_does_not_flush_buffered_secret(monkeypatch):
+    client = Mock()
+    client.chat.completions.create.return_value = iter([
+        SimpleNamespace(
+            choices=[SimpleNamespace(
+                delta=SimpleNamespace(content=SK[:8]),
+                finish_reason=None,
+            )]
+        ),
+    ])
+    monkeypatch.setattr(qa, '_get_qa_openai_client', lambda: client)
+
+    visible = []
+    with pytest.raises(RuntimeError, match='platform_stream_truncated'):
+        visible.extend(qa._clean_answer_chunks(
+            qa._stream_answer('sys', 'user', 77),
+            byok_config=CONFIG,
+        ))
+    assert ''.join(visible) == ''
 
 
 def test_long_stream_token_and_immediate_prose():

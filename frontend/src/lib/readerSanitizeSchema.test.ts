@@ -52,6 +52,17 @@ test('Reader removes executable markup, unsafe URLs and imported positioning sty
   assert.deepEqual(readerSanitizeSchema.protocols.src, ['http', 'https']);
 });
 
+test('Reader keeps only semantic and code class allowlists', () => {
+  const html = renderReader(
+    '<div class="language-js evil">code</div><span class="footnotes">notes</span><span class="math-inline">x</span>' +
+    '<table class="evil"><tr class="evil"><td class="evil">1</td></tr></table>',
+  );
+  assert.match(html, /<div(?: class="")?>code<\/div>/);
+  assert.match(html, /<span class="footnotes">notes<\/span>/);
+  assert.doesNotMatch(html, /class="evil"/);
+  assert.doesNotMatch(html, /language-js/);
+});
+
 test('Reader prefixes clobbering anchor attributes before dropping them', () => {
   const anchors: unknown[] = [];
   const html = renderReader('<a id="location" name="location">x</a>', (id, name) => anchors.push([id, name]));
@@ -67,6 +78,9 @@ test('Reader preserves KaTeX positioning after sanitizing inline and display mat
   const block = renderReader('$$\n\\text{Attention}(Q,K,V)\n$$');
   assert.match(block, /class="katex-display"/);
   assert.match(block, /<math\b/);
+  const structured = renderReader(String.raw`$\sqrt{x}$ $$\begin{matrix}1 & 2 \\ 3 & 4\end{matrix}$$`);
+  assert.match(structured, /class="katex"/);
+  assert.match(structured, /<mtable\b/);
 });
 
 test('Reader preserves GFM tables, safe links and figures', () => {
