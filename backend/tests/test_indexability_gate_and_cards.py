@@ -328,6 +328,20 @@ def test_bad_json_and_keyword_bounds():
         )
 
 
+def test_ai_draft_json_redacts_json_escaped_secret_before_truncation():
+    secret = "sk-fake-secret-12345"
+    text = r'{"title":"\u0073k-fake-secret-12345","keywords":["safe","\u0073k-fake-secret-12345"],"summary":"prefix \u0073k-fake-secret-12345 suffix"}'
+    title, words, summary = notes.parse_ai_draft_json(
+        text,
+        fallback_title="Fallback",
+        fallback_summary="Fallback summary",
+        api_key=secret,
+    )
+    assert title == "[REDACTED]"
+    assert words == ["safe", "[REDACTED]"]
+    assert summary == "prefix [REDACTED] suffix"
+
+
 @pytest.mark.parametrize("deleted", [False, True])
 def test_late_embedding_cannot_restore_withdrawn_card(env, deleted):
     ids = []
@@ -368,7 +382,7 @@ def test_provider_upload_and_revectorize(env, monkeypatch, preference):
         assert meta['provider'] == 'mineru'
         assert meta['provider_task_id'] == 'provider'
         assert meta.get('provider_batch_id') == 'batch'
-    docs.upload_image_assets_from_task_result.assert_called_once_with(task)
+    docs.upload_image_assets_from_task_result.assert_called_once_with(task, device_uuid=DEVICE)
     providers.paddleocr_parser_service.parse_document_with_paddleocr.assert_not_called()
     row = env.db.tables['documents'][-1]
     url = BASE + '/' + row['id']

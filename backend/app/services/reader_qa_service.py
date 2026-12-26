@@ -10,8 +10,11 @@ from uuid import UUID
 
 from app.core.byok import ByokLlmConfig
 from app.core.config import settings
+from app.core.db import get_supabase_client
+from app.core.scoped_db import scoped_client
 from app.services.memory_rag_service import (
-    authorized_memory_ids_for_metadatas, is_memory_metadata_authorized,
+    authorized_memory_ids_for_metadatas, get_authorized_handwritten_card_ids,
+    is_handwritten_card_metadata_authorized, is_memory_metadata_authorized,
 )
 from app.services.byok_llm_client import stream_text_completion
 from app.schemas.reader_qa import (
@@ -43,6 +46,7 @@ class VerifiedReaderQaRagHit:
     chunk_id: str
     section_title: str | None
     content_type: str | None
+    source_origin: str | None = None
     page_index: int | None = None
     anchor_id: str | None = None
     score: float = 0.0
@@ -155,6 +159,18 @@ def _fetch_doc_title_map(client, device_uuid: str, doc_ids: list[str]) -> dict[s
     return title_map
 
 
+def _verified_source_origin(metadata: dict) -> str | None:
+    content_type = str(metadata.get("content_type") or "").strip()
+    origin = str(metadata.get("source_origin") or "").strip()
+    if content_type in {"learning_memory", "handwritten_index_card"}:
+        return origin if origin in {"user_note", "ai_verified_note"} else "user_note"
+    if origin == "original_doc" and content_type not in {
+        "original_doc", "paragraph", "list", "table", "blockquote", "code", "formula",
+    }:
+        return "user_note"
+    return origin or None
+
+
 def _resolve_verified_rag_hits(
     payload: ReaderQaRequest,
     *,
@@ -183,6 +199,11 @@ def _resolve_verified_rag_hits(
     documents = list(result.get("documents") or []) if isinstance(result, dict) else []
     metadatas = list(result.get("metadatas") or []) if isinstance(result, dict) else []
     authorized = authorized_memory_ids_for_metadatas(device_uuid, metadatas)
+    cards = (
+        get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), device_uuid), device_uuid)
+        if any(isinstance(meta, dict) and meta.get("content_type") == "handwritten_index_card" for meta in metadatas)
+        else set()
+    )
     by_chunk_id: dict[str, tuple[str, dict]] = {}
     for idx, raw_chunk_id in enumerate(ids):
         chunk_id = str(raw_chunk_id).strip()
@@ -194,7 +215,10 @@ def _resolve_verified_rag_hits(
             continue
         if metadata.get("rag_status") != "ready":
             continue
-        if not is_memory_metadata_authorized(metadata, authorized):
+        if (
+            not is_memory_metadata_authorized(metadata, authorized)
+            or not is_handwritten_card_metadata_authorized(metadata, cards)
+        ):
             continue
         by_chunk_id[chunk_id] = (content, metadata)
 
@@ -218,6 +242,7 @@ def _resolve_verified_rag_hits(
         anchor = metadata.get("stable_paragraph_id")
         section_title = str(metadata.get("section_title") or "").strip() or None
         content_type = str(metadata.get("content_type") or "").strip() or hit.content_type
+        source_origin = _verified_source_origin(metadata)
         verified.append(
             VerifiedReaderQaRagHit(
                 doc_id=stored_doc_id,
@@ -226,6 +251,7 @@ def _resolve_verified_rag_hits(
                 chunk_id=chunk_id,
                 section_title=section_title,
                 content_type=content_type,
+                source_origin=source_origin,
                 page_index=page if type(page) is int and page >= 0 else None,
                 anchor_id=(anchor.strip() or None) if isinstance(anchor, str) else None,
                 score=hit.score,
@@ -253,6 +279,11 @@ def _retrieve_scoped_qa_candidates(
     except Exception:
         return []
     authorized = authorized_memory_ids_for_metadatas(device_uuid, raw_metas)
+    cards = (
+        get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), device_uuid), device_uuid)
+        if any(isinstance(meta, dict) and meta.get("content_type") == "handwritten_index_card" for meta in raw_metas)
+        else set()
+    )
     hits = []
     seen = set(existing_chunk_ids)
     for chunk_id, content, meta in rows:
@@ -263,7 +294,10 @@ def _retrieve_scoped_qa_candidates(
         if meta.get("device_uuid") != device_uuid or meta.get("rag_status") != "ready":
             continue
         doc_id = meta.get("doc_id")
-        if not is_memory_metadata_authorized(meta, authorized):
+        if (
+            not is_memory_metadata_authorized(meta, authorized)
+            or not is_handwritten_card_metadata_authorized(meta, cards)
+        ):
             continue
         if not _is_valid_uuid(doc_id) or (allowed_doc_ids is not None and doc_id not in allowed_doc_ids):
             continue
@@ -279,6 +313,7 @@ def _retrieve_scoped_qa_candidates(
         hits.append(VerifiedReaderQaRagHit(
             doc_id=doc_id, chunk_id=chunk_id, content=content, rag_hit_source="cloud", score=score,
             section_title=title, content_type=str(meta.get("content_type") or "").strip() or None,
+            source_origin=_verified_source_origin(meta),
             page_index=page if type(page) is int and page >= 0 else None,
             anchor_id=(anchor.strip() or None) if isinstance(anchor, str) else None,
         ))
@@ -320,6 +355,8 @@ def _build_sources(
                 page_index=getattr(hit, "page_index", None),
                 anchor_id=getattr(hit, "anchor_id", None),
                 rcs_score=getattr(hit, "rcs_score", None),
+                source_origin=getattr(hit, "source_origin", None),
+                content_type=getattr(hit, "content_type", None),
             )
         )
     return sources, used_rag
@@ -393,7 +430,15 @@ def _build_prompt(payload: ReaderQaRequest, sources: list[ReaderQaSource], used_
         location = ""
         if source.page_index is not None:
             location += f" 第{source.page_index + 1}页"
-        rag_lines.append(f"- [{source_label}] {source.title}{location}: {_wrap_user_data(source.snippet)}")
+        provenance = []
+        if source.content_type:
+            provenance.append(f"内容类型={source.content_type}")
+        if source.source_origin:
+            provenance.append(f"来源类型={source.source_origin}")
+        provenance_text = f" {'；'.join(provenance)}" if provenance else ""
+        rag_lines.append(
+            f"- [{source_label}] {source.title}{location}{provenance_text}: {_wrap_user_data(source.snippet)}"
+        )
 
     answer_length_instruction = _format_answer_length_instruction(payload.answer_length)
     evidence_density_instruction = _format_evidence_density_instruction(payload.evidence_density)

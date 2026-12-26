@@ -8,6 +8,8 @@ from app.services.reader_qa_service import (
     _build_prompt,
     _build_sources,
     _resolve_reader_qa_max_tokens,
+    _verified_source_origin,
+    VerifiedReaderQaRagHit,
     build_reader_qa_context,
     answer_reader_qa,
     sanitize_reader_qa_answer,
@@ -77,6 +79,37 @@ RELATED_DOC_ID = "22222222-2222-4222-8222-222222222222"
 
 
 class ReaderQaServiceTest(unittest.TestCase):
+    def test_sources_preserve_verified_origin_and_content_type(self):
+        payload = ReaderQaRequest(
+            question="为什么？",
+            current_doc_id=CURRENT_DOC_ID,
+            current_paragraph_id="p1",
+            current_paragraph_text="当前内容",
+        )
+        hit = VerifiedReaderQaRagHit(
+            doc_id=RELATED_DOC_ID,
+            content="学习记忆片段",
+            rag_hit_source="cloud",
+            chunk_id="memory-1",
+            section_title="记忆",
+            content_type="learning_memory",
+            source_origin="ai_verified_note",
+        )
+        sources, used_rag = _build_sources(payload, {}, [hit])
+        self.assertTrue(used_rag)
+        source = sources[-1]
+        self.assertEqual((source.content_type, source.source_origin), ("learning_memory", "ai_verified_note"))
+        _system, user = _build_prompt(payload, sources, True)
+        self.assertIn("内容类型=learning_memory", user)
+        self.assertIn("来源类型=ai_verified_note", user)
+        self.assertEqual(
+            _verified_source_origin({
+                "content_type": "handwritten_index_card",
+                "source_origin": "original_doc",
+            }),
+            "user_note",
+        )
+
     def test_prompt_keeps_page_without_internal_ids(self):
         payload = ReaderQaRequest(question="为什么？", current_doc_id=CURRENT_DOC_ID,
                                   current_paragraph_id="rvp-current", current_paragraph_text="当前内容")

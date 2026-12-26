@@ -703,6 +703,7 @@ export type ShelfSearchCacheKeyParams = {
   vectorStoreVersion: string;
   translationCacheVersion?: number;
   allowCloud: boolean;
+  allowCloudTranslationSearch?: boolean;
   docsRevision?: string;
 };
 
@@ -789,6 +790,7 @@ export function buildShelfSearchCacheKey(params: ShelfSearchCacheKeyParams): str
     params.vectorStoreVersion,
     params.translationCacheVersion ?? 0,
     params.allowCloud ? 1 : 0,
+    params.allowCloudTranslationSearch === false ? 0 : 1,
     params.docsRevision ?? '',
   ]);
 }
@@ -856,6 +858,7 @@ export type RunShelfSemanticSearchInput = {
   scopeMode: SearchScopeMode;
   folderId?: string;
   allowCloud: boolean;
+  allowCloudTranslationSearch?: boolean;
   deviceUuid: string;
   memories?: ReaderAnnotation[];
   domain?: string;
@@ -876,6 +879,7 @@ export async function runShelfSemanticSearch(
     scopeMode,
     folderId,
     allowCloud,
+    allowCloudTranslationSearch = true,
     deviceUuid,
     memories = [],
     domain,
@@ -1031,7 +1035,7 @@ export async function runShelfSemanticSearch(
           },
           { signal },
         ),
-        canQueryCloudTrans
+        canQueryCloudTrans && allowCloudTranslationSearch
           ? fetchCloudTrans({
               query: trimmedQuery,
               scopeDocIds: scope.scopeDocIds,
@@ -1058,18 +1062,18 @@ export async function runShelfSemanticSearch(
         notice = '云端语义检索暂不可用，当前仅展示本机结果。';
       }
 
-      if (!canQueryCloudTrans) {
+      if (allowCloudTranslationSearch && !canQueryCloudTrans) {
         appendNotice(
           `译文字面检索仅支持 ${MAX_TRANSLATION_SEARCH_QUERY_LENGTH} 字以内的查询，当前仅展示语义与本机结果。`,
         );
-      } else if (transSettled.status === 'fulfilled' && transSettled.value) {
+      } else if (!legacyScopeUnsupported && allowCloudTranslationSearch && transSettled.status === 'fulfilled' && transSettled.value) {
         cloudQueried = true;
         cloudTranslationHits = mapCloudTranslationHitsToUnifiedHits(
           transSettled.value.hits || [],
           scopedDocsById,
           allowedDocIds,
         );
-      } else if (transSettled.status === 'rejected' && !signal?.aborted && ragSettled.status === 'fulfilled') {
+      } else if (allowCloudTranslationSearch && transSettled.status === 'rejected' && !signal?.aborted && ragSettled.status === 'fulfilled') {
         appendNotice('云端译文字面检索暂不可用，当前仅展示其他渠道结果。');
       }
     }
@@ -1079,7 +1083,7 @@ export async function runShelfSemanticSearch(
     [
       literalHits,
       localTranslationHits,
-      cloudTranslationHits,
+      legacyScopeUnsupported ? [] : cloudTranslationHits,
       confirmedTermHits,
       relationHits,
       localVectorHits,

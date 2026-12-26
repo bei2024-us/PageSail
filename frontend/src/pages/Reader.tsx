@@ -187,6 +187,8 @@ import {
   type ReaderRagDisplayState,
   type ReaderRagHitSource,
 } from '../lib/readerRagLocalFirst';
+import { getActiveTempReadingOpenMode, subscribeActiveTempReadingOpenMode } from '../lib/tempReadingBridge';
+import { isPassiveCloudBlocked, setOutboundPolicyState } from '../lib/outboundPolicy';
 import {
   buildReaderRagVisibilityStatus,
   type ReaderRagVisibilityStatus,
@@ -1470,7 +1472,7 @@ export default function Reader({
   const [purposeSaving, setPurposeSaving] = useState(false);
   const [dismissedSkyKeys, setDismissedSkyKeys] = useState<Set<string>>(() => new Set());
   const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
-  const effectiveOpenMode: OpenMode = 'library';
+  const [effectiveOpenMode, setEffectiveOpenMode] = useState<OpenMode>(() => getActiveTempReadingOpenMode());
   const effectiveReadingMode = resolveEffectiveReadingMode(readingModePref, effectiveOpenMode);
   const effectiveOpenModeRef = useRef<OpenMode>(effectiveOpenMode);
   const effectiveReadingModeRef = useRef<ReadingMode>(effectiveReadingMode);
@@ -1478,6 +1480,10 @@ export default function Reader({
     effectiveOpenModeRef.current = effectiveOpenMode;
     effectiveReadingModeRef.current = effectiveReadingMode;
   }, [effectiveOpenMode, effectiveReadingMode]);
+  useEffect(() => subscribeActiveTempReadingOpenMode(setEffectiveOpenMode), []);
+  useEffect(() => {
+    setOutboundPolicyState({ readingMode: effectiveReadingMode });
+  }, [effectiveReadingMode]);
   const readerFiling = useMemo<Filing>(() => {
     try {
       return loadFiling(`pagesail.folders.v1:${getOrCreateDeviceUUID()}`, { folders: [], locations: {} });
@@ -1503,6 +1509,9 @@ export default function Reader({
   const wormholeAnimationFrameRef = useRef<number | null>(null);
   const feedbackNoticeTimerRef = useRef<number | null>(null);
   const currentReadingDocumentId = currentReadingDocument?.id;
+  useEffect(() => {
+    setTranslationViewMode('original');
+  }, [currentReadingDocumentId]);
   const podcastLookup = useRef<AbortController | null>(null);
   const [checkingPodcast, setCheckingPodcast] = useState(false);
 
@@ -2478,7 +2487,7 @@ export default function Reader({
   }, []);
 
   const handleClearCurrentTranslations = useCallback(() => {
-    if (!currentReadingDocumentId) return;
+    if (!currentReadingDocumentId || effectiveOpenMode !== 'library') return;
     const docId = currentReadingDocumentId;
     const lang = translationTargetLang;
     const deviceUuid = getOrCreateDeviceUUID();
@@ -2497,12 +2506,13 @@ export default function Reader({
           setTranslationError('已清除本机译文，但云端删除失败；联网后将自动重试同步删除。');
         }
       });
-  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation]);
+  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation, effectiveOpenMode]);
 
   useEffect(() => {
     if (!currentReadingDocumentId) return;
     let active = true;
     const flush = () => {
+      if (isPassiveCloudBlocked() || effectiveOpenMode !== 'library') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const deviceUuid = getOrCreateDeviceUUID();
       void flushPendingDocumentTranslationDeletes(
@@ -2523,7 +2533,7 @@ export default function Reader({
       active = false;
       window.removeEventListener('online', flush);
     };
-  }, [currentReadingDocumentId]);
+  }, [currentReadingDocumentId, effectiveOpenMode]);
 
   const buildReaderQaRagContext = (
     paragraphId: string | null,
@@ -2889,7 +2899,7 @@ export default function Reader({
           const embeddingModelState = readLocalEmbeddingModelState();
           if (embeddingModelState.runtimeMode === 'hybrid_available') {
             try {
-              const encoded = await embedTexts([paragraphText.slice(0, 500)]);
+              const encoded = await embedTexts([paragraphText.slice(0, 500)], { allowRemoteDownload: false });
               if (!isCurrentReaderRagRequest(ragTriggerStateRef.current, requestSeq)) {
                 return;
               }
@@ -4557,6 +4567,7 @@ export default function Reader({
             durationSec={parsedVoiceNote.durationSec}
             note={parsedVoiceNote.note}
             isDarkMode={isDarkMode}
+            preload={effectiveReadingMode === 'immersive' || effectiveOpenMode !== 'library' ? 'none' : 'metadata'}
           />
         ) : null}
 
@@ -4622,6 +4633,7 @@ export default function Reader({
           <HandwrittenCardViewer
             document={currentReadingDocument}
             isDarkMode={isDarkMode}
+            allowRemoteFetch={!isPassiveCloudBlocked() && effectiveOpenMode === 'library'}
           />
         ) : null}
 
@@ -4719,6 +4731,7 @@ export default function Reader({
             blocks={readingBlocks}
             documentPurpose={currentReadingDocument.document_purpose}
             isDarkMode={isDarkMode}
+            allowRemoteFetch={!isPassiveCloudBlocked() && effectiveOpenMode === 'library'}
             onJumpToAnchor={(anchorId) => {
               setTextFoldLevel('l3_full');
               if (!anchorId) return;

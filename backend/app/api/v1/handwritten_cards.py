@@ -206,6 +206,7 @@ def draft_card(doc_id: UUID, payload: HandwrittenCardDraftRequest, request: Requ
         model = sanitize_secret_text(config.model, config.api_key)
         title, words, summary = parse_ai_draft_json(
             sanitize_secret_text(text, config.api_key), fallback_title=title, fallback_summary=summary,
+            api_key=config.api_key,
         )
     return HandwrittenCardDraftResponse(
         title=title, keywords=words, summary=summary, used_ai=payload.use_ai, model=model,

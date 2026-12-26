@@ -275,25 +275,32 @@ def inspect_image_assets_from_task_result(task_result: MinerUTaskResult) -> Mine
         zip_path.unlink(missing_ok=True)
 
 
-def _build_image_object_key(relative_path: str) -> str:
+def _build_image_object_key(relative_path: str, device_uuid: str | None = None) -> str:
     now = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     suffix = Path(relative_path).suffix or ".jpg"
     unique = uuid.uuid4().hex[:12]
     stem = Path(relative_path).stem[:48] or "image"
-    return f"mineru-images/{now}-{unique}-{stem}{suffix}"
+    prefix = f"mineru-images/{device_uuid}/" if device_uuid else "mineru-images/"
+    return f"{prefix}{now}-{unique}-{stem}{suffix}"
 
 
-def upload_image_assets_to_oss(source: str | Path, *, data_id: str | None = None) -> MinerUImageUploadResult:
+def upload_image_assets_to_oss(
+    source: str | Path, *, data_id: str | None = None, device_uuid: str | None = None,
+) -> MinerUImageUploadResult:
     inspection = inspect_image_assets(source, data_id=data_id)
-    return upload_inspected_image_assets_to_oss(inspection)
+    return upload_inspected_image_assets_to_oss(inspection, device_uuid=device_uuid)
 
 
-def upload_image_assets_from_task_result(task_result: MinerUTaskResult) -> MinerUImageUploadResult:
+def upload_image_assets_from_task_result(
+    task_result: MinerUTaskResult, *, device_uuid: str | None = None,
+) -> MinerUImageUploadResult:
     inspection = inspect_image_assets_from_task_result(task_result)
-    return upload_inspected_image_assets_to_oss(inspection)
+    return upload_inspected_image_assets_to_oss(inspection, device_uuid=device_uuid)
 
 
-def upload_inspected_image_assets_to_oss(inspection: MinerUImageInspectionResult) -> MinerUImageUploadResult:
+def upload_inspected_image_assets_to_oss(
+    inspection: MinerUImageInspectionResult, *, device_uuid: str | None = None,
+) -> MinerUImageUploadResult:
     if not inspection.image_assets:
         raise MinerUParseError("No image assets found in MinerU result package")
 
@@ -317,7 +324,9 @@ def upload_inspected_image_assets_to_oss(inspection: MinerUImageInspectionResult
                     tmp_file.write(raw_bytes)
 
                 try:
-                    public_url = upload_file(tmp_path, _build_image_object_key(asset.relative_path))
+                    public_url = upload_file(
+                        tmp_path, _build_image_object_key(asset.relative_path, device_uuid=device_uuid),
+                    )
                 finally:
                     tmp_path.unlink(missing_ok=True)
 

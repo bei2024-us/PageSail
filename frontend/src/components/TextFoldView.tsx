@@ -65,6 +65,7 @@ type TextFoldViewProps = {
   documentPurpose?: 'study' | 'record' | null;
   isDarkMode: boolean;
   onJumpToAnchor: (anchorId: string | null | undefined) => void;
+  allowRemoteFetch?: boolean;
 };
 
 export const TextFoldView: React.FC<TextFoldViewProps> = ({
@@ -75,6 +76,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
   documentPurpose,
   isDarkMode,
   onJumpToAnchor,
+  allowRemoteFetch = true,
 }) => {
   const [guide, setGuide] = useState<StudyGuideItem | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -91,7 +93,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
       setGenerating(false);
       requestSeqRef.current += 1;
     }
-    if (!docId || guide?.doc_id === docId) {
+    if (!allowRemoteFetch || !docId || guide?.doc_id === docId) {
       return;
     }
     const seq = ++requestSeqRef.current;
@@ -104,7 +106,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
       .catch(() => {
         // 404 simply means no persisted guide yet — fall back smoothly to local map.
       });
-  }, [docId, guide?.doc_id]);
+  }, [docId, guide?.doc_id, allowRemoteFetch]);
 
   const localMap = useMemo(() => buildLocalFallbackStudyMap(title, blocks), [title, blocks]);
   const l2Blocks = useMemo(

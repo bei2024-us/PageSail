@@ -329,6 +329,7 @@ test('P1-07/08/09 & P2-10: 批量同步保留 allowRagIndex、离线删除墓碑
 
   // 3) Sync flushes tombstone and clears it
   const sent: LearningMemoryCreatePayload[] = [];
+  const updatedIds: string[] = [];
   const batchRes = await syncPendingMemoriesToServer({
     terms: [],
     archivedDocIds: new Set(),
@@ -352,10 +353,47 @@ test('P1-07/08/09 & P2-10: 批量同步保留 allowRagIndex、离线删除墓碑
           updated_at: '2026-12-25T01:00:00Z',
         };
       },
+      updateMemoryFn: async (id, payload) => {
+        updatedIds.push(id);
+        assert.deepEqual(payload, { status: 'revoked', allow_rag_index: false });
+        return {
+          id, device_uuid: DEVICE_UUID, memory_type: 'confirmed_term', source_origin: 'user_note',
+          source_unarchived: true, source_provenance: {}, content: '', term_left: 'GQA',
+          term_right: '分组查询注意力', status: 'revoked', allow_rag_index: false,
+        };
+      },
     },
   });
   assert.equal(batchRes.tombstonesCleared, 1);
-  assert.equal(sent[0].status, 'revoked');
-  assert.equal(sent[0].allow_rag_index, false);
+  assert.deepEqual(updatedIds, ['rem-gqa']);
+  assert.equal(sent.length, 0, 'remote tombstone is revoked by exact remote id, never recreated');
   assert.equal(listTerminologyTombstones(DEVICE_UUID).length, 0);
+});
+
+test('failed remote revocation preserves tombstone and prevents later pull resurrection', async () => {
+  __resetTerminologyStoreForTests();
+  const term = upsertConfirmedTerm({ left: 'Remote', right: '远端词条' }, DEVICE_UUID)!;
+  setConfirmedTermSyncMeta(term.id, { remoteId: 'non-term-prefixed-remote-id' }, DEVICE_UUID);
+  deleteConfirmedTerm(term.id, DEVICE_UUID);
+  const failed = await syncPendingMemoriesToServer({
+    terms: [], archivedDocIds: new Set(), deviceUuid: DEVICE_UUID,
+    deps: {
+      createMemoryFn: async () => { throw new Error('must not create'); },
+      updateMemoryFn: async () => ({ id: 'non-term-prefixed-remote-id', device_uuid: DEVICE_UUID, memory_type: 'confirmed_term', source_origin: 'user_note', source_unarchived: true, source_provenance: {}, content: '', status: 'confirmed', allow_rag_index: true }),
+    },
+  });
+  assert.equal(failed.failed, 1);
+  assert.equal(listTerminologyTombstones(DEVICE_UUID).length, 1);
+  const transportFailure = await syncPendingMemoriesToServer({
+    terms: [], archivedDocIds: new Set(), deviceUuid: DEVICE_UUID,
+    deps: { updateMemoryFn: async () => { throw new Error('network disconnected'); } },
+  });
+  assert.equal(transportFailure.failed, 1);
+  assert.equal(listTerminologyTombstones(DEVICE_UUID).length, 1);
+  const pull = await pullConfirmedTermsFromServer({
+    deviceUuid: DEVICE_UUID,
+    deps: { listMemoriesFn: async () => [{ id: 'non-term-prefixed-remote-id', device_uuid: DEVICE_UUID, memory_type: 'confirmed_term', source_origin: 'user_note', source_unarchived: true, source_provenance: {}, content: '', term_left: 'Remote', term_right: '远端词条', status: 'confirmed', allow_rag_index: true }] },
+  });
+  assert.equal(pull.merged, 0);
+  assert.equal(listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID }).some((item) => item.left === 'Remote'), false);
 });

@@ -13,6 +13,7 @@ import pytest
 
 from app.api.v1 import memories as api, rag
 from app.services import reader_qa_service as qa, vectorizer_service as vectorizer
+from app.schemas.reader_qa import ReaderQaRequest
 from app.core.scoped_db import scoped_client
 from app.services import memory_rag_service as vectors, object_deletion_service as deletion
 from tests.test_source_original_and_dedup import DB, DEVICE, DOC, Query
@@ -209,7 +210,64 @@ def test_term_validation_and_index(env):
     (text, meta), = env.collection.rows.values()
     assert text == "术语对应：AI = 人工智能\n领域：ML" and meta["section_title"] == "AI = 人工智能"
     assert env.http.post(BASE, json={**NOTE, "source_origin": "ai_draft"}).status_code == 422
+    assert env.http.post(BASE, json={**NOTE, "source_origin": "original_doc"}).status_code == 422
     assert env.http.post(BASE, json={**NOTE, "content": "x" * 10001}).status_code == 422
+
+
+def test_revoked_handwritten_card_is_filtered_from_inline_cache_delta_and_reader_qa(env, monkeypatch):
+    card_id = str(uuid4())
+    env.db.tables["handwritten_index_cards"] = [{
+        "id": card_id,
+        "device_uuid": DEVICE,
+        "confirmed": True,
+        "allow_rag_index": True,
+    }]
+    env.collection.rows["handwritten"] = (
+        "reviewed handwritten card",
+        {
+            "device_uuid": DEVICE,
+            "doc_id": DOC,
+            "card_id": card_id,
+            "content_type": "handwritten_index_card",
+            "source_origin": "ai_verified_note",
+            "rag_status": "ready",
+            "section_title": "Card",
+        },
+    )
+    monkeypatch.setattr(rag, "get_supabase_client", lambda: env.db)
+    monkeypatch.setattr(qa, "get_supabase_client", lambda: env.db)
+    query = {"current_text": "reviewed", "top_k": 3}
+    first = env.http.post(INLINE, json=query).json()
+    assert [hit["chunk_id"] for hit in first["hits"]] == ["handwritten"]
+    assert env.http.post(INLINE, json=query).json()["trace"]["cache_hit"]
+
+    env.db.tables["handwritten_index_cards"][0].update(confirmed=False, allow_rag_index=False)
+    assert env.http.post(INLINE, json=query).json()["hits"] == []
+    assert env.http.post(DELTA, json={}).json()["chunks"] == []
+
+    payload = ReaderQaRequest(
+        question="这张卡写了什么？",
+        current_doc_id=DOC,
+        current_paragraph_id="p1",
+        current_paragraph_text="当前段落",
+        rag_hits=[{
+            "doc_id": DOC,
+            "content": "客户端伪造内容",
+            "chunk_id": "handwritten",
+            "rag_hit_source": "cloud",
+        }],
+    )
+    context = qa.build_reader_qa_context(client=env.db, device_uuid=DEVICE, payload=payload)
+    assert not context.used_rag
+    assert "reviewed handwritten card" not in context.user_prompt
+    assert qa._retrieve_scoped_qa_candidates(
+        device_uuid=DEVICE,
+        question="reviewed",
+        paragraph_text="reviewed",
+        allowed_doc_ids=None,
+        existing_chunk_ids=set(),
+        limit=10,
+    ) == []
 
 
 @pytest.mark.parametrize("stage", ["embed", "upsert"])

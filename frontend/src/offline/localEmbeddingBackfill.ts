@@ -111,7 +111,7 @@ export const backfillLocalEmbeddings = async (
     throwIfAborted(options?.signal);
     batchIndex += 1;
     const batch = pending.slice(start, start + batchSize);
-    const vectors = await encode(batch.map(chunkEmbeddingText));
+    const vectors = await encode(batch.map(chunkEmbeddingText), { allowRemoteDownload: false });
     throwIfAborted(options?.signal);
     const updates = batch
       .map((chunk, index) => ({ chunk, embedding: vectors[index] }))

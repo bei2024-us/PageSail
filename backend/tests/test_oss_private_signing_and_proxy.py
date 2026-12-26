@@ -84,9 +84,9 @@ def test_document_images(client, bucket, monkeypatch):
     response = client.get('/api/v1/documents/' + OWNER)
     assert response.status_code == 200
     data = response.json()
-    assert data['raw_content'] == f'![a]({IMAGE}?signed) ![b]({inline}?signed) {IMAGE}?signed。下一句'
+    assert data['raw_content'] == f'![a]({IMAGE}?signed) ![b]({inline}) {IMAGE}?signed。下一句'
     assert data['image_assets'][0]['image_url'] == IMAGE + '?signed'
-    assert data['raw_content_length'] == len(raw) and bucket.sign_url.call_count == 2
+    assert data['raw_content_length'] == len(raw) and bucket.sign_url.call_count == 1
     truncated = raw + f' ![cut]({IMAGE[:-3]}'
     preview = docs._with_document_content_meta({
         'content_preview': truncated, 'raw_content_length': len(truncated) + 4, 'image_assets': row['image_assets'],
@@ -116,8 +116,23 @@ def test_complete_list_voice_note(bucket, field):
 def test_complete_list_image(bucket):
     raw = f'![a]({IMAGE})'
     result = docs._with_document_content_meta({'content_preview': raw, 'raw_content_length': len(raw)}, preview=True)
-    assert result['raw_content'] == f'![a]({IMAGE}?signed)'
+    assert result['raw_content'] == raw
     assert result['content_preview'] == raw
+
+
+def test_image_signing_rejects_cross_device_scoped_key(bucket):
+    other = '22222222-2222-2222-2222-222222222222'
+    url = BASE + f'mineru-images/{other}/page.png'
+    assert oss.sign_owned_document_image_url(url, device_uuid=OWNER) == url
+    bucket.sign_url.assert_not_called()
+
+
+def test_image_signing_accepts_declared_legacy_and_same_device_keys(bucket):
+    legacy = BASE + 'mineru-images/legacy.jpg'
+    owned = BASE + f'mineru-images/{OWNER}/owned.jpg'
+    allowed = {oss.extract_object_key_from_public_url(legacy, allowed_prefix='mineru-images/')}
+    assert oss.sign_owned_document_image_url(legacy, device_uuid=OWNER, allowed_keys=allowed) == legacy + '?signed'
+    assert oss.sign_owned_document_image_url(owned, device_uuid=OWNER, allowed_keys=set()) == owned + '?signed'
 
 
 @pytest.mark.parametrize('kind,label', [('voice_note', '原始语音：'), (None, '原始语音：'), ('voice_note', '')])

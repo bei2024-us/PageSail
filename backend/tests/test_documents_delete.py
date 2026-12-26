@@ -117,6 +117,17 @@ class _FakeSupabaseClient:
         return _TableQuery(self.tables[name])
 
 
+class _FailingChildTableClient(_FakeSupabaseClient):
+    def __init__(self, failing_table):
+        super().__init__()
+        self.failing_table = failing_table
+
+    def table(self, name):
+        if name == self.failing_table:
+            raise RuntimeError("database unavailable")
+        return super().table(name)
+
+
 class _FakeCollection:
     def __init__(self):
         self.deleted_ids = []
@@ -228,6 +239,40 @@ class DocumentDeleteTest(unittest.TestCase):
         self.assertEqual(mock_enqueue_deletion.call_args.kwargs["allowed_prefix"], f"podcasts/{_DEVICE}/")
         self.assertFalse(any(row["id"] == _DOC_ID for row in fake_db.tables["documents"]))
         self.assertFalse(any(row["id"] == "pod-1" for row in fake_db.tables["document_podcasts"]))
+
+    @patch.object(documents_api, "get_or_create_collection")
+    @patch.object(documents_api, "get_supabase_client")
+    def test_child_table_failure_keeps_tombstone_and_document_row(
+        self, mock_get_supabase_client, mock_get_collection,
+    ):
+        fake_db = _FailingChildTableClient("document_study_guides")
+        mock_get_supabase_client.return_value = fake_db
+        mock_get_collection.return_value = _FakeCollection()
+
+        response = self.client.delete(f"/api/v1/documents/{_DOC_ID}")
+
+        self.assertEqual(response.status_code, 503)
+        row = next(row for row in fake_db.tables["documents"] if row["id"] == _DOC_ID)
+        self.assertEqual(row["parse_status"], "deleting")
+
+    @patch.object(documents_api, "enqueue_pending_object_deletion_from_key", return_value=False)
+    @patch.object(documents_api, "delete_file_by_object_key", side_effect=RuntimeError("oss down"))
+    @patch.object(documents_api, "get_or_create_collection")
+    @patch.object(documents_api, "get_supabase_client")
+    def test_uncompensated_original_delete_keeps_document_row(
+        self, mock_get_supabase_client, mock_get_collection, _mock_delete, _mock_enqueue,
+    ):
+        fake_db = _FakeSupabaseClient()
+        fake_db.tables["documents"][0]["source_object_key"] = f"sources/{_DEVICE}/{_DOC_ID}.pdf"
+        mock_get_supabase_client.return_value = fake_db
+        mock_get_collection.return_value = _FakeCollection()
+
+        response = self.client.delete(f"/api/v1/documents/{_DOC_ID}")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertTrue(any(row["id"] == _DOC_ID for row in fake_db.tables["documents"]))
+        row = next(row for row in fake_db.tables["documents"] if row["id"] == _DOC_ID)
+        self.assertEqual(row["parse_status"], "deleting")
 
     @patch.object(documents_api, "get_or_create_collection")
     @patch.object(documents_api, "get_supabase_client")

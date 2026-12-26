@@ -11,6 +11,7 @@ from typing import Annotated
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 import uuid as uuid_lib
+from weakref import WeakValueDictionary
 
 import anyio
 import httpx
@@ -89,8 +90,8 @@ from app.services.prompt_safety import sanitize_untrusted_audio_text
 from app.services.tts_service import synthesize_measured_podcast, synthesize_podcast_to_oss
 from app.utils.oss_client import (
     delete_file_by_object_key, delete_file_by_public_url, is_oss_configured,
-    is_valid_source_object_key_for_device, playback_url, sign_owned_document_image_url,
-    sign_source_url, upload_file, upload_source_original,
+    extract_object_key_from_public_url, is_valid_source_object_key_for_device, playback_url,
+    sign_owned_document_image_url, sign_source_url, upload_file, upload_source_original,
 )
 from app.services.parser_provider import ParsedBlockAnchor, parse_with_provider
 from app.services.indexability_gate_service import detect_scanned_pdf, evaluate_indexability, should_skip_vectorization
@@ -129,6 +130,19 @@ _DOCUMENT_PARSE_ERROR_STALE = "DOCUMENT_PARSE_STALE"
 _DOCUMENT_PARSE_STALE_MESSAGE = "解析任务已中断（服务可能已重启），请重新上传"
 _DOCUMENT_VECTORIZE_MAX_ATTEMPTS = 2
 _UPLOAD_TASKS_LOCK = threading.Lock()
+_BACKGROUND_ENQUEUE_LOCKS = WeakValueDictionary()
+_BACKGROUND_ENQUEUE_LOCKS_GUARD = threading.Lock()
+
+
+def _get_background_enqueue_lock(device_uuid: str, job_type: str, resource_id: str) -> threading.Lock:
+    key = (device_uuid, job_type, resource_id)
+    with _BACKGROUND_ENQUEUE_LOCKS_GUARD:
+        lock = _BACKGROUND_ENQUEUE_LOCKS.get(key)
+        if lock is None:
+            lock = _BACKGROUND_ENQUEUE_LOCKS[key] = threading.Lock()
+        return lock
+
+
 _UPLOAD_TASKS: dict[str, dict] = {}
 _DOCUMENT_LIST_DEFAULT_LIMIT = 50
 _DOCUMENT_LIST_MAX_LIMIT = 100
@@ -431,17 +445,29 @@ _DOCUMENT_URL = re.compile(
 def _sign_document_media(data: dict, *, preview: bool, device_uuid: str | None) -> None:
     # Reuse the same signature in the asset list and every occurrence in Markdown.
     images: dict[str, str] = {}
+    allowed_keys: set[str] = set()
+
+    assets = data.get("image_assets")
+    if isinstance(assets, list):
+        for asset in assets:
+            if isinstance(asset, dict) and asset.get("image_url"):
+                key = extract_object_key_from_public_url(
+                    str(asset["image_url"]), allowed_prefix="mineru-images/",
+                )
+                if key:
+                    allowed_keys.add(key)
 
     def image_url(url: str) -> str:
         if url not in images:
             try:
-                images[url] = sign_owned_document_image_url(url)
+                images[url] = sign_owned_document_image_url(
+                    url, device_uuid=device_uuid, allowed_keys=allowed_keys,
+                )
             except Exception:
                 logger.warning("Could not sign document image")
                 images[url] = url
         return images[url]
 
-    assets = data.get("image_assets")
     if isinstance(assets, list):
         data["image_assets"] = [dict(asset) if isinstance(asset, dict) else asset for asset in assets]
         for asset in data["image_assets"]:
@@ -821,12 +847,29 @@ def _delete_original(*, client, device_uuid: str, doc_id: str, object_key: str) 
     except Exception as exc:
         logger.warning("Original deletion failed: doc_id=%s", doc_id)
         try:
-            enqueue_pending_object_deletion_from_key(
+            enqueued = enqueue_pending_object_deletion_from_key(
                 client=client, device_uuid=device_uuid, object_key=object_key, allowed_prefix=prefix,
                 source_type="document_source", source_id=doc_id, last_error=exc,
             )
-        except Exception:
-            logger.exception("Failed to queue original deletion: doc_id=%s", doc_id)
+        except Exception as enqueue_exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to delete or queue the document source object",
+            ) from enqueue_exc
+        if not enqueued:
+            raise HTTPException(status_code=503, detail="Unable to queue the document source object deletion")
+
+
+def _is_optional_missing_table_error(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "").upper()
+    text = str(exc).lower()
+    return (
+        code == "PGRST205"
+        or "does not exist" in text
+        or "relation" in text and "missing" in text
+        or "undefined table" in text
+        or isinstance(exc, KeyError)
+    )
 
 
 def _delete_document_source_objects(*, client, device_uuid: str, document: dict) -> int:
@@ -1574,7 +1617,9 @@ def _run_document_parse_task(
         image_assets_metadata: list[dict] = []
         if parsed.provider == "mineru" and parsed.raw_task_result is not None:
             try:
-                image_upload_result = upload_image_assets_from_task_result(parsed.raw_task_result)
+                image_upload_result = upload_image_assets_from_task_result(
+                    parsed.raw_task_result, device_uuid=device_uuid,
+                )
                 normalized_markdown = rewrite_markdown_image_urls(
                     normalized_markdown,
                     image_upload_result.uploaded_assets,
@@ -2590,27 +2635,34 @@ def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteRespo
             .eq("device_uuid", device_uuid)
             .execute()
         )
-        try:
-            client.table("handwritten_index_cards").delete().eq("doc_id", str(doc_id)).execute()
-        except Exception:
-            logger.warning("Could not clean up handwritten cards: doc_id=%s", doc_id)
-        try:
-            client.table("document_study_guides").delete().eq("doc_id", str(doc_id)).execute()
-        except Exception:
-            logger.warning("Could not clean up study guides: doc_id=%s", doc_id)
-        try:
-            client.table("document_translations").delete().eq("doc_id", str(doc_id)).execute()
-        except Exception:
-            logger.warning("Could not clean up document translations: doc_id=%s", doc_id)
+        for table_name in ("handwritten_index_cards", "document_study_guides", "document_translations"):
+            try:
+                client.table(table_name).delete().eq("doc_id", str(doc_id)).execute()
+            except Exception as exc:
+                if _is_optional_missing_table_error(exc):
+                    logger.info("Optional table unavailable during document deletion: table=%s", table_name)
+                    continue
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Unable to clean up {table_name}; document deletion can be retried",
+                ) from exc
         try:
             client.table("learning_memories").update({
                 "source_doc_id": None, "source_unarchived": True,
                 "allow_rag_index": False, "updated_at": _utc_now_iso(),
             }).eq("source_doc_id", str(doc_id)).execute()
-        except Exception:
-            logger.warning("Could not detach learning memories: doc_id=%s", doc_id)
+        except Exception as exc:
+            if _is_optional_missing_table_error(exc):
+                logger.info("Optional table unavailable during memory detach")
+            else:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Unable to detach learning memories; document deletion can be retried",
+                ) from exc
         deleted_vector_count = _delete_document_vectors(device_uuid=device_uuid, doc_id=str(doc_id))
         _delete_document_source_objects(client=client, device_uuid=device_uuid, document=existing.data[0])
+        if object_key := existing.data[0].get("source_object_key"):
+            _delete_original(client=client, device_uuid=device_uuid, doc_id=str(doc_id), object_key=object_key)
         podcast_rows_result = (
             client.table("document_podcasts")
             .select("id, audio_url")
@@ -2651,8 +2703,6 @@ def _delete_document_sync(doc_id: UUID, device_uuid: str) -> DocumentDeleteRespo
             .eq("device_uuid", device_uuid)
             .execute()
         )
-        if object_key := existing.data[0].get("source_object_key"):
-            _delete_original(client=client, device_uuid=device_uuid, doc_id=str(doc_id), object_key=object_key)
         with _UPLOAD_TASKS_LOCK:
             for task_id in [
                 task_id
@@ -3309,16 +3359,22 @@ def _revectorize_document_sync(
                 raise HTTPException(503, "Unable to persist indexability override for queued revectorization")
         response_fields = {"doc_id": doc_id, "indexability_level": level, "indexability_override": overridden}
         if enqueue:
-            existing = (
-                client.table(BACKGROUND_JOBS_TABLE).select("id")
-                .eq("device_uuid", device_uuid).eq("job_type", "document_vectorize")
-                .eq("resource_id", str(doc_id)).in_("status", ["pending", "processing"])
-                .limit(1).execute().data
-            )
-            job_id = existing[0]["id"] if existing else create_background_job(
-                client=client, device_uuid=device_uuid, job_type="document_vectorize",
-                resource_id=str(doc_id), metadata={"doc_id": str(doc_id), "source": "revectorize"},
-            )
+            job_type = "document_vectorize"
+            resource_id = str(doc_id)
+            # Multi-process deployments should also add a PostgreSQL partial
+            # unique index on (device_uuid, job_type, resource_id) WHERE status IN
+            # ('pending', 'processing'); this lock only closes the in-process race.
+            with _get_background_enqueue_lock(device_uuid, job_type, resource_id):
+                existing = (
+                    client.table(BACKGROUND_JOBS_TABLE).select("id")
+                    .eq("device_uuid", device_uuid).eq("job_type", job_type)
+                    .eq("resource_id", resource_id).in_("status", ["pending", "processing"])
+                    .limit(1).execute().data
+                )
+                job_id = existing[0]["id"] if existing else create_background_job(
+                    client=client, device_uuid=device_uuid, job_type=job_type,
+                    resource_id=resource_id, metadata={"doc_id": resource_id, "source": "revectorize"},
+                )
             if not job_id:
                 raise HTTPException(status_code=503, detail="Unable to queue vectorization")
             return DocumentRevectorizeResponse(**response_fields, rag_status="pending", job_id=str(job_id))

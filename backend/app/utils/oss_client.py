@@ -102,12 +102,33 @@ def _bucket() -> oss2.Bucket:
     return oss2.Bucket(auth, _normalized_endpoint(), settings.oss_bucket)
 
 
-def sign_owned_document_image_url(url: str, *, expires_sec: int = 900) -> str:
+def sign_owned_document_image_url(
+    url: str,
+    *,
+    device_uuid: str | None = None,
+    allowed_keys: set[str] | frozenset[str] | None = None,
+    expires_sec: int = 900,
+) -> str:
     if not url or not is_oss_configured():
         return url
     key = extract_object_key_from_public_url(url, allowed_prefix="mineru-images/")
     if not key or ".." in key or not re.fullmatch(r"mineru-images/[A-Za-z0-9._/-]+", key):
         return url
+    scoped_match = re.fullmatch(
+        r"mineru-images/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+        r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/(.+)",
+        key,
+    )
+    if scoped_match:
+        owner = scoped_match.group(1).lower()
+        if not device_uuid or str(device_uuid).lower() != owner:
+            return url
+    elif allowed_keys is not None and key not in allowed_keys:
+        return url
+    if allowed_keys is not None and key not in allowed_keys:
+        owner_key = f"mineru-images/{device_uuid}/" if device_uuid else ""
+        if not owner_key or not key.startswith(owner_key):
+            return url
     return _bucket().sign_url("GET", key, max(60, min(int(expires_sec), 3600)), slash_safe=True)
 
 
