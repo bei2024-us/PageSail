@@ -21,6 +21,7 @@ export type LocalPdfViewerProps = {
   fileName?: string;
   initialPage?: number;
   targetPage?: number | null;
+  targetPageTrigger?: number;
   dark?: boolean;
   className?: string;
   onPageChange?: (pageNumber: number, pageCount: number) => void;
@@ -34,6 +35,7 @@ export function LocalPdfViewer({
   fileName,
   initialPage = 1,
   targetPage = null,
+  targetPageTrigger = 0,
   dark = false,
   className = '',
   onPageChange,
@@ -176,13 +178,11 @@ export function LocalPdfViewer({
   useEffect(() => {
     if (!targetPage || pageCount <= 0) return;
     const clamped = clampPdfPage(targetPage, pageCount);
-    if (clamped !== currentPage) {
-      setCurrentPage(clamped);
-      setPageInput(String(clamped));
-      sessionRef.current?.goToPage(clamped);
-      onPageChangeRef.current?.(clamped, pageCount);
-    }
-  }, [targetPage, pageCount]);
+    setCurrentPage(clamped);
+    setPageInput(String(clamped));
+    sessionRef.current?.goToPage(clamped);
+    onPageChangeRef.current?.(clamped, pageCount);
+  }, [targetPage, targetPageTrigger, pageCount]);
 
   useEffect(() => {
     const session = sessionRef.current;

@@ -5,6 +5,7 @@ import {
   BookOpen,
   Cloud,
   Languages,
+  ListChecks,
   Search,
   ShieldCheck,
   StickyNote,
@@ -23,7 +24,16 @@ import {
   type UnifiedSearchHit,
 } from '../lib/libraryLookup';
 import { buildTempViewLookupOptions, type QuickLookupPayload } from '../lib/tempReadingBridge';
-import { buildQuickLookupExcerptInput } from '../lib/ephemeralPageHelper';
+import {
+  CHECKLIST_DATE_STATUS_META,
+  buildChecklistExcerptInput,
+  buildQuickLookupExcerptInput,
+} from '../lib/ephemeralPageHelper';
+import {
+  processEphemeralPages,
+  type EphemeralPageChecklistItem,
+  type EphemeralPageResponse,
+} from '../api/ephemeralPage';
 import { addReaderAnnotation } from '../offline/readerAnnotations';
 import {
   TARGET_LANG_OPTIONS,
@@ -75,6 +85,7 @@ export default function QuickLookupSheet({
   const searchSeqRef = useRef(0);
   const cloudAbortRef = useRef<AbortController | null>(null);
   const translateAbortRef = useRef<AbortController | null>(null);
+  const checklistAbortRef = useRef<AbortController | null>(null);
 
   const [query, setQuery] = useState(payload.text.trim());
   const queryRef = useRef(query);
@@ -101,6 +112,11 @@ export default function QuickLookupSheet({
   const [cloudDisclosureOpen, setCloudDisclosureOpen] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudError, setCloudError] = useState('');
+
+  const [checklistDisclosureOpen, setChecklistDisclosureOpen] = useState(false);
+  const [checklistBusy, setChecklistBusy] = useState(false);
+  const [checklistResult, setChecklistResult] = useState<EphemeralPageResponse | null>(null);
+  const [checklistError, setChecklistError] = useState('');
 
   const byokConfig = useMemo(() => loadByokConfig(undefined, device), [device]);
   const destinationLabel = useMemo(() => {
@@ -130,6 +146,7 @@ export default function QuickLookupSheet({
     () => () => {
       cloudAbortRef.current?.abort();
       translateAbortRef.current?.abort();
+      checklistAbortRef.current?.abort();
     },
     [],
   );
@@ -186,6 +203,9 @@ export default function QuickLookupSheet({
     setCloudError('');
     setTranslateDisclosureOpen(false);
     setCloudDisclosureOpen(false);
+    setChecklistDisclosureOpen(false);
+    setChecklistResult(null);
+    setChecklistError('');
     setNotice('');
     void runLocalSearchRef.current(trimmed);
   }, [payload]);
@@ -203,11 +223,15 @@ export default function QuickLookupSheet({
     setActiveHit(null);
     setTranslateDisclosureOpen(false);
     setCloudDisclosureOpen(false);
+    setChecklistDisclosureOpen(false);
     setTranslatedResult(null);
+    setChecklistResult(null);
     setTranslateError('');
     setCloudError('');
+    setChecklistError('');
     translateAbortRef.current?.abort();
     cloudAbortRef.current?.abort();
+    checklistAbortRef.current?.abort();
   };
 
   const handleSaveExcerpt = () => {
@@ -288,6 +312,50 @@ export default function QuickLookupSheet({
       if (!controller.signal.aborted) {
         setCloudBusy(false);
       }
+    }
+  };
+
+  const handleConfirmChecklist = async () => {
+    const trimmed = query.trim();
+    if (!trimmed || checklistBusy) return;
+    checklistAbortRef.current?.abort();
+    const controller = new AbortController();
+    checklistAbortRef.current = controller;
+    setChecklistBusy(true);
+    setChecklistError('');
+    try {
+      const res = await processEphemeralPages(
+        {
+          mode: 'checklist',
+          pages: [{ page_number: 1, text: trimmed.slice(0, 8000) }],
+          file_name: payload.sourceLabel || '外部划词通知',
+        },
+        { userConfirmedDisclosure: true, signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setChecklistResult(res);
+      setChecklistDisclosureOpen(false);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setChecklistError(err instanceof Error ? err.message : '行动清单提取失败，请稍后重试。');
+    } finally {
+      if (!controller.signal.aborted) {
+        setChecklistBusy(false);
+      }
+    }
+  };
+
+  const handleSaveChecklistExcerpt = (item: EphemeralPageChecklistItem) => {
+    const saved = addReaderAnnotation(
+      buildChecklistExcerptInput(item, {
+        fileName: payload.sourceLabel || '外部划词通知',
+        coverageLabel: '外部划词通知',
+      }),
+    );
+    if (saved) {
+      setNotice(`已保存任务「${item.task}」（原件未保存），可在书架搜索找回。`);
+    } else {
+      setNotice('未能保存任务，请检查本机存储空间。');
     }
   };
 
@@ -472,6 +540,101 @@ export default function QuickLookupSheet({
             </div>
           )}
 
+          {checklistDisclosureOpen && (
+            <div
+              data-testid="quick-lookup-checklist-disclosure"
+              className="space-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] leading-5"
+            >
+              <p className="font-semibold text-amber-800 dark:text-amber-200">
+                提取行动清单确认（确认前不会发送任何内容）
+              </p>
+              <p className="opacity-90">目标服务：{destinationLabel}</p>
+              <p className="line-clamp-3 break-words rounded bg-black/5 px-2 py-1 opacity-85 dark:bg-white/5">
+                将仅发送：{query.trim().slice(0, 8000)}
+              </p>
+              <p className="opacity-80">仅在内存中提取任务与截止时间提醒，不自动保存、不写库、不建向量索引。</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={checklistBusy || !query.trim()}
+                  onClick={() => void handleConfirmChecklist()}
+                  className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                >
+                  {checklistBusy ? '提取中…' : '确认发送并提取'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChecklistDisclosureOpen(false)}
+                  className="rounded-md border border-current/20 px-2 py-1"
+                >
+                  取消
+                </button>
+              </div>
+              {checklistError && (
+                <p role="alert" className="text-red-700 dark:text-red-300">
+                  {checklistError}
+                </p>
+              )}
+            </div>
+          )}
+
+          {checklistResult && (
+            <div
+              data-testid="quick-lookup-checklist-result"
+              className="space-y-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-[11px] leading-5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-cyan-800 dark:text-cyan-200">
+                  行动清单 · 仅内存（未落库，请人工核对）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setChecklistResult(null)}
+                  className="opacity-70 hover:opacity-100"
+                >
+                  清除
+                </button>
+              </div>
+              <MathRichText text={checklistResult.content} compact />
+              {(checklistResult.checklist_items ?? []).map((item, idx) => {
+                const statusMeta =
+                  CHECKLIST_DATE_STATUS_META[item.due_date_status] ??
+                  CHECKLIST_DATE_STATUS_META.unspecified;
+                return (
+                  <div
+                    key={`${item.task}-${idx}`}
+                    className="space-y-1 rounded-lg bg-white/80 p-2.5 dark:bg-black/25"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold">{item.task}</span>
+                      <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}>
+                        {statusMeta.label}
+                      </span>
+                    </div>
+                    <p>截止时间：{item.due_date || '原文未写明'}</p>
+                    {item.due_date_note && (
+                      <p className="text-amber-800 dark:text-amber-200">歧义提示：{item.due_date_note}</p>
+                    )}
+                    <p>格式要求：{item.format_requirement || '原文未写明'}</p>
+                    <p>提交方式：{item.submission_method || '原文未写明'}</p>
+                    {item.quote && (
+                      <p className="border-l-2 border-current/20 pl-2 opacity-75">“{item.quote}”</p>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleSaveChecklistExcerpt(item)}
+                        className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                      >
+                        确认存为摘录
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {cloudDisclosureOpen && (
             <div
               data-testid="quick-lookup-cloud-disclosure"
@@ -600,7 +763,7 @@ export default function QuickLookupSheet({
               </button>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
             <button
               type="button"
               disabled={!query.trim()}
@@ -615,6 +778,7 @@ export default function QuickLookupSheet({
               disabled={!query.trim()}
               onClick={() => {
                 setCloudDisclosureOpen(false);
+                setChecklistDisclosureOpen(false);
                 setTranslateDisclosureOpen((prev) => !prev);
                 setTranslateError('');
               }}
@@ -625,9 +789,25 @@ export default function QuickLookupSheet({
             </button>
             <button
               type="button"
+              data-testid="quick-lookup-checklist-btn"
+              disabled={!query.trim()}
+              onClick={() => {
+                setCloudDisclosureOpen(false);
+                setTranslateDisclosureOpen(false);
+                setChecklistDisclosureOpen((prev) => !prev);
+                setChecklistError('');
+              }}
+              className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-current/20 px-2 font-medium hover:bg-slate-500/10 disabled:opacity-40"
+            >
+              <ListChecks size={14} />
+              <span>提取清单</span>
+            </button>
+            <button
+              type="button"
               disabled={!query.trim()}
               onClick={() => {
                 setTranslateDisclosureOpen(false);
+                setChecklistDisclosureOpen(false);
                 setCloudDisclosureOpen((prev) => !prev);
                 setCloudError('');
               }}
@@ -640,7 +820,7 @@ export default function QuickLookupSheet({
               type="button"
               disabled={!query.trim()}
               onClick={() => onSaveAsLibraryNote(query.trim())}
-              className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-current/20 px-2 font-medium hover:bg-slate-500/10 disabled:opacity-40"
+              className="col-span-2 flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-current/20 px-2 font-medium hover:bg-slate-500/10 disabled:opacity-40 sm:col-span-1"
             >
               <StickyNote size={14} />
               <span>存为笔记</span>

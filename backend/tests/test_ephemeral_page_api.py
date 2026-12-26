@@ -78,6 +78,7 @@ def test_summary(client, upstream, numbers, label):
     assert res.status_code == 200
     data = res.json()
     assert data["mode"] == "summary" and data["content"] == "模型输出"
+    assert data["checklist_items"] == []
     assert data["page_numbers"] == sorted(numbers) and data["coverage_label"] == label
     assert data["persisted"] is False and data["target_lang"] is None and data["terminology_items"] == []
     kwargs = check_generation(upstream, 1600, 0.2)
@@ -97,6 +98,7 @@ def test_terminology(client, upstream, fenced):
     assert res.status_code == 200 and SECRET not in res.text
     data = res.json()
     assert data["target_lang"] is None and data["content"] == "summary [REDACTED]"
+    assert data["checklist_items"] == []
     assert [i["source_page"] for i in data["terminology_items"]] == [2, 2, 4, 2, 2]
     assert data["terminology_items"][0] == {
         "term": "term [REDACTED]", "explanation": "ex [REDACTED]", "quote": "[REDACTED]", "source_page": 2,
@@ -124,12 +126,106 @@ def test_terminology_fallback(client, upstream, raw):
     assert res.json()["content"] == raw.strip().replace(SECRET, "[REDACTED]")
 
 
+@pytest.mark.parametrize("fenced", [True, False])
+def test_checklist(client, upstream, fenced):
+    explicit = {
+        "task": "提交报告", "due_date": "2027-01-08", "due_date_status": "explicit",
+        "due_date_note": None, "format_requirement": "PDF", "submission_method": "课程平台",
+        "source_page": 4, "quote": "2027-01-08 前在课程平台提交报告（PDF）",
+    }
+    ambiguous = {
+        "task": "展示成果", "due_date": "下周五", "due_date_status": "ambiguous",
+        "due_date_note": "缺少本周的参考日期", "format_requirement": None,
+        "submission_method": None, "source_page": 2, "quote": "下周五展示成果",
+    }
+    pages = [page(4, explicit["quote"]), page(2, ambiguous["quote"])]
+    raw = json.dumps({"summary": " 两项作业 ", "items": [explicit, ambiguous]})
+    upstream.return_value = f"```json\n{raw}\n```" if fenced else raw
+    res = client.post(URL, headers=HEADERS, json={"mode": "checklist", "pages": pages})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["mode"] == "checklist" and data["content"] == "两项作业"
+    assert data["target_lang"] is None and data["terminology_items"] == []
+    assert data["persisted"] is False and data["page_numbers"] == [2, 4]
+    assert data["checklist_items"] == [explicit, ambiguous]
+    kwargs = check_generation(upstream, 1800, 0.1)
+    assert json.loads(kwargs["user_prompt"]) == {"pages": pages[::-1]}
+    assert "ambiguous" in kwargs["system_prompt"] and "due_date_note" in kwargs["system_prompt"]
+
+
+def test_checklist_missing_dates_and_bullets(client, upstream):
+    upstream.return_value = json.dumps({"summary": " ", "items": [
+        None, {}, {"task": "  "}, {"task": 42},
+        {"task": " 预习 ", "due_date": None, "due_date_status": "unspecified"},
+        {"task": "复习", "due_date": " \t", "due_date_status": "explicit", "quote": " ",
+         "due_date_note": "", "format_requirement": "\n", "submission_method": " "},
+        {"task": "答辩", "due_date": "本月底", "due_date_status": "ambiguous"},
+        {"task": "读论文", "due_date": None, "due_date_status": "ambiguous", "due_date_note": "相对时间下周五"},
+    ]})
+    res = client.post(URL, headers=HEADERS, json={**PAYLOAD, "mode": "checklist"})
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data["checklist_items"]) == 4
+    for item, task in zip(data["checklist_items"][:2], ["预习", "复习"]):
+        assert item == {
+            "task": task, "due_date": None, "due_date_status": "unspecified", "due_date_note": None,
+            "format_requirement": None, "submission_method": None, "source_page": 2, "quote": None,
+        }
+    assert data["checklist_items"][3]["due_date"] is None
+    assert data["checklist_items"][3]["due_date_status"] == "ambiguous"
+    assert data["checklist_items"][3]["due_date_note"] == "相对时间下周五"
+    assert data["content"].splitlines() == [
+        "- 预习（截止：【未指定】）", "- 复习（截止：【未指定】）", "- 答辩（截止：本月底【待确认】）",
+        "- 读论文（截止：【待确认】）",
+    ]
+
+
+def test_checklist_invalid_status_and_pages(client, upstream):
+    item = {"task": "作业", "due_date": "周五"}
+    upstream.return_value = json.dumps({"items": [
+        {**item, "source_page": n, "due_date_status": "unknown"}
+        for n in (0, 5001, 3, True, False, 4.0, 4.5, "bad", "00004", "４", "4")
+    ] + [item, {**item, "due_date_status": []}]})
+    res = client.post(URL, headers=HEADERS, json={"mode": "checklist", "pages": [page(4), page(2)]})
+    assert res.status_code == 200
+    items = res.json()["checklist_items"]
+    assert [i["source_page"] for i in items] == [2] * 10 + [4, 2, 2]
+    assert all(i["due_date_status"] == "unspecified" and i["due_date"] == "周五" for i in items)
+
+
+def test_checklist_redacts_before_truncation(client, upstream):
+    limits = {"task": 300, "due_date": 120, "due_date_note": 200, "format_requirement": 200,
+              "submission_method": 200, "quote": 400}
+    # Each secret crosses the original cutoff; the replacement fits with two characters left.
+    item = {key: "甲" * (limit - 12) + SECRET + "乙乙乙" for key, limit in limits.items()}
+    upstream.return_value = json.dumps({"summary": " \ud800" + SECRET, "items": [item, {"task": "\udfff"}]})
+    res = client.post(URL, headers=HEADERS, json={**PAYLOAD, "mode": "checklist"})
+    assert res.status_code == 200 and SECRET not in res.text
+    data = res.json()
+    assert data["content"] == "?[REDACTED]"
+    assert data["checklist_items"][1]["task"] == "?"
+    for key, limit in limits.items():
+        assert data["checklist_items"][0][key] == "甲" * (limit - 12) + "[REDACTED]乙乙"
+
+
+@pytest.mark.parametrize("raw", [
+    " bad " + SECRET, "```json\n{\n```", "[]", '{"items":null}', '{"items":[]}',
+    '{"summary":"ignored","items":[null,{},{"task":" "},{"task":2}]}',
+])
+def test_checklist_fallback(client, upstream, raw):
+    upstream.return_value = raw
+    res = client.post(URL, headers=HEADERS, json={**PAYLOAD, "mode": "checklist"})
+    assert res.status_code == 200 and res.json()["checklist_items"] == []
+    assert res.json()["content"] == raw.strip().replace(SECRET, "[REDACTED]")
+
+
 @pytest.mark.parametrize("lang", ["zh-CN", "en", "ja"])
 def test_translate(client, upstream, lang):
     upstream.return_value = "译文 $x$ " + SECRET
     res = client.post(URL, headers=HEADERS, json={**PAYLOAD, "mode": "translate", "target_lang": lang})
     assert res.status_code == 200 and res.json()["target_lang"] == lang
     assert res.json()["content"] == "译文 $x$ [REDACTED]" and res.json()["terminology_items"] == []
+    assert res.json()["checklist_items"] == []
     kwargs = check_generation(upstream, 4096, 0.1)
     assert TARGET_LANG_NAMES[lang] in kwargs["system_prompt"]
 
@@ -194,7 +290,7 @@ def test_empty_response(client, upstream, raw):
     assert client.post(URL, headers=HEADERS, json=PAYLOAD).status_code == 502
 
 
-@pytest.mark.parametrize("mode", ["summary", "terminology", "translate"])
+@pytest.mark.parametrize("mode", ["summary", "terminology", "translate", "checklist"])
 def test_no_storage_or_sensitive_logs(client, upstream, monkeypatch, caplog, mode):
     forbidden = Mock(side_effect=AssertionError("unexpected storage access"))
     for module, name in (
@@ -205,6 +301,8 @@ def test_no_storage_or_sensitive_logs(client, upstream, monkeypatch, caplog, mod
         monkeypatch.setattr(module, name, forbidden)
     body, filename, result = "sensitive-page-marker", "private-file.pdf", "private-output-marker"
     upstream.return_value = result + SECRET
+    if mode == "checklist":
+        upstream.return_value = json.dumps({"items": [{"task": result + SECRET, "quote": body}]})
     caplog.set_level(logging.DEBUG)
     res = client.post(URL, headers={**HEADERS, "X-LLM-Model": "model-" + SECRET}, json={
         "mode": mode, "pages": [page(2, body)], "file_name": filename,

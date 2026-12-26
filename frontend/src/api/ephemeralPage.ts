@@ -5,7 +5,20 @@ import {
 } from '../lib/byokPreferences';
 import type { TargetLang } from './translations';
 
-export type EphemeralPageMode = 'summary' | 'terminology' | 'translate';
+export type EphemeralPageMode = 'summary' | 'terminology' | 'translate' | 'checklist';
+
+export type ChecklistDateStatus = 'explicit' | 'ambiguous' | 'unspecified';
+
+export type EphemeralPageChecklistItem = {
+  task: string;
+  due_date?: string | null;
+  due_date_status: ChecklistDateStatus;
+  due_date_note?: string | null;
+  format_requirement?: string | null;
+  submission_method?: string | null;
+  source_page: number;
+  quote?: string | null;
+};
 
 export type EphemeralPageInput = {
   page_number: number;
@@ -33,6 +46,7 @@ export type EphemeralPageResponse = {
   model_version: string;
   content: string;
   terminology_items: EphemeralPageTerminologyItem[];
+  checklist_items?: EphemeralPageChecklistItem[];
   target_lang?: TargetLang | null;
   persisted: false;
 };

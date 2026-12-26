@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CHECKLIST_DATE_STATUS_META,
   MAX_EPHEMERAL_TOTAL_CHARS,
+  buildChecklistExcerptInput,
   buildEphemeralPageExcerptInput,
   buildQuickLookupExcerptInput,
   collectSelectedPagesText,
@@ -105,4 +107,27 @@ test('独立摘录构造方法保留 sourceUnarchived 与出处元数据', () =>
     section: '第 2–3 页（共 2 页）',
     contentHash: 'sha256:abc',
   });
+});
+
+test('buildChecklistExcerptInput 清晰记录歧义日期与未写明字段且 note 非空', () => {
+  assert.equal(CHECKLIST_DATE_STATUS_META.ambiguous.label, '日期有歧义 · 请核对');
+  const excerpt = buildChecklistExcerptInput(
+    {
+      task: '提交实验报告',
+      due_date: '下周五课前',
+      due_date_status: 'ambiguous',
+      due_date_note: '原文仅写相对日期，未写明具体月日',
+      format_requirement: null,
+      submission_method: null,
+      source_page: 2,
+      quote: '请于下周五课前提交实验报告。',
+    },
+    { fileName: 'notice.pdf', contentHash: 'sha256:123', coverageLabel: '第 1–2 页（共 2 页）' },
+  );
+  assert.equal(excerpt.sourceUnarchived, true);
+  assert.equal(excerpt.paragraphIndex, 1);
+  assert.match(excerpt.note, /日期有歧义/);
+  assert.match(excerpt.note, /格式要求：原文未写明/);
+  assert.match(excerpt.note, /提交方式：原文未写明/);
+  assert.match(excerpt.note, /原文核对：请于下周五课前提交实验报告。/);
 });

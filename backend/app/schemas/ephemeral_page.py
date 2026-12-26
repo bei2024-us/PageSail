@@ -4,7 +4,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.translation import TargetLang
 
-EphemeralPageMode = Literal["summary", "terminology", "translate"]
+EphemeralPageMode = Literal["summary", "terminology", "translate", "checklist"]
+ChecklistDateStatus = Literal["explicit", "ambiguous", "unspecified"]
 MAX_EPHEMERAL_PAGES = 3
 MAX_EPHEMERAL_TOTAL_CHARS = 8000
 
@@ -45,6 +46,17 @@ class EphemeralPageTerminologyItem(BaseModel):
     quote: str | None = Field(default=None, max_length=400)
 
 
+class EphemeralPageChecklistItem(BaseModel):
+    task: str = Field(min_length=1, max_length=300)
+    due_date: str | None = Field(default=None, max_length=120)
+    due_date_status: ChecklistDateStatus = "unspecified"
+    due_date_note: str | None = Field(default=None, max_length=200)
+    format_requirement: str | None = Field(default=None, max_length=200)
+    submission_method: str | None = Field(default=None, max_length=200)
+    source_page: int = Field(ge=1, le=5000)
+    quote: str | None = Field(default=None, max_length=400)
+
+
 class EphemeralPageResponse(BaseModel):
     mode: EphemeralPageMode
     page_numbers: list[int]
@@ -52,5 +64,6 @@ class EphemeralPageResponse(BaseModel):
     model_version: str
     content: str
     terminology_items: list[EphemeralPageTerminologyItem] = Field(default_factory=list)
+    checklist_items: list[EphemeralPageChecklistItem] = Field(default_factory=list)
     target_lang: TargetLang | None = None
     persisted: Literal[False] = False
