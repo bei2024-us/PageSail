@@ -349,8 +349,7 @@ def claim_next_pending_jobs(
     counts: dict[str, int] = {}
     for row in active.execute().data or []:
         device = row["device_uuid"]
-        if row.get("resource_id"):
-            active_resources.add((device, row.get("job_type"), row["resource_id"]))
+        active_resources.add((device, row.get("job_type"), row.get("resource_id")))
         counts[device] = counts.get(device, 0) + 1
 
     pending = client.table(BACKGROUND_JOBS_TABLE).select("*").eq("status", "pending")
@@ -375,8 +374,7 @@ def claim_next_pending_jobs(
         updated = query.execute().data
         if updated:
             claimed.append(dict(updated[0]))
-            if row.get("resource_id"):
-                active_resources.add(key)
+            active_resources.add(key)
             counts[device] = counts.get(device, 0) + 1
             if len(claimed) >= limit:
                 break
@@ -385,13 +383,17 @@ def claim_next_pending_jobs(
 
 def heartbeat_background_job(
     *, client, job_id: str, worker_id: str, device_uuid: str, now: datetime | None = None,
+    attempt_count: int | None = None,
 ) -> bool:
     stamp = (now or datetime.now(timezone.utc)).isoformat()
-    result = (
+    query = (
         client.table(BACKGROUND_JOBS_TABLE).update({"heartbeat_at": stamp, "updated_at": stamp})
         .eq("id", job_id).eq("device_uuid", device_uuid).eq("worker_id", worker_id)
-        .eq("status", "processing").execute()
+        .eq("status", "processing")
     )
+    if attempt_count is not None:
+        query = query.eq("attempt_count", attempt_count)
+    result = query.execute()
     return bool(result.data)
 
 

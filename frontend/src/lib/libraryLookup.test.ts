@@ -956,6 +956,36 @@ test('runShelfSemanticSearch merges translation_literal with original semantic h
   assert.ok(docsById.has('doc-en-peft'));
 });
 
+test('runShelfSemanticSearch honors disclosed RAG-only search without translation endpoint', async () => {
+  let translationsCalled = 0;
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs, filing: baseFiling, query: '参数高效微调中文译名', mode: 'combined', tab: '全部',
+    scopeMode: 'all', allowCloud: true, allowCloudTranslationSearch: false, deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => false,
+      fetchCloudRag: async () => ({ hits: [], trace: { embedding_provider: 'qwen', embedding_model: 'e', collection_name: 'v', requested_top_k: 1, candidate_count: 0, returned_count: 0, rerank_enabled: false, rerank_applied: false, latency_ms: 1, scope_applied: true } }),
+      searchCloudTranslations: async () => { translationsCalled += 1; return { query: 'x', hits: [] }; },
+    },
+  });
+  assert.equal(translationsCalled, 0);
+  assert.equal(result.cloudQueried, true);
+});
+
+test('legacy scope response discards fulfilled cloud translation hits and cloud status', async () => {
+  const result = await runShelfSemanticSearch({
+    docs: baseDocs, filing: baseFiling, query: 'scope legacy term', mode: 'combined', tab: '全部',
+    scopeMode: 'folder', folderId: 'ml', allowCloud: true, deviceUuid: DEVICE_UUID,
+    deps: {
+      isLocalEmbeddingAvailable: () => false,
+      fetchCloudRag: async () => ({ hits: [], trace: { embedding_provider: 'qwen', embedding_model: 'e', collection_name: 'v', requested_top_k: 1, candidate_count: 0, returned_count: 0, rerank_enabled: false, rerank_applied: false, latency_ms: 1, scope_applied: false } }),
+      searchCloudTranslations: async () => ({ query: 'scope legacy term', hits: [{ doc_id: 'doc-en-peft', anchor_id: 'rvp-en-1', target_lang: 'zh-CN', model_version: 'm', translated_text: 'scope legacy term', matched_excerpt: 'scope legacy term' }] }),
+    },
+  });
+  assert.equal(result.legacyScopeUnsupported, true);
+  assert.equal(result.cloudQueried, false);
+  assert.ok(result.groups.every((group) => group.primaryHit.channel !== 'cloud' && group.additionalHits.every((hit) => hit.channel !== 'cloud')));
+});
+
 test('runShelfSemanticSearch invalidates cache when translationCacheVersion bumps', async () => {
   let version = 1;
   let localCalls = 0;

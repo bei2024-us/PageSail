@@ -8,8 +8,10 @@ from typing import Any
 import json
 import logging
 import re
+import threading
 import time
 import uuid
+from weakref import WeakValueDictionary
 
 import httpx
 from chromadb.errors import InvalidArgumentError
@@ -29,6 +31,18 @@ CHILD_CHUNK_OVERLAP_CHARS = 48
 QWEN_EMBEDDING_BATCH_SIZE = 10
 
 logger = logging.getLogger(__name__)
+
+_vectorization_locks = WeakValueDictionary()
+_vectorization_locks_guard = threading.Lock()
+
+
+def _get_vectorization_lock(device_uuid: str, doc_id: str) -> threading.Lock:
+    key = (device_uuid, doc_id)
+    with _vectorization_locks_guard:
+        lock = _vectorization_locks.get(key)
+        if lock is None:
+            lock = _vectorization_locks[key] = threading.Lock()
+        return lock
 
 
 @dataclass(frozen=True)
@@ -600,10 +614,12 @@ def chunk_and_store(
 
     legacy_ids = [f"{normalized_doc_id}_chunk_{idx}" for idx in range(len(chunks))]
     image_metadata = build_image_reference_metadata(image_assets)
+    generation = uuid.uuid4().hex
     ready_metadatas = [
         {
             "device_uuid": device_uuid,
             "doc_id": normalized_doc_id,
+            "vector_generation": generation,
             "chunk_index": idx,
             "section_title": chunk.section_title,
             "section_depth": chunk.section_depth,
@@ -629,9 +645,12 @@ def chunk_and_store(
         for metadata in ready_metadatas
     ]
 
-    collection = get_or_create_collection()
+    lock = _get_vectorization_lock(device_uuid, normalized_doc_id)
+    lock.acquire()
+    collection = None
     staged_ids: list[str] = []
     try:
+        collection = get_or_create_collection()
         existing_result = collection.get(
             where={"$and": [{"device_uuid": device_uuid}, {"doc_id": normalized_doc_id}]},
             include=["documents", "metadatas"],
@@ -646,7 +665,6 @@ def chunk_and_store(
         )
         missing_indices = [idx for idx in range(len(chunks)) if idx not in reusable_ids]
         missing_chunks = [chunks[idx] for idx in missing_indices]
-        generation = uuid.uuid4().hex
         stage_by_index = {idx: f"{normalized_doc_id}_v_{generation}_chunk_{idx}" for idx in missing_indices}
         staged_ids = list(stage_by_index.values())
         ids = [reusable_ids.get(idx) or stage_by_index[idx] for idx in range(len(chunks))]
@@ -706,7 +724,7 @@ def chunk_and_store(
         if stale_ids:
             collection.delete(ids=stale_ids)
     except Exception as exc:
-        if staged_ids:
+        if staged_ids and collection is not None:
             try:
                 collection.delete(ids=staged_ids)
             except Exception:
@@ -717,6 +735,8 @@ def chunk_and_store(
             "Chroma collection 向量维度不匹配。请使用新集合名（例如 "
             "`CHROMA_COLLECTION_NAME=readverse_chunks_qwen_v4_2048`），或清空旧测试集合后重试。"
         ) from exc
+    finally:
+        lock.release()
 
     return {
         "doc_id": normalized_doc_id,

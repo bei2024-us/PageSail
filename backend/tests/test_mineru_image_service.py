@@ -10,10 +10,20 @@ from app.services.mineru_image_service import (
     rewrite_markdown_image_urls,
     upload_image_assets_from_task_result,
 )
+from app.services import mineru_image_service
 from app.services.mineru_parser_service import MinerUTaskResult
 
 
 class MinerUImageServiceTest(unittest.TestCase):
+    def test_device_scoped_image_key_prefix(self) -> None:
+        key = mineru_image_service._build_image_object_key(
+            "images/page-1.png", device_uuid="11111111-1111-1111-1111-111111111111",
+        )
+        self.assertRegex(
+            key,
+            r"^mineru-images/11111111-1111-1111-1111-111111111111/\d{8}-\d{6}-[0-9a-f]{12}-page-1\.png$",
+        )
+
     def test_rewrite_markdown_image_urls_handles_encoded_and_wrapped_paths(self) -> None:
         assets = [
             MinerUUploadedImageAsset(

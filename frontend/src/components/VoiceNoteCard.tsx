@@ -10,12 +10,14 @@ export default function VoiceNoteCard({
   durationSec,
   note,
   isDarkMode,
+  preload = 'metadata',
 }: {
   title: string;
   audioUrl: string;
   durationSec: number | null;
   note?: string | null;
   isDarkMode: boolean;
+  preload?: 'none' | 'metadata';
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -116,7 +118,7 @@ export default function VoiceNoteCard({
         <audio
           ref={audioRef}
           src={audioUrl}
-          preload="metadata"
+          preload={preload}
           controls
           className="relative mt-4 w-full"
         />

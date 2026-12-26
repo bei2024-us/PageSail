@@ -36,6 +36,8 @@ import {
   isNonLibrarySessionActive,
   subscribeActiveTempReadingOpenMode,
 } from '../lib/tempReadingBridge';
+import { isPassiveCloudBlocked, subscribeOutboundPolicy } from '../lib/outboundPolicy';
+import { isRetryableUploadReplayError } from '../offline/uploadRetryClassifier';
 import {
   getUserWebUrlIdentity,
   normalizeUserWebUrlInput,
@@ -252,6 +254,8 @@ const formatRelativeDateTime = (value: string | null | undefined): string => {
 const Practice = lazy(() => import('../practice/Practice'));
 
 export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }: { active?: boolean; onNavigate: (view: AppView) => void; isAboutOpen: boolean; setIsAboutOpen: (open: boolean) => void }) {
+  const [outboundPolicyRevision, setOutboundPolicyRevision] = useState(0);
+  useEffect(() => subscribeOutboundPolicy(() => setOutboundPolicyRevision((value) => value + 1)), []);
   const [historyFirst, setHistoryFirst] = useState(false);
   const [searchFolderId, setSearchFolderId] = useState<string | undefined>(undefined);
   const [readyImport, setReadyImport] = useState('');
@@ -625,13 +629,14 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
   useEffect(() => {
     const retryPending = () => {
+      if (!active || isPassiveCloudBlocked()) return;
       const ids = pendingVectorSyncDocIds();
       if (ids.length) void syncDocumentVectorsThenBackfill(ids);
     };
     retryPending();
     const timer = window.setInterval(retryPending, 15000);
     return () => window.clearInterval(timer);
-  }, [syncDocumentVectorsThenBackfill]);
+  }, [active, syncDocumentVectorsThenBackfill]);
 
   const toggleDocSelection = (
     docId: string,
@@ -668,37 +673,11 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   };
 
   const shouldQueueAsOfflineTask = (rawError: string): boolean => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return true;
-    }
-    const text = rawError.toLowerCase();
-    return (
-      text.includes('failed to fetch') ||
-      text.includes('network') ||
-      text.includes('connection') ||
-      text.includes('timeout') ||
-      text.includes('timed out') ||
-      text.includes('request timed out') ||
-      text.includes('connecterror') ||
-      text.includes('unexpected_eof_while_reading') ||
-      text.includes('unexpected eof') ||
-      text.includes('ssl') ||
-      text.includes('supabase') ||
-      text.includes('eof occurred in violation of protocol')
-    );
+    return isRetryableUploadReplayError(rawError, 'file');
   };
 
   const shouldQueueLinkImportAsOfflineTask = (rawError: string): boolean => {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return true;
-    }
-    const text = rawError.toLowerCase();
-    return (
-      text.includes('failed to fetch') ||
-      text.includes('load failed') ||
-      text.includes('networkerror') ||
-      text.includes('network request failed')
-    );
+    return isRetryableUploadReplayError(rawError, 'link');
   };
 
   const explainUploadError = (rawError: string): string => {
@@ -1099,7 +1078,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     if (replayingQueueRef.current) {
       return;
     }
-    if (!force && (isNonLibrarySessionActive() || !canAttemptAutoNetwork())) {
+    if (!force && (!active || isPassiveCloudBlocked() || isNonLibrarySessionActive() || !canAttemptAutoNetwork())) {
       return;
     }
 
@@ -1127,7 +1106,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       }
 
       for (const task of pendingTasks) {
-        if (!force && isNonLibrarySessionActive()) break;
+        if (!force && (!active || isPassiveCloudBlocked() || isNonLibrarySessionActive())) break;
         try {
           if (task.kind === 'text') {
             const title = task.payload.title?.trim() || '离线文本速记';
@@ -1460,7 +1439,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       writeLatestReplaySummary(summary);
       setLatestReplaySummary(summary);
     }
-  }, [fetchDocuments, refreshPendingUploadCount, syncDocumentVectorsThenBackfill]);
+  }, [active, fetchDocuments, refreshPendingUploadCount, syncDocumentVectorsThenBackfill]);
 
   const handleRefreshAndReplay = useCallback(async () => {
     await fetchDocuments();
@@ -1472,19 +1451,19 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   }, [fetchDocuments, replayPendingUploads]);
 
   useEffect(() => {
-    replayPendingUploads();
+    if (active && !isPassiveCloudBlocked() && navigator.onLine) replayPendingUploads();
 
     // App also resets the mode on teardown. Let Home cancel that replay on unmount.
     let resumeTimer: number | undefined;
     const unsubscribe = subscribeActiveTempReadingOpenMode((mode) => {
       window.clearTimeout(resumeTimer);
-      if (mode === 'library' && navigator.onLine && readPendingUploadsForReplay().length > 0) {
+      if (active && mode === 'library' && !isPassiveCloudBlocked() && navigator.onLine && readPendingUploadsForReplay().length > 0) {
         resumeTimer = window.setTimeout(() => void replayPendingUploads(), 0);
       }
     });
 
     const triggerReplay = () => {
-      if (isNonLibrarySessionActive() || !canAttemptAutoNetwork()) {
+      if (!active || isPassiveCloudBlocked() || isNonLibrarySessionActive() || !canAttemptAutoNetwork()) {
         return;
       }
 
@@ -1529,7 +1508,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearInterval(timer);
     };
-  }, [pendingUploadCount, isUsingOfflineDocuments, documentsError, replayPendingUploads, fetchDocuments]);
+  }, [active, outboundPolicyRevision, pendingUploadCount, isUsingOfflineDocuments, documentsError, replayPendingUploads, fetchDocuments]);
 
   useEffect(() => {
     if (!selectedFile?.taskId || selectedFile.status !== 'processing') {
@@ -1540,6 +1519,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     let retryCount = 0;
     let retryTimer: number | null = null;
     const poll = async () => {
+      if (!active || isPassiveCloudBlocked()) return;
       try {
         const task = await fetchDocumentParseTask(selectedFile.taskId!);
         if (stopped) {
@@ -1615,7 +1595,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         window.clearTimeout(retryTimer);
       }
     };
-  }, [
+  }, [active, outboundPolicyRevision,
     selectedFile?.taskId,
     selectedFile?.status,
     ensureDocumentDetail,
@@ -1647,6 +1627,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
     let stopped = false;
     const poll = async () => {
+      if (!active || isPassiveCloudBlocked()) return;
       if (canAttemptAutoNetwork()) {
         try {
           await fetchDocuments({ silent: true });
@@ -1664,7 +1645,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [fetchDocuments, pendingVoiceNoteDocIds]);
+  }, [active, outboundPolicyRevision, fetchDocuments, pendingVoiceNoteDocIds]);
 
   useEffect(() => {
     if (pendingVoiceNoteDocIds.length === 0 || documents.length === 0) {

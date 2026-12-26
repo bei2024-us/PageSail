@@ -5,6 +5,7 @@ import json
 import logging
 import re
 
+from app.core.byok import sanitize_secret_text
 from app.api.v1.rag import clear_inline_rag_cache
 from app.services.vectorizer_service import embed_texts
 from app.utils.chroma_client import get_or_create_collection
@@ -76,7 +77,19 @@ def build_offline_card_draft(*, doc_title: str, raw_content: str, hint: str | No
     return title, normalize_keywords(tokens)[:5], summary
 
 
-def parse_ai_draft_json(text: str, *, fallback_title: str, fallback_summary: str) -> tuple[str, list[str], str]:
+def _sanitize_decoded(value, secret: str | None):
+    if isinstance(value, str):
+        return sanitize_secret_text(value, secret)
+    if isinstance(value, list):
+        return [_sanitize_decoded(item, secret) for item in value]
+    if isinstance(value, dict):
+        return {key: _sanitize_decoded(item, secret) for key, item in value.items()}
+    return value
+
+
+def parse_ai_draft_json(
+    text: str, *, fallback_title: str, fallback_summary: str, api_key: str | None = None,
+) -> tuple[str, list[str], str]:
     fallback = build_offline_card_draft(doc_title=fallback_title, raw_content=fallback_summary, hint=None)
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.I)
     try:
@@ -85,11 +98,12 @@ def parse_ai_draft_json(text: str, *, fallback_title: str, fallback_summary: str
         return fallback
     if not isinstance(data, dict):
         return fallback
+    data = _sanitize_decoded(data, api_key)
     title, words, summary = (data.get(key) for key in ("title", "keywords", "summary"))
     if not isinstance(title, str) or not isinstance(summary, str) or not isinstance(words, list):
         return fallback
     return (
         title.strip()[:200] or fallback[0],
-        normalize_keywords([w for w in words if isinstance(w, str)])[:5],
+        normalize_keywords(words)[:5],
         summary.strip()[:2000] or fallback[2],
     )

@@ -1,8 +1,10 @@
 import tempfile
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -150,6 +152,29 @@ class StructuredChunkTest(unittest.TestCase):
             vectorizer.chunk_and_store(text, "device", "paged")
         paged, = collection.get(where={"doc_id": "paged"}, include=["metadatas"])["metadatas"]
         self.assertEqual(paged["page_index"], 0)
+
+    def test_concurrent_publication_keeps_current_generation(self):
+        import chromadb
+
+        client = chromadb.EphemeralClient()
+        name = f"concurrent_{uuid.uuid4().hex}"
+        collection = client.create_collection(name)
+        self.addCleanup(client.delete_collection, name)
+        start = Barrier(2)
+
+        with (
+            patch.object(vectorizer, "get_or_create_collection", return_value=collection),
+            patch.object(vectorizer, "embed_text_batches", return_value=[(0, [[0.1, 0.2]])]),
+        ):
+            def publish():
+                start.wait()
+                return vectorizer.chunk_and_store("同一文档的正文", "device", "doc")
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _index: publish(), range(2)))
+
+        self.assertTrue(all(result["chunk_count"] > 0 for result in results))
+        self.assertGreater(collection.count(), 0)
 
 
 class _FakeDocumentTable:

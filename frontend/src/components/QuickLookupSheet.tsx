@@ -299,6 +299,7 @@ export default function QuickLookupSheet({
         folderId,
         deviceUuid: device,
         allowCloud: true,
+        allowCloudTranslationSearch: false,
         signal: controller.signal,
       });
       if (controller.signal.aborted || searchSeqRef.current !== seq) return;

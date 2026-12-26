@@ -18,6 +18,7 @@ import { readHiddenDocumentIds } from './offline/hiddenDocuments';
 import { getOrCreateDeviceUUID } from './utils/device';
 import { deleteDocumentTranslations } from './api/translations';
 import { flushPendingDocumentTranslationDeletes } from './offline/translationCache';
+import { isPassiveCloudBlocked, setOutboundPolicyState, subscribeOutboundPolicy } from './lib/outboundPolicy';
 import Home from './pages/Home';
 import { useAppStore } from './store/useAppStore';
 import { fetchHealth } from './api/system';
@@ -157,6 +158,10 @@ export default function App() {
   }, [currentView]);
 
   useEffect(() => {
+    setOutboundPolicyState({ activeView: currentView, openMode: tempSession?.openMode ?? 'library' });
+  }, [currentView, tempSession?.openMode]);
+
+  useEffect(() => {
     if (theme === 'dark') {
       document.documentElement.classList.add('dark');
     } else {
@@ -195,6 +200,7 @@ export default function App() {
 
   useEffect(() => {
     const syncPendingDeletes = () => {
+      if (isPassiveCloudBlocked()) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;
       }
@@ -205,7 +211,11 @@ export default function App() {
     };
     syncPendingDeletes();
     window.addEventListener('online', syncPendingDeletes);
+    const unsubscribe = subscribeOutboundPolicy((_next, previous) => {
+      if ((previous.openMode !== 'library' || (previous.activeView === 'reader' && previous.readingMode === 'immersive')) && !isPassiveCloudBlocked() && navigator.onLine) syncPendingDeletes();
+    });
     return () => {
+      unsubscribe();
       window.removeEventListener('online', syncPendingDeletes);
     };
   }, []);

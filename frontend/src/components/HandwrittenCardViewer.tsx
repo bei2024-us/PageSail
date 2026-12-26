@@ -27,6 +27,7 @@ import { normalizeCardKeywords, validateHandwrittenCardInput } from '../lib/inde
 type HandwrittenCardViewerProps = {
   document: DocumentItem;
   isDarkMode?: boolean;
+  allowRemoteFetch?: boolean;
 };
 
 type CardFormState = {
@@ -52,6 +53,7 @@ const EMPTY_FORM: CardFormState = {
 export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
   document,
   isDarkMode = false,
+  allowRemoteFetch = true,
 }) => {
   const [imageUrl, setImageUrl] = useState<string | null>(
     document.image_assets?.[0]?.image_url ?? null,
@@ -82,7 +84,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
     const fallbackUrl = document.image_assets?.[0]?.image_url ?? null;
     setImageUrl(fallbackUrl);
     setImageError(null);
-    if (!document.has_source_original) {
+    if (!document.has_source_original || (!allowRemoteFetch && imageRefreshToken === 0)) {
       setImageLoading(false);
       return () => {
         active = false;
@@ -107,7 +109,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
     return () => {
       active = false;
     };
-  }, [document.id, document.has_source_original, document.image_assets, imageRefreshToken]);
+  }, [document.id, document.has_source_original, document.image_assets, imageRefreshToken, allowRemoteFetch]);
 
   const handleImageError = useCallback(() => {
     if (document.has_source_original && imageRetryCountRef.current < 1) {
@@ -127,6 +129,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
   }, []);
 
   const loadCards = useCallback(async () => {
+    if (!allowRemoteFetch) return;
     setCardsLoading(true);
     setCardsError(null);
     try {
@@ -137,7 +140,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
     } finally {
       setCardsLoading(false);
     }
-  }, [document.id]);
+  }, [document.id, allowRemoteFetch]);
 
   useEffect(() => {
     loadCards();

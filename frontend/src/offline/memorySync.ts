@@ -1,6 +1,7 @@
 import {
   createMemory,
   listMemories,
+  updateMemory,
   type LearningMemoryCreatePayload,
   type LearningMemoryItem,
 } from '../api/memories';
@@ -143,6 +144,7 @@ export function mapAnnotationToMemoryPayload(
 
 export type SyncDependencies = {
   createMemoryFn?: (payload: LearningMemoryCreatePayload) => Promise<LearningMemoryItem>;
+  updateMemoryFn?: typeof updateMemory;
   listMemoriesFn?: typeof listMemories;
 };
 
@@ -187,6 +189,7 @@ export async function flushTerminologyTombstones(options?: {
   deps?: SyncDependencies;
 }): Promise<{ attempted: number; cleared: number; failed: number }> {
   const createFn = options?.deps?.createMemoryFn ?? createMemory;
+  const updateFn = options?.deps?.updateMemoryFn ?? updateMemory;
   const tombstones = listTerminologyTombstones(options?.deviceUuid);
   let attempted = 0;
   let cleared = 0;
@@ -195,10 +198,21 @@ export async function flushTerminologyTombstones(options?: {
   for (const tombstone of tombstones) {
     attempted += 1;
     try {
-      await createFn(mapTombstoneToMemoryPayload(tombstone));
+      if (tombstone.remoteId) {
+        const updated = await updateFn(tombstone.remoteId, { status: 'revoked', allow_rag_index: false });
+        if (updated.status !== 'revoked' || updated.allow_rag_index !== false) throw new Error('Server did not confirm terminology revocation');
+      } else {
+        await createFn(mapTombstoneToMemoryPayload(tombstone));
+      }
       clearTerminologyTombstone(tombstone.localId, options?.deviceUuid);
       cleared += 1;
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (tombstone.remoteId && /\b404\b/.test(message)) {
+        clearTerminologyTombstone(tombstone.localId, options?.deviceUuid);
+        cleared += 1;
+        continue;
+      }
       failed += 1;
     }
   }

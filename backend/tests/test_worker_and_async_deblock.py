@@ -146,7 +146,7 @@ class Queue(unittest.TestCase):
             row("empty1", resource_id=""), row("empty2", resource_id=""),
         ]})
         claims = jobs.claim_next_pending_jobs(client=db, worker_id="w", max_concurrent_per_device=10, limit=10)
-        self.assertEqual([item["id"] for item in claims], ["first", "other-device", "other-type", "empty1", "empty2"])
+        self.assertEqual([item["id"] for item in claims], ["first", "other-device", "other-type", "empty1"])
 
     def test_inline_jobs_do_not_consume_vector_worker_capacity(self):
         db = _FakeDB({"background_jobs": [
@@ -178,6 +178,15 @@ class Queue(unittest.TestCase):
         for worker, device, ok in (("late", "A", False), ("winner", "B", False), ("winner", "A", True)):
             self.assertEqual(jobs.heartbeat_background_job(client=db, worker_id=worker, device_uuid=device,
                                                            job_id="1", now=NOW), ok)
+
+    def test_heartbeat_fences_attempt_count(self):
+        db = _FakeDB({"background_jobs": [row("1", status="processing", worker_id="w", attempt_count=2)]})
+        self.assertFalse(jobs.heartbeat_background_job(
+            client=db, worker_id="w", device_uuid="A", job_id="1", now=NOW, attempt_count=1,
+        ))
+        self.assertTrue(jobs.heartbeat_background_job(
+            client=db, worker_id="w", device_uuid="A", job_id="1", now=NOW, attempt_count=2,
+        ))
 
     def test_backoff_until_exhaustion(self):
         db = _FakeDB({"background_jobs": [row("1")]})
@@ -247,6 +256,31 @@ class Queue(unittest.TestCase):
             worker.run_once()
         current = db.tables["background_jobs"][0]
         self.assertEqual((current["worker_id"], current["status"]), ("replacement", "processing"))
+
+    def test_lost_heartbeat_ownership_skips_completion(self):
+        db = _FakeDB({"background_jobs": [row("1")]})
+        worker = JobWorker(db, "w")
+        ownership_lost = Event()
+
+        def beat(_job, _now):
+            if beat.calls:
+                ownership_lost.set()
+                return False
+            beat.calls = True
+            return True
+
+        beat.calls = False
+
+        def handle(client, job):
+            self.assertTrue(ownership_lost.wait(2))
+
+        worker.register_handler("document_vectorize", handle)
+        with patch.object(settings, "worker_heartbeat_interval_sec", 0.01):
+            with patch.object(worker, "_heartbeat", side_effect=beat):
+                worker.run_once(now=NOW)
+
+        current = db.tables["background_jobs"][0]
+        self.assertEqual((current["worker_id"], current["status"]), ("w", "processing"))
 
     def test_dispatch(self):
         db = _FakeDB({"background_jobs": [row("1"), row("2", "B"), row("3", job_type="study_guide")]})

@@ -21,6 +21,7 @@ class ReaderQaRagHit(BaseModel):
     chunk_id: str | None = None
     section_title: str | None = None
     content_type: str | None = None
+    source_origin: str | None = None
 
 
 class ReaderQaRequest(BaseModel):
@@ -55,6 +56,8 @@ class ReaderQaSource(BaseModel):
     page_index: int | None = None
     anchor_id: str | None = None
     rcs_score: float | None = None
+    content_type: str | None = None
+    source_origin: str | None = None
 
 
 class ReaderQaResponse(BaseModel):

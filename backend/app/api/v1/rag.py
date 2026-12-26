@@ -13,8 +13,10 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.deps import get_device_uuid
+from app.core.db import get_supabase_client
 from app.core.errors import internal_error
 from app.core.rate_limit import enforce_paid_rate_limit
+from app.core.scoped_db import scoped_client
 from app.schemas.rag import (
     RagInlineHit,
     RagInlineRequest,
@@ -27,7 +29,8 @@ from app.schemas.rag import (
     VectorSyncStatusResponse,
 )
 from app.services.memory_rag_service import (
-    authorized_memory_ids_for_metadatas, is_memory_metadata_authorized,
+    authorized_memory_ids_for_metadatas, get_authorized_handwritten_card_ids,
+    is_handwritten_card_metadata_authorized, is_memory_metadata_authorized,
 )
 from app.services.rerank_service import rerank_texts
 from app.services.vectorizer_service import embed_texts
@@ -95,14 +98,22 @@ def _cached_response(key: tuple, started_at: float) -> RagInlineResponse | None:
         entry = _inline_cache.get(key)
         if entry is None:
             return None
-        expires_at, response, memories = entry
+        expires_at, response, metadatas = entry
         if time.monotonic() >= expires_at:
             del _inline_cache[key]
             return None
         _inline_cache.move_to_end(key)
-    if memories:
-        authorized = authorized_memory_ids_for_metadatas(key[0], memories)
-        if not all(is_memory_metadata_authorized(meta, authorized) for meta in memories):
+    if metadatas:
+        authorized = authorized_memory_ids_for_metadatas(key[0], metadatas)
+        cards = get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), key[0]), key[0]) if any(
+            isinstance(meta, dict) and meta.get("content_type") == "handwritten_index_card"
+            for meta in metadatas
+        ) else set()
+        if not all(
+            is_memory_metadata_authorized(meta, authorized)
+            and is_handwritten_card_metadata_authorized(meta, cards)
+            for meta in metadatas
+        ):
             return None
     cached = response.model_copy(deep=True)
     if cached.trace is not None:
@@ -113,7 +124,7 @@ def _cached_response(key: tuple, started_at: float) -> RagInlineResponse | None:
 
 def _cache_response(
     key: tuple, response: RagInlineResponse, *, device_uuid: str, expected_generation: tuple[int, int],
-    memories: list[dict],
+    metadatas: list[dict],
 ) -> None:
     snapshot = response.model_copy(deep=True)
     with _cache_lock:
@@ -123,7 +134,7 @@ def _cache_response(
         for old_key, (expiry, _, _) in list(_inline_cache.items()):
             if expiry <= now:
                 del _inline_cache[old_key]
-        _inline_cache[key] = (now + settings.rag_query_cache_ttl_sec, snapshot, memories)
+        _inline_cache[key] = (now + settings.rag_query_cache_ttl_sec, snapshot, metadatas)
         _inline_cache.move_to_end(key)
         while len(_inline_cache) > settings.rag_query_cache_max_entries:
             _inline_cache.popitem(last=False)
@@ -191,8 +202,16 @@ def _fetch_device_vector_snapshot(collection, device_uuid: str) -> tuple[list, l
     metadatas = list(result.get("metadatas") or [])
     # Status and delta must hash the same authorized snapshot, even if Chroma deletion failed.
     authorized = authorized_memory_ids_for_metadatas(device_uuid, metadatas)
+    cards = (
+        get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), device_uuid), device_uuid)
+        if any(isinstance(meta, dict) and meta.get("content_type") == "handwritten_index_card" for meta in metadatas)
+        else set()
+    )
     excluded = {i for i, meta in enumerate(metadatas)
-                if isinstance(meta, dict) and not is_memory_metadata_authorized(meta, authorized)}
+                if isinstance(meta, dict) and (
+                    not is_memory_metadata_authorized(meta, authorized)
+                    or not is_handwritten_card_metadata_authorized(meta, cards)
+                )}
     if excluded:
         ids = [v for i, v in enumerate(ids) if i not in excluded]
         documents = [v for i, v in enumerate(documents) if i not in excluded]
@@ -413,7 +432,12 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
         distances = distances_nested[0] or []
 
         authorized = authorized_memory_ids_for_metadatas(device_uuid, metas)
-        memories = []
+        cards = (
+            get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), device_uuid), device_uuid)
+            if any(isinstance(meta, dict) and meta.get("content_type") == "handwritten_index_card" for meta in metas)
+            else set()
+        )
+        candidate_metadatas = []
         candidates: list[RagCandidate] = []
         seen_chunk_ids: set[str] = set()
         for idx, chunk_id in enumerate(ids):
@@ -422,12 +446,15 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                 continue
             if metadata.get("rag_status") != "ready":
                 continue
-            if not is_memory_metadata_authorized(metadata, authorized):
+            if (
+                not is_memory_metadata_authorized(metadata, authorized)
+                or not is_handwritten_card_metadata_authorized(metadata, cards)
+            ):
                 # Do not cache a transient authorization failure.
                 cache_key = None
                 continue
-            if metadata.get("content_type") == "learning_memory":
-                memories.append(metadata.copy())
+            if metadata.get("content_type") in {"learning_memory", "handwritten_index_card"}:
+                candidate_metadatas.append(metadata.copy())
             doc_id = metadata.get("doc_id")
             if not isinstance(doc_id, str) or not doc_id:
                 continue
@@ -530,7 +557,7 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
         )
         if cache_key is not None and rerank_error is None:
             _cache_response(cache_key, response, device_uuid=device_uuid, expected_generation=generation,
-                            memories=memories)
+                            metadatas=candidate_metadatas)
         return response
     except Exception as exc:
         raise internal_error(exc, label="Inline RAG failed") from exc

@@ -73,6 +73,8 @@ def _ensure_document_owned(client, doc_id: str) -> None:
 
 
 def _validated_fields(client, payload: LearningMemoryCreateRequest, *, validate_source_doc: bool = True) -> dict:
+    if payload.source_origin == "original_doc":
+        raise HTTPException(422, "Learning memories cannot use source_origin=original_doc")
     data = payload.model_dump(mode="json", exclude={"expected_updated_at"})
     for key in ("term_left", "term_right", "client_local_id", "domain", "source_anchor_id"):
         data[key] = (data[key] or "").strip() or None

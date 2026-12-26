@@ -64,6 +64,29 @@ def is_memory_metadata_authorized(metadata: dict, authorized_ids: set[str]) -> b
             or str(metadata.get("memory_id") or "").strip() in authorized_ids)
 
 
+def get_authorized_handwritten_card_ids(client, device_uuid: str) -> set[str]:
+    try:
+        rows = (
+            client.table("handwritten_index_cards")
+            .select("id")
+            .eq("device_uuid", device_uuid)
+            .eq("confirmed", True)
+            .eq("allow_rag_index", True)
+            .execute()
+            .data
+            or []
+        )
+        return {str(row.get("id") or "").strip() for row in rows if str(row.get("id") or "").strip()}
+    except Exception:
+        logger.warning("Could not verify handwritten card permissions; excluding card vectors")
+        return set()
+
+
+def is_handwritten_card_metadata_authorized(metadata: dict, authorized_ids: set[str]) -> bool:
+    return (metadata.get("content_type") != "handwritten_index_card"
+            or str(metadata.get("card_id") or "").strip() in authorized_ids)
+
+
 def memory_vector_id(memory_id: str) -> str:
     return f"learning_memory_{memory_id}"
 

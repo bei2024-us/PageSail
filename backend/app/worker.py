@@ -5,7 +5,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 import logging
 import signal
-from threading import Event
+from threading import Event, Lock
 from uuid import UUID, uuid4
 
 from app.core.config import settings
@@ -85,20 +85,29 @@ class JobWorker:
     def _heartbeat(self, job, now):
         return heartbeat_background_job(
             client=self.client, job_id=job["id"], device_uuid=job["device_uuid"],
-            worker_id=self.worker_id, now=now,
+            worker_id=self.worker_id, now=now, attempt_count=job.get("attempt_count"),
         )
 
-    def _execute(self, job, now):
+    def _execute(self, job, now, ownership_lost: Event | None = None):
         device = job["device_uuid"]
         client = scoped_client(self.client, device)
+        ownership_lost = ownership_lost or Event()
         if not self._heartbeat(job, now):
+            ownership_lost.set()
+            logger.warning("Lost ownership before starting job %s", job["id"])
             return
         try:
             handler = self.handlers.get(job["job_type"])
             if handler is None:
                 raise NotImplementedError("Unsupported job type")
             handler(client=client, job=dict(job))
+            if ownership_lost.is_set():
+                logger.warning("Lost ownership while running job %s; skipping completion", job["id"])
+                return
         except Exception as exc:
+            if ownership_lost.is_set():
+                logger.warning("Lost ownership while failing job %s; skipping failure update", job["id"])
+                return
             unsupported = isinstance(exc, NotImplementedError)
             code = "unsupported_job_type" if unsupported else "handler_failed"
             outcome = schedule_background_job_retry_or_fail(
@@ -131,8 +140,13 @@ class JobWorker:
             return 0
         # A queue write failure in one job must not stop renewal for its siblings.
         failed = False
+        ownership_lost: dict[str, Event] = {str(job["id"]): Event() for job in jobs}
+        ownership_lost_guard = Lock()
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-            running = {pool.submit(self._execute, job, now): job for job in jobs}
+            running = {
+                pool.submit(self._execute, job, now, ownership_lost[str(job["id"])]): job
+                for job in jobs
+            }
             while running:
                 done, _ = wait(running, timeout=settings.worker_heartbeat_interval_sec, return_when=FIRST_COMPLETED)
                 for future in done:
@@ -142,7 +156,11 @@ class JobWorker:
                         logger.error("Queue update failed for job %s", job["id"])
                 for job in running.values():
                     try:
-                        self._heartbeat(job, now)
+                        renewed = self._heartbeat(job, now)
+                        if not renewed:
+                            with ownership_lost_guard:
+                                ownership_lost[str(job["id"])].set()
+                            logger.warning("Lost ownership while renewing job %s", job["id"])
                     except Exception:
                         logger.warning("Heartbeat unavailable for job %s", job["id"])
         if failed:
