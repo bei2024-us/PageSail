@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.core.config import settings
+from app.core.http_timeouts import read_limited_bytes, upstream_timeout
 
 
 @dataclass(frozen=True)
@@ -51,10 +52,15 @@ def rerank_texts(query: str, documents: list[str], top_n: int) -> list[RerankIte
         "Authorization": f"Bearer {settings.qwen_api_key}",
         "Content-Type": "application/json",
     }
-    with httpx.Client(timeout=20.0, trust_env=settings.ai_trust_env_proxy) as client:
-        response = client.post(settings.qwen_rerank_url, headers=headers, json=payload)
-        response.raise_for_status()
-        data = response.json()
+    with httpx.Client(timeout=upstream_timeout(20.0), trust_env=settings.ai_trust_env_proxy) as client:
+        with client.stream("POST", settings.qwen_rerank_url, headers=headers, json=payload) as response:
+            response.raise_for_status()
+            raw = read_limited_bytes(
+                response, max_bytes=2 * 1024 * 1024, label="Qwen rerank response"
+            )
+            data = httpx.Response(
+                response.status_code, headers=response.headers, content=raw
+            ).json()
 
     if isinstance(data, dict) and data.get("code"):
         raise RuntimeError(f"Qwen rerank API error: {data}")

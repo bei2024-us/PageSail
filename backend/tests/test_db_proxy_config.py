@@ -20,7 +20,9 @@ class SupabaseProxyConfigTests(unittest.TestCase):
         ):
             result = db.get_supabase_client()
 
-        httpx_client.assert_called_once_with(timeout=120.0, trust_env=False)
+        httpx_client.assert_called_once()
+        self.assertEqual(httpx_client.call_args.kwargs["trust_env"], False)
+        self.assertEqual(httpx_client.call_args.kwargs["timeout"], db.upstream_timeout(60.0))
         options = create_client.call_args.kwargs["options"]
         self.assertIs(options.httpx_client, fake_http_client)
         self.assertIs(result, fake_supabase_client)

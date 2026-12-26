@@ -1,9 +1,11 @@
 """Quest 4.3 / C1 Insight Tree generation with stronger rule-based semantics."""
 
 from collections import defaultdict
+import functools
 import re
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.db import get_supabase_client
@@ -21,6 +23,14 @@ from app.schemas.insight_tree import (
 )
 
 router = APIRouter(prefix="/api/v1/insight-tree", tags=["Insight Tree"])
+
+
+def _offload_sync_route(fn):
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+
+    return wrapper
 
 _CN_STOPWORDS = {
     "我们",
@@ -426,7 +436,8 @@ def _doc_node_id(doc_id: str) -> str:
 
 
 @router.post("/evidence", response_model=InsightTreeEvidenceResponse)
-async def build_insight_tree_evidence(
+@_offload_sync_route
+def build_insight_tree_evidence(
     payload: InsightTreeEvidenceRequest,
     device_uuid: str = Depends(get_device_uuid),
 ) -> InsightTreeEvidenceResponse:
@@ -506,7 +517,8 @@ def _normalize_weight(value: float, *, minimum: float, maximum: float, low: floa
 
 
 @router.post("/generate", response_model=InsightTreeGenerateResponse)
-async def generate_insight_tree(
+@_offload_sync_route
+def generate_insight_tree(
     payload: InsightTreeGenerateRequest,
     device_uuid: str = Depends(get_device_uuid),
 ) -> InsightTreeGenerateResponse:

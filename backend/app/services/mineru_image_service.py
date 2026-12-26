@@ -16,8 +16,11 @@ from urllib.parse import quote
 from app.services.mineru_parser_service import (
     MinerUParseError,
     MinerUTaskResult,
-    _download_url_bytes,
+    _MAX_ZIP_UNCOMPRESSED_BYTES,
+    _download_url_to_file,
     parse_document,
+    read_zip_member_limited,
+    validate_zip_archive,
 )
 from app.utils.oss_client import upload_file
 
@@ -51,6 +54,7 @@ class MinerUImageInspectionResult:
     image_files: list[str]
     image_assets: list[MinerUImageAsset]
     block_anchors: list[MinerUBlockAnchor] = field(default_factory=list)
+    cached_zip_path: Path | None = None
 
 
 @dataclass(slots=True)
@@ -101,11 +105,7 @@ def rewrite_markdown_image_urls(
 
 
 def _download_result_zip(full_zip_url: str) -> Path:
-    content = _download_url_bytes(full_zip_url, operation="download image result zip")
-    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
-        tmp_path = Path(tmp_file.name)
-        tmp_file.write(content)
-    return tmp_path
+    return _download_url_to_file(full_zip_url, operation="download image result zip")
 
 
 def _result_to_image_source(result: MinerUTaskResult) -> str:
@@ -117,13 +117,13 @@ def _load_content_list(archive: zipfile.ZipFile) -> list:
     candidates = ("content_list_v2.json",)
     for name in candidates:
         if name in names:
-            raw = archive.read(name).decode("utf-8", errors="replace")
+            raw = read_zip_member_limited(archive, name).decode("utf-8", errors="replace")
             data = json.loads(raw)
             if isinstance(data, list):
                 return data
     for name in names:
         if name.lower().endswith("content_list_v2.json"):
-            raw = archive.read(name).decode("utf-8", errors="replace")
+            raw = read_zip_member_limited(archive, name).decode("utf-8", errors="replace")
             data = json.loads(raw)
             if isinstance(data, list):
                 return data
@@ -209,9 +209,11 @@ def inspect_image_assets_from_task_result(task_result: MinerUTaskResult) -> Mine
     if not task_result.full_zip_url:
         raise MinerUParseError("MinerU parse finished without full_zip_url, cannot inspect image assets")
 
-    zip_path = _download_result_zip(task_result.full_zip_url)
+    reused = bool(task_result.cached_zip_path and task_result.cached_zip_path.exists())
+    zip_path = task_result.cached_zip_path if reused else _download_result_zip(task_result.full_zip_url)
     try:
         with zipfile.ZipFile(zip_path) as archive:
+            validate_zip_archive(archive)
             names = archive.namelist()
             image_files = sorted(
                 name for name in names if name.startswith("images/") and not name.endswith("/")
@@ -270,9 +272,11 @@ def inspect_image_assets_from_task_result(task_result: MinerUTaskResult) -> Mine
                 image_files=image_files,
                 image_assets=image_assets,
                 block_anchors=extract_block_anchors_from_content_list(content_list),
+                cached_zip_path=zip_path if reused else None,
             )
     finally:
-        zip_path.unlink(missing_ok=True)
+        if not reused:
+            zip_path.unlink(missing_ok=True)
 
 
 def _build_image_object_key(relative_path: str, device_uuid: str | None = None) -> str:
@@ -294,8 +298,16 @@ def upload_image_assets_to_oss(
 def upload_image_assets_from_task_result(
     task_result: MinerUTaskResult, *, device_uuid: str | None = None,
 ) -> MinerUImageUploadResult:
-    inspection = inspect_image_assets_from_task_result(task_result)
-    return upload_inspected_image_assets_to_oss(inspection, device_uuid=device_uuid)
+    reused = bool(task_result.cached_zip_path and task_result.cached_zip_path.exists())
+    owned_path = None if reused else _download_result_zip(task_result.full_zip_url)
+    if owned_path is not None:
+        task_result.cached_zip_path = owned_path
+    try:
+        inspection = inspect_image_assets_from_task_result(task_result)
+        return upload_inspected_image_assets_to_oss(inspection, device_uuid=device_uuid)
+    finally:
+        if owned_path is not None:
+            task_result.cleanup_cached_zip()
 
 
 def upload_inspected_image_assets_to_oss(
@@ -304,14 +316,19 @@ def upload_inspected_image_assets_to_oss(
     if not inspection.image_assets:
         raise MinerUParseError("No image assets found in MinerU result package")
 
-    zip_path = _download_result_zip(inspection.full_zip_url)
+    reused = bool(inspection.cached_zip_path and inspection.cached_zip_path.exists())
+    zip_path = inspection.cached_zip_path if reused else _download_result_zip(inspection.full_zip_url)
     try:
         uploaded_assets: list[MinerUUploadedImageAsset] = []
         with zipfile.ZipFile(zip_path) as archive:
+            validate_zip_archive(archive)
+            budget = [_MAX_ZIP_UNCOMPRESSED_BYTES]
             for asset in inspection.image_assets:
                 try:
-                    raw_bytes = archive.read(asset.relative_path)
-                except KeyError as exc:
+                    raw_bytes = read_zip_member_limited(
+                        archive, asset.relative_path, budget=budget,
+                    )
+                except MinerUParseError as exc:
                     raise MinerUParseError(
                         f"MinerU result zip missing image file: {asset.relative_path}"
                     ) from exc
@@ -350,4 +367,5 @@ def upload_inspected_image_assets_to_oss(
             uploaded_assets=uploaded_assets,
         )
     finally:
-        zip_path.unlink(missing_ok=True)
+        if not reused:
+            zip_path.unlink(missing_ok=True)

@@ -10,6 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from app.core.config import settings
+from app.core.http_timeouts import read_limited_bytes, upstream_timeout
 from app.core.security import validate_public_http_url
 from app.services.mineru_image_service import _normalize_bbox
 
@@ -99,7 +100,7 @@ def _poll(client: httpx.Client, url: str, headers: dict) -> dict:
     deadline = time.monotonic() + settings.paddleocr_poll_timeout_sec
     while (remaining := deadline - time.monotonic()) > 0:
         response = _request(client, "GET", url, headers=headers,
-                            timeout=min(remaining, settings.paddleocr_http_timeout_sec))
+                            timeout=upstream_timeout(min(remaining, settings.paddleocr_http_timeout_sec)))
         data = response.json()["data"]
         if data["state"] == "done":
             return data["resultUrl"]
@@ -119,7 +120,7 @@ def parse_document_with_paddleocr(
     headers = {"Authorization": f"bearer {settings.effective_paddleocr_api_key}"}
     model = model or settings.paddleocr_model
     try:
-        with httpx.Client(timeout=settings.paddleocr_http_timeout_sec, follow_redirects=False,
+        with httpx.Client(timeout=upstream_timeout(settings.paddleocr_http_timeout_sec), follow_redirects=False,
                           trust_env=settings.ai_trust_env_proxy) as client:
             if isinstance(source, str) and urlsplit(source).scheme:
                 url = validate_public_http_url(source, allow_http=False)
@@ -139,10 +140,20 @@ def parse_document_with_paddleocr(
             # Downloads can use another host; never send the job credentials.
             text, anchors, count = "", [], 0
             if urls.get("jsonUrl"):
-                raw = _request(client, "GET", urls["jsonUrl"]).text
+                download_url = validate_public_http_url(urls["jsonUrl"], allow_http=False)
+                with client.stream("GET", download_url) as response:
+                    response.raise_for_status()
+                    raw = read_limited_bytes(
+                        response, max_bytes=20 * 1024 * 1024, label="PaddleOCR JSON response"
+                    ).decode(response.encoding or "utf-8", errors="replace")
                 text, anchors, count = _parse_paddleocr_jsonl(raw)
             if not text and urls.get("markdownUrl"):
-                text = _request(client, "GET", urls["markdownUrl"]).text.strip()
+                download_url = validate_public_http_url(urls["markdownUrl"], allow_http=False)
+                with client.stream("GET", download_url) as response:
+                    response.raise_for_status()
+                    text = read_limited_bytes(
+                        response, max_bytes=20 * 1024 * 1024, label="PaddleOCR Markdown response"
+                    ).decode(response.encoding or "utf-8", errors="replace").strip()
             if not text:
                 raise PaddleOCRParseError("PaddleOCR returned no Markdown")
             return PaddleOCRParseResult(job_id, model, text, anchors, count)

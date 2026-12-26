@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import os
 from urllib.parse import quote, urlparse
 import uuid
 import zipfile
@@ -15,6 +16,7 @@ import zipfile
 import httpx
 
 from app.core.config import settings
+from app.core.http_timeouts import remaining_timeout, upstream_timeout
 
 _SINGLE_TASK_ENDPOINT = "/v4/extract/task"
 _SINGLE_TASK_RESULT_ENDPOINT = "/v4/extract/task/{task_id}"
@@ -36,6 +38,10 @@ _SUPPORTED_LOCAL_SUFFIXES = {
     ".bmp",
     ".html",
 }
+_MAX_ZIP_COMPRESSED_BYTES = 100 * 1024 * 1024
+_MAX_ZIP_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
+_MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024
+_MAX_ZIP_MEMBER_COUNT = 2000
 
 
 @dataclass(slots=True)
@@ -49,6 +55,12 @@ class MinerUTaskResult:
     state: str = "done"
     full_zip_url: str | None = None
     trace_id: str | None = None
+    cached_zip_path: Path | None = None
+
+    def cleanup_cached_zip(self) -> None:
+        if self.cached_zip_path is not None:
+            self.cached_zip_path.unlink(missing_ok=True)
+            self.cached_zip_path = None
 
 
 class MinerUParseError(RuntimeError):
@@ -109,9 +121,9 @@ def _build_headers() -> dict[str, str]:
     }
 
 
-def _http_client() -> httpx.Client:
+def _http_client(timeout: httpx.Timeout | None = None) -> httpx.Client:
     return httpx.Client(
-        timeout=settings.mineru_http_timeout_sec,
+        timeout=timeout or upstream_timeout(settings.mineru_http_timeout_sec),
         trust_env=settings.ai_trust_env_proxy,
         follow_redirects=True,
     )
@@ -131,22 +143,37 @@ def _request_with_retry(
     url: str,
     *,
     operation: str,
+    deadline: float | None = None,
     **kwargs,
 ) -> httpx.Response:
     max_retries = max(0, int(settings.mineru_http_max_retries))
     max_attempts = max_retries + 1
     last_exc: Exception | None = None
     for attempt in range(1, max_attempts + 1):
+        timeout = remaining_timeout(
+            deadline,
+            settings.mineru_http_timeout_sec,
+        ) if deadline is not None else upstream_timeout(settings.mineru_http_timeout_sec)
+        if timeout is None:
+            raise MinerUParseError(f"MinerU {operation} deadline exhausted")
         try:
-            with _http_client() as client:
-                response = client.request(method, url, **kwargs)
+            request_kwargs = dict(kwargs)
+            request_kwargs["timeout"] = timeout
+            with _http_client(timeout=timeout) as client:
+                response = client.request(method, url, **request_kwargs)
             response.raise_for_status()
             return response
         except httpx.HTTPError as exc:
             last_exc = exc
             if attempt >= max_attempts:
                 break
-            time.sleep(_retry_delay(attempt))
+            delay = _retry_delay(attempt)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise MinerUParseError(f"MinerU {operation} deadline exhausted") from exc
+                delay = min(delay, remaining)
+            time.sleep(delay)
 
     raise MinerUParseError(
         f"MinerU {operation} request failed after {max_attempts} attempts: {last_exc}"
@@ -174,7 +201,10 @@ def _resolve_hostname_with_doh(hostname: str) -> list[str]:
     return addresses
 
 
-def _download_with_resolved_host(url: str, *, operation: str) -> bytes:
+def _download_with_resolved_host_to_file(
+    url: str, *, operation: str, suffix: str = ".zip",
+    max_bytes: int = _MAX_ZIP_COMPRESSED_BYTES,
+) -> Path:
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise MinerUParseError(f"MinerU {operation} fallback only supports https URLs")
@@ -186,7 +216,7 @@ def _download_with_resolved_host(url: str, *, operation: str) -> bytes:
     timeout = max(30, int(settings.mineru_http_timeout_sec))
     last_stderr = ""
     for address in addresses[:4]:
-        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp_file:
             tmp_path = Path(tmp_file.name)
         try:
             command = [
@@ -201,6 +231,8 @@ def _download_with_resolved_host(url: str, *, operation: str) -> bytes:
                 "10",
                 "--max-time",
                 str(timeout),
+                "--max-filesize",
+                str(max_bytes),
                 "--resolve",
                 f"{parsed.hostname}:443:{address}",
                 "--output",
@@ -215,9 +247,14 @@ def _download_with_resolved_host(url: str, *, operation: str) -> bytes:
                 text=True,
             )
             if completed.returncode == 0:
-                return tmp_path.read_bytes()
+                if tmp_path.stat().st_size <= max_bytes:
+                    return tmp_path
+                raise MinerUParseError("MinerU result zip exceeds max compressed size")
             last_stderr = completed.stderr.strip()
-        finally:
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        else:
             tmp_path.unlink(missing_ok=True)
 
     raise MinerUParseError(
@@ -225,18 +262,77 @@ def _download_with_resolved_host(url: str, *, operation: str) -> bytes:
     )
 
 
-def _download_url_bytes(url: str, *, operation: str) -> bytes:
+def _download_with_resolved_host(url: str, *, operation: str) -> bytes:
+    path = _download_with_resolved_host_to_file(url, operation=operation)
     try:
-        response = _request_with_retry("GET", url, operation=operation)
-        return response.content
+        return path.read_bytes()
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _download_url_to_file(
+    url: str, *, operation: str, suffix: str = ".zip",
+    max_bytes: int = _MAX_ZIP_COMPRESSED_BYTES,
+) -> Path:
+    max_retries = max(0, int(settings.mineru_http_max_retries))
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp_file:
+                tmp_path = Path(tmp_file.name)
+                response = None
+                timeout = upstream_timeout(settings.mineru_http_timeout_sec)
+                with _http_client(timeout=timeout) as client:
+                    with client.stream("GET", url) as response:
+                        response.raise_for_status()
+                        content_length = response.headers.get("content-length")
+                        try:
+                            declared = int(content_length) if content_length else None
+                        except ValueError:
+                            declared = None
+                        if declared is not None and declared > max_bytes:
+                            raise MinerUParseError("MinerU result zip exceeds max compressed size")
+                        total = 0
+                        for chunk in response.iter_bytes():
+                            total += len(chunk)
+                            if total > max_bytes:
+                                raise MinerUParseError("MinerU result zip exceeds max compressed size")
+                            tmp_file.write(chunk)
+            return tmp_path
+        except MinerUParseError:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            raise
+        except BaseException as exc:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            last_exc = exc
+            if attempt >= max_retries:
+                break
+            time.sleep(_retry_delay(attempt + 1))
+    try:
+        raise MinerUParseError(f"MinerU {operation} download failed: {last_exc}")
     except MinerUParseError as exc:
         parsed = urlparse(url)
         if parsed.scheme == "https" and parsed.hostname:
             try:
-                return _download_with_resolved_host(url, operation=operation)
-            except Exception as fallback_exc:
+                return _download_with_resolved_host_to_file(
+                    url, operation=operation, suffix=suffix, max_bytes=max_bytes,
+                )
+            except MinerUParseError as fallback_exc:
                 raise MinerUParseError(f"{exc}; fallback failed: {fallback_exc}") from fallback_exc
         raise
+
+
+def _download_url_bytes(url: str, *, operation: str) -> bytes:
+    path = _download_url_to_file(url, operation=operation)
+    try:
+        return path.read_bytes()
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def _parse_api_payload(payload: dict, *, expected_key: str | None = None) -> tuple[dict, str | None]:
@@ -259,41 +355,97 @@ def _parse_api_payload(payload: dict, *, expected_key: str | None = None) -> tup
     return data, str(trace_id) if trace_id else None
 
 
+def validate_zip_archive(archive: zipfile.ZipFile) -> None:
+    infos = archive.infolist()
+    if len(infos) > _MAX_ZIP_MEMBER_COUNT:
+        raise MinerUParseError("MinerU result zip contains too many members")
+    total = 0
+    for info in infos:
+        name = info.filename
+        parts = name.replace("\\", "/").split("/")
+        if (
+            name.startswith("/")
+            or "\\" in name
+            or any(part == ".." for part in parts)
+            or (len(name) >= 2 and name[1] == ":" and name[0].isalpha())
+        ):
+            raise MinerUParseError("MinerU result zip contains unsafe path")
+        if info.file_size > _MAX_ZIP_MEMBER_BYTES:
+            raise MinerUParseError("MinerU result zip member exceeds max size")
+        total += info.file_size
+        if total > _MAX_ZIP_UNCOMPRESSED_BYTES:
+            raise MinerUParseError("MinerU result zip exceeds max uncompressed size")
+
+
+def read_zip_member_limited(
+    archive: zipfile.ZipFile,
+    name: str,
+    *,
+    max_bytes: int = _MAX_ZIP_MEMBER_BYTES,
+    budget: list[int] | None = None,
+) -> bytes:
+    try:
+        member = archive.open(name)
+    except KeyError as exc:
+        raise MinerUParseError(f"MinerU result zip missing member: {name}") from exc
+    buf = bytearray()
+    try:
+        while True:
+            chunk = member.read(64 * 1024)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise MinerUParseError("MinerU result zip member exceeds max size")
+            if budget is not None:
+                budget[0] -= len(chunk)
+                if budget[0] < 0:
+                    raise MinerUParseError("MinerU result zip exceeds max uncompressed size")
+    finally:
+        member.close()
+    return bytes(buf)
+
+
+def _extract_markdown_from_zip_path(zip_path: Path) -> str:
+    with zipfile.ZipFile(zip_path) as archive:
+        validate_zip_archive(archive)
+        names = archive.namelist()
+        markdown_candidates = [
+            name for name in names if name.lower().endswith("full.md")
+        ] or [
+            name for name in names if name.lower().endswith(".md")
+        ]
+        if not markdown_candidates:
+            raise MinerUParseError("MinerU result zip does not contain any Markdown file")
+        preferred_name = sorted(
+            markdown_candidates,
+            key=lambda name: (0 if name.lower().endswith("full.md") else 1, len(name)),
+        )[0]
+        content = read_zip_member_limited(archive, preferred_name).decode(
+            "utf-8", errors="replace"
+        ).strip()
+        if not content:
+            raise MinerUParseError("MinerU Markdown result is empty")
+        return content
+
+
 def _extract_markdown_from_zip(zip_bytes: bytes) -> str:
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
         tmp_path = Path(tmp_file.name)
         tmp_file.write(zip_bytes)
 
     try:
-        with zipfile.ZipFile(tmp_path) as archive:
-            markdown_candidates = [
-                name
-                for name in archive.namelist()
-                if name.lower().endswith("full.md")
-            ]
-            if not markdown_candidates:
-                markdown_candidates = [
-                    name
-                    for name in archive.namelist()
-                    if name.lower().endswith(".md")
-                ]
-            if not markdown_candidates:
-                raise MinerUParseError("MinerU result zip does not contain any Markdown file")
-
-            preferred_name = sorted(markdown_candidates, key=lambda name: (0 if name.lower().endswith("full.md") else 1, len(name)))[0]
-            with archive.open(preferred_name) as markdown_file:
-                content = markdown_file.read().decode("utf-8", errors="replace").strip()
-            if not content:
-                raise MinerUParseError("MinerU Markdown result is empty")
-            return content
+        return _extract_markdown_from_zip_path(tmp_path)
     finally:
         tmp_path.unlink(missing_ok=True)
 
 
 def _download_markdown_from_zip_url(full_zip_url: str) -> str:
-    return _extract_markdown_from_zip(
-        _download_url_bytes(full_zip_url, operation="download result zip")
-    )
+    path = _download_url_to_file(full_zip_url, operation="download result zip")
+    try:
+        return _extract_markdown_from_zip_path(path)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def _single_task_payload(url: str, *, data_id: str) -> dict:
@@ -318,6 +470,7 @@ def _poll_single_task_result(task_id: str) -> tuple[dict, str | None]:
             "GET",
             _api_url(_SINGLE_TASK_RESULT_ENDPOINT.format(task_id=task_id)),
             operation="poll single task",
+            deadline=deadline,
             headers=_build_headers(),
         )
         data, trace_id = _parse_api_payload(response.json(), expected_key="state")
@@ -328,12 +481,14 @@ def _poll_single_task_result(task_id: str) -> tuple[dict, str | None]:
             raise MinerUParseError(
                 f"MinerU single task failed: task_id={task_id}, err_msg={data.get('err_msg', '')}"
             )
-        time.sleep(settings.mineru_poll_interval_sec)
+        time.sleep(min(settings.mineru_poll_interval_sec, max(0.0, deadline - time.monotonic())))
 
     raise MinerUParseError(f"MinerU single task timed out after {settings.mineru_poll_timeout_sec}s")
 
 
-def parse_document_url(url: str, *, data_id: str | None = None) -> MinerUTaskResult:
+def parse_document_url(
+    url: str, *, data_id: str | None = None, keep_zip: bool = False,
+) -> MinerUTaskResult:
     normalized_url = url.strip()
     if not normalized_url:
         raise MinerUParseError("Document URL cannot be empty")
@@ -354,17 +509,18 @@ def parse_document_url(url: str, *, data_id: str | None = None) -> MinerUTaskRes
     if not full_zip_url:
         raise MinerUParseError(f"MinerU single task finished without full_zip_url: task_id={task_id}")
 
-    markdown = _download_markdown_from_zip_url(full_zip_url)
-    return MinerUTaskResult(
-        source=normalized_url,
-        mode="url",
-        data_id=resolved_data_id,
-        markdown=markdown,
-        task_id=task_id,
-        state=str(result_data.get("state", "done")),
-        full_zip_url=full_zip_url,
-        trace_id=result_trace_id or trace_id,
-    )
+    zip_path = _download_url_to_file(full_zip_url, operation="download result zip")
+    try:
+        markdown = _extract_markdown_from_zip_path(zip_path)
+        return MinerUTaskResult(
+            source=normalized_url, mode="url", data_id=resolved_data_id, markdown=markdown,
+            task_id=task_id, state=str(result_data.get("state", "done")),
+            full_zip_url=full_zip_url, trace_id=result_trace_id or trace_id,
+            cached_zip_path=zip_path if keep_zip else None,
+        )
+    finally:
+        if not keep_zip:
+            zip_path.unlink(missing_ok=True)
 
 
 def _request_local_upload_url(local_path: Path, *, data_id: str) -> tuple[str, str | None]:
@@ -461,6 +617,7 @@ def _poll_local_batch_result(batch_id: str, *, data_id: str) -> tuple[dict, str 
             "GET",
             _api_url(_LOCAL_BATCH_RESULT_ENDPOINT.format(batch_id=batch_id)),
             operation="poll local batch result",
+            deadline=deadline,
             headers=_build_headers(),
         )
         data, trace_id = _parse_api_payload(response.json(), expected_key="extract_result")
@@ -478,12 +635,14 @@ def _poll_local_batch_result(batch_id: str, *, data_id: str) -> tuple[dict, str 
             raise MinerUParseError(
                 f"MinerU local parse failed: batch_id={batch_id}, err_msg={result.get('err_msg', '')}"
             )
-        time.sleep(settings.mineru_poll_interval_sec)
+        time.sleep(min(settings.mineru_poll_interval_sec, max(0.0, deadline - time.monotonic())))
 
     raise MinerUParseError(f"MinerU local parse timed out after {settings.mineru_poll_timeout_sec}s")
 
 
-def parse_local_document(local_path: str | Path, *, data_id: str | None = None) -> MinerUTaskResult:
+def parse_local_document(
+    local_path: str | Path, *, data_id: str | None = None, keep_zip: bool = False,
+) -> MinerUTaskResult:
     path = Path(local_path)
     if not path.exists():
         raise FileNotFoundError(f"Local file not found: {path}")
@@ -502,23 +661,26 @@ def parse_local_document(local_path: str | Path, *, data_id: str | None = None) 
     if not full_zip_url:
         raise MinerUParseError(f"MinerU local parse finished without full_zip_url: batch_id={batch_id}")
 
-    markdown = _download_markdown_from_zip_url(full_zip_url)
-    task_id = str(result.get("task_id", "")).strip() or None
-    return MinerUTaskResult(
-        source=str(path.resolve()),
-        mode="local-file",
-        data_id=resolved_data_id,
-        markdown=markdown,
-        task_id=task_id,
-        batch_id=batch_id,
-        state=str(result.get("state", "done")),
-        full_zip_url=full_zip_url,
-        trace_id=result_trace_id or trace_id,
-    )
+    zip_path = _download_url_to_file(full_zip_url, operation="download result zip")
+    try:
+        markdown = _extract_markdown_from_zip_path(zip_path)
+        task_id = str(result.get("task_id", "")).strip() or None
+        return MinerUTaskResult(
+            source=str(path.resolve()), mode="local-file", data_id=resolved_data_id,
+            markdown=markdown, task_id=task_id, batch_id=batch_id,
+            state=str(result.get("state", "done")), full_zip_url=full_zip_url,
+            trace_id=result_trace_id or trace_id,
+            cached_zip_path=zip_path if keep_zip else None,
+        )
+    finally:
+        if not keep_zip:
+            zip_path.unlink(missing_ok=True)
 
 
-def parse_document(source: str | Path, *, data_id: str | None = None) -> MinerUTaskResult:
+def parse_document(
+    source: str | Path, *, data_id: str | None = None, keep_zip: bool = False,
+) -> MinerUTaskResult:
     source_text = str(source).strip()
     if source_text.startswith(("http://", "https://")):
-        return parse_document_url(source_text, data_id=data_id)
-    return parse_local_document(source_text, data_id=data_id)
+        return parse_document_url(source_text, data_id=data_id, keep_zip=keep_zip)
+    return parse_local_document(source_text, data_id=data_id, keep_zip=keep_zip)

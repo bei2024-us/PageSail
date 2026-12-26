@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import mimetypes
 import logging
+import functools
 from pathlib import Path
 import re
 import threading
@@ -25,6 +26,8 @@ from app.core.deps import get_device_uuid
 from app.core.errors import internal_error
 from app.core.rate_limit import enforce_paid_rate_limit
 from app.core.scoped_db import scoped_client
+from app.core.background_executor import schedule_background_task
+from app.core.http_timeouts import upstream_timeout
 from app.core.security import (
     ValidatedUpload,
     iter_limited_stream,
@@ -74,6 +77,7 @@ from app.services.background_job_service import (
     claim_stale_background_jobs_for_replay,
     create_background_job,
     get_latest_background_job,
+    has_active_fresh_background_job,
     is_stale_resource,
     mark_background_job_failed,
     mark_background_job_processing,
@@ -102,6 +106,14 @@ from app.services.web_quality_service import build_degraded_web_markdown, inspec
 
 _DEFAULT_MARKDOWN_FETCH = fetch_clean_markdown
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents"])
+
+
+def _offload_sync_route(fn):
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        return await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+
+    return wrapper
 logger = logging.getLogger(__name__)
 
 _DOC_PODCAST_ERROR_UNKNOWN = "DOC_PODCAST_UNKNOWN"
@@ -1288,6 +1300,27 @@ def _fail_stale_document_parse_jobs(client, device_uuid: str) -> int:
         if not doc_id:
             continue
         try:
+            current = (
+                client.table("documents")
+                .select("id, parse_status")
+                .eq("id", doc_id)
+                .eq("device_uuid", device_uuid)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if current and str(current[0].get("parse_status") or "").lower() == "ready":
+                mark_background_job_ready(
+                    client=client,
+                    device_uuid=device_uuid,
+                    job_id=job_id,
+                    job_type=_BACKGROUND_JOB_DOCUMENT_PARSE,
+                    resource_id=doc_id,
+                    metadata=job.get("metadata") if isinstance(job.get("metadata"), dict) else None,
+                )
+                _update_upload_task(doc_id, status="ready", rag_status=None, error_message=None)
+                continue
             _mark_document_parse_error(client=client, doc_id=doc_id, device_uuid=device_uuid)
             mark_background_job_failed(
                 client=client,
@@ -1527,7 +1560,7 @@ def _mark_document_parse_error(
             )
             .eq("id", doc_id)
             .eq("device_uuid", device_uuid)
-            .neq("parse_status", "deleting")
+            .in_("parse_status", ["pending", "processing"])
             .execute()
         )
     except Exception as exc:
@@ -1607,7 +1640,7 @@ def _run_document_parse_task(
         is_scanned_pdf = document_type == "pdf" and detect_scanned_pdf(path)
         parsed = parse_with_provider(
             path, is_scanned_or_image=(document_type == "image" or is_scanned_pdf), data_id=doc_id,
-            mineru_parse_fn=parse_local_document,
+            mineru_parse_fn=parse_local_document, keep_zip=True,
         )
         normalized_markdown = normalize_mineru_markdown(parsed.markdown_text)
         block_anchors = parsed.block_anchors
@@ -1788,6 +1821,10 @@ def _run_document_parse_task(
         )
         logger.exception("Document upload parse failed: task_id=%s doc_id=%s", task_id, doc_id)
     finally:
+        raw_task_result = getattr(locals().get("parsed"), "raw_task_result", None)
+        cleanup = getattr(raw_task_result, "cleanup_cached_zip", None)
+        if cleanup is not None:
+            cleanup()
         path.unlink(missing_ok=True)
 
 
@@ -2261,7 +2298,7 @@ def _recover_stale_document_podcast_jobs(
                 )
                 continue
 
-            background_tasks.add_task(
+            schedule_background_task(background_tasks,
                 _generate_audio_and_update_document_podcast,
                 podcast_id,
                 device_uuid,
@@ -2306,7 +2343,17 @@ def _reap_stale_document_podcasts(
                 stale_query = stale_query.eq("doc_id", doc_id)
             for row in stale_query.execute().data or []:
                 podcast_id = str(row.get("id") or "").strip()
-                if podcast_id in recovered or not is_stale_resource(row, cutoff):
+                if (
+                    podcast_id in recovered
+                    or not is_stale_resource(row, cutoff)
+                    or has_active_fresh_background_job(
+                        client=client,
+                        device_uuid=device_uuid,
+                        job_type=_BACKGROUND_JOB_DOCUMENT_PODCAST,
+                        resource_id=podcast_id,
+                        cutoff=cutoff,
+                    )
+                ):
                     continue
                 update = (
                     client.table("document_podcasts")
@@ -2463,7 +2510,7 @@ def _create_document_sync(
         doc_id = str(created["id"])
         if not created.get("_idempotent_replay"):
             _persist_indexability(client, doc_id, "recommended")
-            background_tasks.add_task(
+            schedule_background_task(background_tasks,
                 _vectorize_document_content,
                 markdown_text=_build_vector_markdown(payload.title, payload.raw_content),
                 device_uuid=device_uuid,
@@ -2502,62 +2549,75 @@ async def upload_voice_note(
 
     try:
         key = _normalize_idempotency_key(idempotency_key)
-        client = scoped_client(get_supabase_client(), device_uuid) if key else None
-        previous = _find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
+        def _lookup_upload():
+            if not key:
+                return None, None
+            lookup_client = scoped_client(get_supabase_client(), device_uuid)
+            return lookup_client, _find_idempotent_document(
+                client=lookup_client,
+                device_uuid=device_uuid,
+                key=key,
+            )
+
+        client, previous = await anyio.to_thread.run_sync(_lookup_upload)
         if previous:
             return DocumentCreateResponse(doc_id=previous["id"])
         upload = await _store_validated_voice_upload(file, suffix=suffix)
         tmp_path = upload.path
-        if client is None:
-            client = scoped_client(get_supabase_client(), device_uuid)
 
-        title = datetime.now().strftime("闪录灵感｜%m月%d日 %H:%M")
-        raw_content = _build_voice_note_raw_content(
-            duration_sec=safe_duration,
-            audio_url="",
-            transcript_text=None,
-            summary_text=None,
-            note=trimmed_note or None,
-        )
-
-        created = _insert_document_row(
-            client=client,
-            device_uuid=device_uuid,
-            title=title,
-            raw_content=raw_content,
-            source_url=None,
-            document_type="voice_note",
-            parse_status="processing",
-            source_file_name=original_name,
-            idempotency_key=key,
-        )
-        doc_id = str(created["id"])
-        if created.get("_idempotent_replay"):
+        def _schedule_voice_upload() -> DocumentCreateResponse:
+            nonlocal tmp_path
+            local_client = client or scoped_client(get_supabase_client(), device_uuid)
+            title = datetime.now().strftime("闪录灵感｜%m月%d日 %H:%M")
+            raw_content = _build_voice_note_raw_content(
+                duration_sec=safe_duration,
+                audio_url="",
+                transcript_text=None,
+                summary_text=None,
+                note=trimmed_note or None,
+            )
+            created = _insert_document_row(
+                client=local_client,
+                device_uuid=device_uuid,
+                title=title,
+                raw_content=raw_content,
+                source_url=None,
+                document_type="voice_note",
+                parse_status="processing",
+                source_file_name=original_name,
+                idempotency_key=key,
+            )
+            doc_id = str(created["id"])
+            if created.get("_idempotent_replay"):
+                return DocumentCreateResponse(doc_id=doc_id)
+            background_job_id = create_background_job(
+                client=local_client,
+                device_uuid=device_uuid,
+                job_type=_BACKGROUND_JOB_DOCUMENT_PARSE,
+                resource_id=doc_id,
+                metadata={
+                    "source_file_name": original_name,
+                    "provider": "voice_note",
+                    "rag_status": "processing",
+                },
+            )
+            schedule_background_task(
+                background_tasks,
+                _run_voice_note_task,
+                doc_id=doc_id,
+                device_uuid=device_uuid,
+                title=title,
+                original_name=original_name,
+                safe_duration=safe_duration,
+                trimmed_note=trimmed_note,
+                local_path=str(tmp_path),
+                background_job_id=background_job_id,
+            )
+            tmp_path = None
             return DocumentCreateResponse(doc_id=doc_id)
-        background_job_id = create_background_job(
-            client=client,
-            device_uuid=device_uuid,
-            job_type=_BACKGROUND_JOB_DOCUMENT_PARSE,
-            resource_id=doc_id,
-            metadata={
-                "source_file_name": original_name,
-                "provider": "voice_note",
-                "rag_status": "processing",
-            },
-        )
-        background_tasks.add_task(
-            _run_voice_note_task,
-            doc_id=doc_id,
-            device_uuid=device_uuid,
-            title=title,
-            original_name=original_name,
-            safe_duration=safe_duration,
-            trimmed_note=trimmed_note,
-            local_path=str(tmp_path),
-            background_job_id=background_job_id,
-        )
-        tmp_path = None
-        return DocumentCreateResponse(doc_id=doc_id)
+
+        with anyio.CancelScope(shield=True):
+            return await anyio.to_thread.run_sync(_schedule_voice_upload)
     except HTTPException:
         raise
     except Exception as exc:
@@ -2732,7 +2792,7 @@ async def proxy_audio_download(
         url = playback_url(url, device_uuid)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="Audio access denied") from exc
-    target_url = _validate_audio_proxy_url(url)
+    target_url = await anyio.to_thread.run_sync(_validate_audio_proxy_url, url)
     trimmed = range_header.strip() if isinstance(range_header, str) else ""
     request_headers = None
     if (
@@ -2747,7 +2807,7 @@ async def proxy_audio_download(
             target_url,
             headers=request_headers,
             allowed_hosts=parse_allowed_hosts(settings.outbound_http_allowed_hosts),
-            timeout=httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0),
+            timeout=upstream_timeout(90.0),
         )
     except httpx.HTTPError as exc:
         raise internal_error(exc, label="Audio proxy fetch failed", status_code=502) from exc
@@ -3180,7 +3240,7 @@ def _schedule_upload(
         )
         if background_job_id:
             _update_upload_task(task_id, background_job_id=background_job_id)
-        background_tasks.add_task(
+        schedule_background_task(background_tasks,
             _run_markdown_upload_task if is_markdown_upload else _run_document_parse_task,
             task_id=task_id,
             doc_id=doc_id,
@@ -3205,7 +3265,8 @@ def _schedule_upload(
 
 
 @router.get("/tasks/{task_id}", response_model=DocumentParseTaskItem)
-async def get_document_parse_task(
+@_offload_sync_route
+def get_document_parse_task(
     task_id: UUID,
     device_uuid: str = Depends(get_device_uuid),
 ) -> DocumentParseTaskItem:
@@ -3506,7 +3567,8 @@ def _update_document_title_sync(
 
 
 @router.get("/{doc_id}/podcast/latest", response_model=DocumentPodcastItem)
-async def get_latest_document_podcast(
+@_offload_sync_route
+def get_latest_document_podcast(
     doc_id: UUID,
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
@@ -3542,7 +3604,8 @@ async def get_latest_document_podcast(
 
 
 @router.post("/{doc_id}/podcast/generate", response_model=DocumentPodcastItem, status_code=201, dependencies=[Depends(enforce_paid_rate_limit)])
-async def generate_document_podcast(
+@_offload_sync_route
+def generate_document_podcast(
     doc_id: UUID,
     payload: DocumentPodcastGenerateRequest,
     background_tasks: BackgroundTasks,
@@ -3692,7 +3755,7 @@ async def generate_document_podcast(
                 "speech_rate": payload.speech_rate,
             },
         )
-        background_tasks.add_task(
+        schedule_background_task(background_tasks,
             _generate_audio_and_update_document_podcast,
             str(created["id"]),
             device_uuid,
@@ -3757,7 +3820,8 @@ async def generate_document_podcast(
 
 
 @router.put("/{doc_id}/podcast/{podcast_id}/progress", response_model=DocumentPodcastProgressUpdateResponse)
-async def update_document_podcast_progress(
+@_offload_sync_route
+def update_document_podcast_progress(
     doc_id: UUID,
     podcast_id: UUID,
     payload: DocumentPodcastProgressUpdateRequest,

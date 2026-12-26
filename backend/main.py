@@ -2,6 +2,7 @@
 
 import logging
 
+import anyio
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -17,6 +18,7 @@ from app.api.v1.mind_sync import router as mind_sync_router
 from app.api.v1.rag import router as rag_router
 from app.api.v1.reader_qa import router as reader_qa_router
 from app.core.byok import build_byok_quota_store_from_settings
+from app.core.config import settings
 from app.core.db import check_db_connection
 from app.core.errors import new_trace_id
 from app.core.rate_limit import build_rate_limiter_from_settings
@@ -69,6 +71,34 @@ app.include_router(insight_tree_router)
 
 @app.get("/api/health", tags=["System"])
 @app.get("/health", tags=["System"])
-async def health_check() -> dict[str, bool | str]:
+async def health_check(deep: bool = False) -> dict[str, bool | str]:
     """Return API and database connectivity status."""
-    return {"status": "ok", "db_connected": check_db_connection(), "podcast_protocol": "measured-v1"}
+    if not deep:
+        return {
+            "status": "ok",
+            "db_connected": bool(settings.supabase_url and settings.supabase_service_key),
+            "db_checked": False,
+            "podcast_protocol": "measured-v1",
+        }
+    db_ok = await anyio.to_thread.run_sync(check_db_connection)
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "db_connected": db_ok,
+        "db_checked": True,
+        "podcast_protocol": "measured-v1",
+    }
+
+
+@app.get("/ready", tags=["System"], response_model=None)
+@app.get("/api/ready", tags=["System"], response_model=None)
+async def readiness_check() -> dict[str, bool | str] | JSONResponse:
+    db_ok = await anyio.to_thread.run_sync(check_db_connection)
+    content = {
+        "status": "ok" if db_ok else "degraded",
+        "db_connected": db_ok,
+        "db_checked": True,
+        "podcast_protocol": "measured-v1",
+    }
+    if db_ok:
+        return content
+    return JSONResponse(status_code=503, content=content)
