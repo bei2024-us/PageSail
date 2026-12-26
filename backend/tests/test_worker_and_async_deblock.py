@@ -39,6 +39,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
                           rag_min_embedding_score=0.2))
         self.embed = self.enterContext(patch.object(rag, "embed_texts", return_value=[[1.0]]))
         self.rerank = self.enterContext(patch.object(rag, "rerank_texts", return_value=[]))
+        self.enterContext(patch.object(rag, "get_authorized_ready_doc_ids",
+                                       side_effect=lambda _device, doc_ids: set(doc_ids)))
         self.meta = [{"doc_id": i, "device_uuid": "A", "rag_status": "ready"} for i in "abc"]
         collection = self.enterContext(patch.object(rag, "get_or_create_collection")).return_value
         collection.query.return_value = {"ids": [list("abc")], "documents": [list("abc")],

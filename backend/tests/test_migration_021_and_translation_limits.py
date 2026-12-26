@@ -118,6 +118,22 @@ def test_search_deduplicates_newest_first(env):
     ]
 
 
+def test_search_paginates_after_duplicate_versions_saturate_first_page(env):
+    env.tables[TABLE].extend(
+        row(anchor_id="duplicate", model_version=f"duplicate-{index}", updated_at="2026-12-01")
+        for index in range(100)
+    )
+    env.tables[TABLE].extend(
+        row(anchor_id=f"unique-{index}", model_version="model-a", updated_at="2026-01-01")
+        for index in range(20)
+    )
+
+    hits = env.http.get(SEARCH, params={"q": "Result", "limit": 20}).json()["hits"]
+
+    assert len(hits) == 20
+    assert [hit["anchor_id"] for hit in hits] == ["duplicate", *[f"unique-{index}" for index in range(19)]]
+
+
 def test_get_translations_unbounded(env, translation_limits):
     env.tables[TABLE].extend(row(anchor_id=str(i)) for i in range(101))
     assert len(env.http.get(PATH).json()['items']) == 101

@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/rag", tags=["RAG"])
 
 _VECTOR_SYNC_VERSION_DIGEST_CHARS = 24
+_NON_DOCUMENT_TYPES = ("learning_memory", "handwritten_index_card")
 _inline_cache: OrderedDict[tuple, tuple[float, RagInlineResponse, list[dict]]] = OrderedDict()
 _cache_lock = threading.Lock()
 _MAX_DEVICE_GENERATIONS = 2048
@@ -117,6 +118,10 @@ def _cached_response(key: tuple, started_at: float) -> RagInlineResponse | None:
             del _inline_cache[key]
             return None
         _inline_cache.move_to_end(key)
+    # Another worker may have tombstoned a document without clearing this process's cache.
+    doc_ids = {hit.doc_id for hit in response.hits if hit.content_type not in _NON_DOCUMENT_TYPES}
+    if doc_ids and not doc_ids.issubset(get_authorized_ready_doc_ids(key[0], doc_ids)):
+        return None
     if metadatas:
         authorized = authorized_memory_ids_for_metadatas(key[0], metadatas)
         cards = get_authorized_handwritten_card_ids(scoped_client(get_supabase_client(), key[0]), key[0]) if any(
@@ -312,6 +317,7 @@ def _candidate_to_hit(candidate: RagCandidate) -> RagInlineHit:
         score=score,
         embedding_score=candidate.embedding_score,
         lexical_score=candidate.lexical_score,
+        rrf_score=candidate.rrf_score,
         retrieval_channel=candidate.retrieval_channel,
         rerank_score=candidate.rerank_score,
         section_title=candidate.section_title,
@@ -346,6 +352,24 @@ def _anchor_metadata(metadata: dict) -> dict:
     }
 
 
+def get_authorized_ready_doc_ids(device_uuid: str, doc_ids: set[str]) -> set[str]:
+    if not doc_ids:
+        return set()
+    try:
+        result = (
+            scoped_client(get_supabase_client(), device_uuid)
+            .table("documents")
+            .select("id")
+            .in_("id", sorted(doc_ids))
+            .eq("parse_status", "ready")
+            .execute()
+        )
+        return {str(row["id"]) for row in (result.data or []) if row.get("id")}
+    except Exception:
+        logger.warning("Could not verify ready documents; excluding document vectors")
+        return set()
+
+
 def _distance_to_similarity(raw_distance: object, *, space: str | None = None) -> float | None:
     if isinstance(raw_distance, bool) or not isinstance(raw_distance, (float, int)):
         return None
@@ -375,6 +399,12 @@ def _authorized_candidate_pool(
     protected = []
     rejected = set()
     auth_rejected = False
+    document_ids = {
+        meta["doc_id"] for meta in metas
+        if isinstance(meta, dict) and meta.get("content_type") not in _NON_DOCUMENT_TYPES
+        and isinstance(meta.get("doc_id"), str) and meta["doc_id"]
+    }
+    ready_doc_ids = get_authorized_ready_doc_ids(device_uuid, document_ids)
     for channel, rows in (("vector", dense_rows), ("lexical", lexical_rows)):
         for idx, (cid, content, meta) in enumerate(zip(*rows)):
             if not isinstance(cid, str) or not cid or cid in rejected:
@@ -382,8 +412,10 @@ def _authorized_candidate_pool(
             if not isinstance(meta, dict):
                 meta = {}
             doc_id = meta.get("doc_id")
+            is_document = meta.get("content_type") not in _NON_DOCUMENT_TYPES
             if not (is_memory_metadata_authorized(meta, authorized)
-                    and is_handwritten_card_metadata_authorized(meta, cards)):
+                    and is_handwritten_card_metadata_authorized(meta, cards)
+                    and (not is_document or (isinstance(doc_id, str) and doc_id in ready_doc_ids))):
                 auth_rejected = True
                 rejected.add(cid)
             elif (meta.get("device_uuid") != device_uuid or meta.get("rag_status") != "ready"
@@ -400,7 +432,7 @@ def _authorized_candidate_pool(
                 score = _distance_to_similarity(distances[idx] if idx < len(distances) else None, space=space)
                 if score is None:
                     continue
-            if meta.get("content_type") in {"learning_memory", "handwritten_index_card"}:
+            if not is_document:
                 protected.append(meta.copy())
             pool[cid] = RagCandidate(
                 doc_id=doc_id, chunk_id=cid, content=content, embedding_score=score,
@@ -578,18 +610,14 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                     top_n=rerank_top_n,
                 )
                 reranked: list[RagCandidate] = []
-                used_indices: set[int] = set()
                 for item in rerank_results:
                     if item.index < 0 or item.index >= len(candidates):
                         continue
                     candidate = candidates[item.index]
                     candidate.rerank_score = item.score
                     reranked.append(candidate)
-                    used_indices.add(item.index)
-                reranked.extend(
-                    candidate for idx, candidate in enumerate(candidates) if idx not in used_indices
-                )
-                if used_indices:
+                if reranked:
+                    # P0-2: unranked candidates cannot pass the rerank score gate.
                     ranked_candidates = reranked
                     rerank_applied = True
                 else:

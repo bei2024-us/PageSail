@@ -57,12 +57,19 @@ const normalizeDocuments = (value: unknown): DocumentItem[] => {
 const encoder = new TextEncoder();
 const measureStorageBytes = (value: string): number => encoder.encode(value).length;
 
-let lastWrittenFingerprint: string | null = null;
-let lastWrittenDeviceUuid: string | null = null;
+type DocumentWriteState = {
+  sequence: number;
+  fingerprint: string;
+  documents: { id: string; raw: string; preview?: string | null; metadata: string }[];
+};
+
+let writeSequence = 0;
+let pendingWrite: DocumentWriteState | null = null;
+let committedWrite: DocumentWriteState | null = null;
 
 const resetWriteFingerprint = () => {
-  lastWrittenFingerprint = null;
-  lastWrittenDeviceUuid = null;
+  pendingWrite = null;
+  committedWrite = null;
 };
 
 const contentHash = (text: string): number => {
@@ -73,17 +80,36 @@ const contentHash = (text: string): number => {
   return hash >>> 0;
 };
 
-const writeFingerprint = (documents: DocumentItem[], deviceUuid: string, indexedDb: boolean) =>
-  JSON.stringify([deviceUuid, indexedDb, documents.length, documents.map(({ raw_content, content_preview, ...metadata }) => [
-    contentHash(JSON.stringify(metadata)), raw_content.length, contentHash(raw_content),
-    content_preview?.length, content_preview == null ? content_preview : contentHash(content_preview),
+const writeSnapshot = (documents: DocumentItem[], deviceUuid: string, indexedDb: boolean) => {
+  // Capture values, not mutable document references. Serialize metadata just once.
+  const entries = documents.map(({ raw_content, content_preview, ...metadata }) => ({
+    id: metadata.id, raw: raw_content, preview: content_preview, metadata: JSON.stringify(metadata),
+  }));
+  const fingerprint = JSON.stringify([deviceUuid, indexedDb, entries.map(({ raw, preview, metadata }) => [
+    contentHash(metadata), raw.length, contentHash(raw), preview?.length, preview == null ? preview : contentHash(preview),
   ])]);
+  return { fingerprint, documents: entries };
+};
+
+const documentsEqual = (left: DocumentWriteState['documents'], right: DocumentWriteState['documents']) =>
+  left.length === right.length && left.every((doc, i) =>
+    doc.id === right[i].id && doc.raw === right[i].raw && doc.preview === right[i].preview &&
+    doc.metadata === right[i].metadata,
+  );
 
 const toPreviewDocument = (document: DocumentItem): DocumentItem => {
   const rawContentLength = document.raw_content_length ?? document.raw_content.length;
   const preview = (document.content_preview || document.raw_content).slice(0, DOCUMENT_CACHE_PREVIEW_CHARS);
+  // Structured blocks and image assets belong only in the full record.
+  const metadata = Object.fromEntries(Object.entries(document).filter(([key, value]) =>
+    key !== 'structured_blocks_meta' && (value === null || typeof value !== 'object'),
+  ));
   return {
-    ...document,
+    ...metadata,
+    id: document.id,
+    device_uuid: document.device_uuid,
+    title: document.title,
+    created_at: document.created_at,
     raw_content: preview,
     raw_content_length: rawContentLength,
     content_preview: preview,
@@ -114,8 +140,9 @@ const prepareDocumentsForStorage = (payload: DocumentCachePayload, previewOnly: 
   for (const document of documents) {
     const preview = toPreviewDocument(document);
     const part = JSON.stringify(preview);
-    bytes += measureStorageBytes(part) + (parts.length ? 1 : 0);
-    if (bytes > DOCUMENT_CACHE_MAX_BYTES) break;
+    const nextBytes = bytes + measureStorageBytes(part) + (parts.length ? 1 : 0);
+    if (nextBytes > DOCUMENT_CACHE_MAX_BYTES) continue;
+    bytes = nextBytes;
     previews.push(preview);
     parts.push(part);
   }
@@ -170,34 +197,46 @@ export const writeCachedDocuments = (documents: DocumentItem[]): void => {
 
   const deviceUuid = currentDeviceUuid();
   const indexedDb = canUseIndexedDbJsonStore();
-  const fingerprint = writeFingerprint(documents, deviceUuid, indexedDb);
-  if (documentCacheMemory !== null && lastWrittenDeviceUuid === deviceUuid && lastWrittenFingerprint === fingerprint) {
-    return;
-  }
+  const unique = uniqueDocuments(documents);
+  const snapshot = writeSnapshot(unique, deviceUuid, indexedDb);
+  // A pending B supersedes committed A, even when the next edit reverts to A.
+  const previous = pendingWrite ?? committedWrite;
+  if (previous?.sequence === writeSequence && previous.fingerprint === snapshot.fingerprint &&
+      documentsEqual(previous.documents, snapshot.documents)) return;
 
+  const write = { ...snapshot, sequence: ++writeSequence };
   const payload: DocumentCachePayload = {
     version: 1,
     updatedAt: new Date().toISOString(),
     deviceUuid,
-    documents: uniqueDocuments(documents),
+    documents: unique,
   };
-  lastWrittenDeviceUuid = deviceUuid;
-  lastWrittenFingerprint = fingerprint;
   documentCacheMemoryDeviceUuid = deviceUuid;
   if (indexedDb) {
     documentCacheMemory = payload.documents;
     writeLocalCache({ ...payload, storageBackend: 'indexedDB' }, true);
-    void putIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY, payload).catch(() => {
-      if (lastWrittenFingerprint === fingerprint) resetWriteFingerprint();
-    });
+    pendingWrite = write;
+    void putIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY, payload).then(
+      () => {
+        if (pendingWrite?.sequence !== write.sequence) return;
+        committedWrite = write;
+        pendingWrite = null;
+      },
+      () => {
+        if (pendingWrite?.sequence === write.sequence) pendingWrite = null;
+      },
+    );
   } else {
+    pendingWrite = null;
     documentCacheMemory = writeLocalCache(payload, false);
+    committedWrite = documentCacheMemory ? write : null;
     if (!documentCacheMemory) documentCacheMemoryDeviceUuid = null;
   }
 };
 
 export const hydrateCachedDocumentsFromIndexedDb = async (): Promise<DocumentItem[]> => {
   const startVersion = cacheWriteVersion;
+  resetWriteFingerprint();
   const payload = await getIndexedDbJsonRecord<Partial<DocumentCachePayload>>(DOCUMENT_CACHE_IDB_KEY);
   if (cacheWriteVersion !== startVersion) {
     return readCachedDocuments();
@@ -209,7 +248,6 @@ export const hydrateCachedDocumentsFromIndexedDb = async (): Promise<DocumentIte
   if (documents.length === 0) {
     return [];
   }
-  resetWriteFingerprint();
   documentCacheMemory = uniqueDocuments(documents);
   documentCacheMemoryDeviceUuid = currentDeviceUuid();
   if (typeof window !== 'undefined') {

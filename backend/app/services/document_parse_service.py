@@ -117,6 +117,7 @@ class DocumentParseDeps:
     # Router callbacks, including the entry points scheduled for later execution.
     chunk_and_store_with_retry: Callable[..., dict[str, int | str]]
     current_document_title: Callable[..., str]
+    delete_or_queue_public_object: Callable[..., bool]
     delete_document_source_objects: Callable[..., int]
     delete_document_vectors: Callable[..., int]
     delete_original: Callable[..., None]
@@ -403,6 +404,8 @@ def run_voice_note_task(
         job_type=deps.background_job_document_parse,
         resource_id=doc_id,
     )
+    audio_url: str | None = None
+    persisted = False
     try:
         audio_url = deps.upload_file(
             path,
@@ -442,6 +445,7 @@ def run_voice_note_task(
             source_file_name=original_name,
             indexability_level="caution",
         )
+        persisted = True
         if not deps.document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
             deps.delete_document_source_objects(
                 client=client,
@@ -471,6 +475,14 @@ def run_voice_note_task(
             },
         )
     except Exception as exc:
+        if audio_url and not persisted:
+            try:
+                deps.delete_or_queue_public_object(
+                    client=client, device_uuid=device_uuid, object_url=audio_url,
+                    allowed_prefix=f"voice-notes/{device_uuid}/", source_type="voice_note", source_id=doc_id,
+                )
+            except Exception:
+                deps.logger.warning("Could not clean up unpersisted voice note: doc_id=%s", doc_id)
         deps.mark_document_parse_error(client=client, doc_id=doc_id, device_uuid=device_uuid)
         deps.mark_background_job_failed(
             client=client,

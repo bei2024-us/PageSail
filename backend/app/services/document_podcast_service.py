@@ -36,6 +36,7 @@ class DocumentPodcastDeps:
     settings: Settings
     synthesize_measured_podcast: Callable[..., Any]
     synthesize_podcast_to_oss: Callable[..., Any]
+    delete_or_queue_public_object: Callable[..., bool]
     background_job_document_podcast: str
     doc_podcast_error_messages: dict[str, str]
     doc_podcast_error_stale: str
@@ -267,6 +268,8 @@ def generate_audio_and_update_document_podcast(
         job_type=deps.background_job_document_podcast,
         resource_id=podcast_id,
     )
+    audio_url: str | None = None
+    persisted = False
     try:
         measured = {}
         if hosts:
@@ -280,7 +283,7 @@ def generate_audio_and_update_document_podcast(
         else:
             audio_url = deps.synthesize_podcast_to_oss(script_text=script_text, device_uuid=device_uuid,
                                                   vcn=tts_voice, speech_rate=speech_rate)
-        (
+        result = (
             client.table("document_podcasts")
             .update(
                 {
@@ -296,6 +299,9 @@ def generate_audio_and_update_document_podcast(
             .eq("device_uuid", device_uuid)
             .execute()
         )
+        if not result.data:
+            raise RuntimeError("Podcast disappeared during synthesis")
+        persisted = True
         deps.mark_background_job_ready(
             client=client,
             device_uuid=device_uuid,
@@ -306,6 +312,14 @@ def generate_audio_and_update_document_podcast(
         )
     except Exception as exc:
         deps.logger.exception("Document podcast generation failed: podcast_id=%s", podcast_id)
+        if audio_url and not persisted:
+            try:
+                deps.delete_or_queue_public_object(
+                    client=client, device_uuid=device_uuid, object_url=audio_url,
+                    allowed_prefix=f"podcasts/{device_uuid}/", source_type="document_podcast", source_id=podcast_id,
+                )
+            except Exception:
+                deps.logger.warning("Could not clean up unpersisted podcast audio: podcast_id=%s", podcast_id)
         error_code = deps.classify_doc_podcast_error(exc)
         (
             client.table("document_podcasts")

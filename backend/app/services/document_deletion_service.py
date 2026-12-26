@@ -18,7 +18,7 @@ class DocumentDeletionDeps:
     get_supabase_client: Callable[[], Any]
     scoped_client: Callable[[Any, str], Any]
     get_or_create_collection: Callable[[], Any]
-    clear_inline_rag_cache: Callable[..., None]
+    invalidate_device_inline_cache: Callable[[str], int]
     delete_file_by_public_url: Callable[..., bool]
     delete_file_by_object_key: Callable[..., bool]
     enqueue_pending_object_deletion_from_public_url: Callable[..., bool]
@@ -63,8 +63,29 @@ def delete_document_vectors(deps: DocumentDeletionDeps, *, device_uuid: str, doc
             ids.append(str(raw_id))
     if ids:
         collection.delete(ids=ids)
-    deps.clear_inline_rag_cache(device_uuid=device_uuid)
+    deps.invalidate_device_inline_cache(device_uuid)
     return len(ids)
+
+
+def delete_or_queue_public_object(
+    deps: DocumentDeletionDeps, *, client, device_uuid: str, object_url: str,
+    allowed_prefix: str, source_type: str, source_id: str,
+) -> bool:
+    try:
+        return deps.delete_file_by_public_url(object_url, allowed_prefix=allowed_prefix)
+    except Exception as exc:
+        label = "Podcast audio" if source_type == "document_podcast" else "Document source"
+        deps.logger.warning("%s OSS deletion failed: type=%s id=%s", label, source_type, source_id)
+        try:
+            enqueued = deps.enqueue_pending_object_deletion_from_public_url(
+                client=client, device_uuid=device_uuid, object_url=object_url, allowed_prefix=allowed_prefix,
+                source_type=source_type, source_id=source_id, last_error=exc,
+            )
+        except Exception as enqueue_exc:
+            raise HTTPException(status_code=503, detail=f"Unable to delete or queue {label.lower()}") from enqueue_exc
+        if not enqueued:
+            raise HTTPException(status_code=503, detail=f"Unable to queue {label.lower()} deletion")
+        return False  # Queued, not deleted yet.
 
 
 def delete_document_podcast_audio_objects(
@@ -81,39 +102,11 @@ def delete_document_podcast_audio_objects(
         audio_url = str(row.get("audio_url") or "").strip()
         if not audio_url:
             continue
-        try:
-            if deps.delete_file_by_public_url(audio_url, allowed_prefix=allowed_prefix):
-                deleted_count += 1
-        except Exception as exc:
-            deps.logger.warning(
-                "Podcast audio OSS deletion failed: doc_id=%s podcast_id=%s",
-                doc_id,
-                row.get("id"),
-                exc_info=True,
-            )
-            try:
-                enqueued = deps.enqueue_pending_object_deletion_from_public_url(
-                    client=client,
-                    device_uuid=device_uuid,
-                    object_url=audio_url,
-                    allowed_prefix=allowed_prefix,
-                    source_type="document_podcast",
-                    source_id=str(row.get("id") or doc_id),
-                    last_error=exc,
-                )
-                if enqueued:
-                    deps.logger.info(
-                        "Enqueued pending podcast audio deletion: doc_id=%s podcast_id=%s",
-                        doc_id,
-                        row.get("id"),
-                    )
-            except Exception:
-                deps.logger.warning(
-                    "Pending podcast audio deletion enqueue failed: doc_id=%s podcast_id=%s",
-                    doc_id,
-                    row.get("id"),
-                    exc_info=True,
-                )
+        if delete_or_queue_public_object(
+            deps, client=client, device_uuid=device_uuid, object_url=audio_url, allowed_prefix=allowed_prefix,
+            source_type="document_podcast", source_id=str(row.get("id") or doc_id),
+        ):
+            deleted_count += 1
     return deleted_count
 
 
@@ -154,23 +147,11 @@ def delete_document_source_objects(deps: DocumentDeletionDeps, *, client, device
 
     deleted = 0
     for object_url, allowed_prefix, source_type in owned:
-        try:
-            if deps.delete_file_by_public_url(object_url, allowed_prefix=allowed_prefix):
-                deleted += 1
-        except Exception as exc:
-            deps.logger.warning("Document source OSS deletion failed: doc_id=%s type=%s", doc_id, source_type, exc_info=True)
-            try:
-                deps.enqueue_pending_object_deletion_from_public_url(
-                    client=client,
-                    device_uuid=device_uuid,
-                    object_url=object_url,
-                    allowed_prefix=allowed_prefix,
-                    source_type=source_type,
-                    source_id=doc_id,
-                    last_error=exc,
-                )
-            except Exception:
-                deps.logger.exception("Failed to queue document source OSS deletion: doc_id=%s", doc_id)
+        if delete_or_queue_public_object(
+            deps, client=client, device_uuid=device_uuid, object_url=object_url, allowed_prefix=allowed_prefix,
+            source_type=source_type, source_id=doc_id,
+        ):
+            deleted += 1
     return deleted
 
 
@@ -235,6 +216,7 @@ def delete_document_sync(deps: DocumentDeletionDeps, doc_id: UUID, device_uuid: 
             .eq("device_uuid", device_uuid)
             .execute()
         )
+        deps.invalidate_device_inline_cache(device_uuid)
         for table_name in ("handwritten_index_cards", "document_study_guides", "document_translations"):
             try:
                 client.table(table_name).delete().eq("doc_id", str(doc_id)).execute()

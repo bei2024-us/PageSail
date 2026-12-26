@@ -26,6 +26,7 @@ class RagInlineHit(BaseModel):
     embedding_score: float | None = None
     rerank_score: float | None = None
     lexical_score: float | None = None
+    rrf_score: float | None = None
     retrieval_channel: str | None = None
     section_title: str | None = None
     content_type: str | None = None

@@ -274,7 +274,7 @@ def test_document_refresh_preserves_card_but_delete_removes_it(env, monkeypatch)
     assert env.http.delete(DOCUMENT).json()["deleted_vector_count"] == 1
     env.collection.delete.assert_called_once_with(ids=args["ids"])
     assert [card["device_uuid"] for card in env.db.tables[TABLE]] == ["foreign"]
-    assert env.clear.call_count == 2
+    assert env.clear.call_count == 3
 
 
 def test_drafts_never_write_or_confirm(env, monkeypatch):

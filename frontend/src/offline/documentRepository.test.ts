@@ -13,6 +13,7 @@ import {
 import {
   __installIndexedDbJsonMemoryStoreForTests,
   __resetIndexedDbJsonMemoryStoreForTests,
+  getIndexedDbJsonRecord,
 } from './indexedDbJsonStore';
 import type { DocumentItem } from '../types/document';
 
@@ -171,6 +172,92 @@ test('identical writes are skipped but same-length edits and clear force persist
   writeCachedDocuments([edited]);
   assert.equal(writes.mock.callCount(), 3);
   assert.ok(storage.getItem(DOCUMENT_CACHE_KEY));
+});
+
+test('FNV-1a collisions still persist edits even when the caller reuses the document', () => {
+  const storage = installWindowShim();
+  const doc = createDocument('collision', '008i8ly3');
+  writeCachedDocuments([doc]);
+  doc.raw_content = '0-rzasge';
+  writeCachedDocuments([doc]);
+  assert.equal(JSON.parse(storage.getItem(DOCUMENT_CACHE_KEY)!).documents[0].raw_content, '0-rzasge');
+});
+
+test('IndexedDB aborts close handles, allow retry, and never clear a newer pending write', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+  type Transaction = { onabort?: () => void; oncomplete?: () => void; objectStore: () => unknown };
+  const transactions: Transaction[] = [];
+  const close = t.mock.fn();
+  const put = t.mock.fn();
+  const db = {
+    close,
+    transaction() {
+      const transaction = { objectStore: () => ({ put, get: () => ({ result: 'uncommitted' }) }) };
+      transactions.push(transaction);
+      return transaction;
+    },
+  };
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: {
+    open() {
+      const request = { result: db, onsuccess: () => {} };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  } });
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const first = createDocument('retry', 'A');
+  const second = createDocument('retry', 'B');
+  writeCachedDocuments([first]);
+  await tick();
+  transactions[0].onabort!();
+  await tick();
+  assert.equal(close.mock.callCount(), 1);
+  writeCachedDocuments([first]);
+  await tick();
+  assert.equal(put.mock.callCount(), 2);
+  transactions[1].oncomplete!();
+  await tick();
+  writeCachedDocuments([first]); // Committed duplicate.
+  writeCachedDocuments([second]);
+  writeCachedDocuments([first]); // Revert while B is pending.
+  await tick();
+  assert.equal(put.mock.callCount(), 4);
+  assert.equal(readCachedDocuments()[0].raw_content, 'A');
+  transactions[2].onabort!();
+  await tick();
+  writeCachedDocuments([first]);
+  await tick();
+  assert.equal(put.mock.callCount(), 4);
+  transactions[3].oncomplete!();
+  const read = getIndexedDbJsonRecord('aborted');
+  await tick();
+  transactions[4].onabort!();
+  await assert.rejects(read, /abort offline indexedDB record read/);
+  assert.equal(close.mock.callCount(), 5);
+});
+
+test('previews omit heavy metadata and skip an oversized entry without using the remaining budget', () => {
+  const storage = installWindowShim();
+  const store = __installIndexedDbJsonMemoryStoreForTests();
+  const huge = 'x'.repeat(1_600_000);
+  const heavy = {
+    ...createDocument('heavy', 'body'),
+    structured_blocks_meta: [{ text_excerpt: huge }],
+    image_assets: [{ image_url: huge }],
+  };
+  const oversized = { ...createDocument('oversized', 'large'), title: huge };
+  writeCachedDocuments([heavy, oversized, createDocument('small', 'small content')]);
+  const previews: DocumentItem[] = JSON.parse(storage.getItem(DOCUMENT_CACHE_KEY)!).documents;
+  assert.deepEqual(previews.map((doc) => doc.id), ['heavy', 'small']);
+  assert.equal(previews[0].structured_blocks_meta, undefined);
+  assert.equal(previews[0].image_assets, undefined);
+  const full = store.get(`${DOCUMENT_CACHE_KEY}:full`) as { documents: DocumentItem[] };
+  assert.equal(full.documents[0].structured_blocks_meta?.[0].text_excerpt, huge);
+  assert.equal(full.documents.length, 3);
 });
 
 test('deduplication respects device, backend, and removal and skips duplicate IndexedDB puts', () => {

@@ -21,6 +21,14 @@ test('only a redundant leading title is removed before assigning paragraph IDs',
   assert.equal(buildReaderBlocks('# Only', 'Only')[0].plainText, 'Only');
 });
 
+test('duplicate stable paragraph IDs are disambiguated within one document', () => {
+  const blocks = buildReaderBlocks('008i8ly3\n\n0-rzasge\n\n008i8ly3', '');
+  const ids = blocks.map((block) => block.id);
+  assert.equal(ids[0], buildReaderBlocks('008i8ly3', '')[0].id);
+  assert.equal(ids[1], `${ids[0]}-2`);
+  assert.equal(new Set(ids).size, 3);
+});
+
 test('lists retain item order and GFM tables retain alignment syntax', () => {
   const table = '| A | B |\n| :--- | ---: |\n| 1 | 2 |';
   const blocks = buildReaderBlocks(`- a\n* b\n\n1. x\n2. y\n\n${table}`, '');

@@ -1,10 +1,11 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.v1 import documents as documents_api
+from app.api.v1 import documents as documents_api, rag
 from app.core.deps import get_device_uuid
 
 
@@ -240,6 +241,26 @@ class DocumentDeleteTest(unittest.TestCase):
         self.assertFalse(any(row["id"] == _DOC_ID for row in fake_db.tables["documents"]))
         self.assertFalse(any(row["id"] == "pod-1" for row in fake_db.tables["document_podcasts"]))
 
+    def test_uncompensated_object_deletion_preserves_tombstone(self):
+        for source in ("document_podcast", "document_image"):
+            for failure in (None, RuntimeError("queue unavailable")):
+                db = _FakeSupabaseClient()
+                if source == "document_image":
+                    db.tables["documents"][0]["image_assets"] = [{"image_url": "https://bucket.test/mineru-images/a.png"}]
+                with (
+                    self.subTest(source=source, failure=failure),
+                    patch.object(documents_api, "get_supabase_client", return_value=db),
+                    patch.object(documents_api, "get_or_create_collection", return_value=_FakeCollection()),
+                    patch.object(documents_api, "delete_file_by_public_url", side_effect=RuntimeError("oss down")),
+                    patch.object(documents_api, "enqueue_pending_object_deletion_from_public_url",
+                                 side_effect=failure, return_value=False) as enqueue,
+                ):
+                    response = self.client.delete(f"/api/v1/documents/{_DOC_ID}")
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(enqueue.call_args.kwargs["source_type"], source)
+                    self.assertEqual(db.tables["documents"][0]["parse_status"], "deleting")
+                    self.assertEqual(db.tables["document_podcasts"][0]["id"], "pod-1")
+
     @patch.object(documents_api, "get_or_create_collection")
     @patch.object(documents_api, "get_supabase_client")
     def test_child_table_failure_keeps_tombstone_and_document_row(
@@ -249,8 +270,11 @@ class DocumentDeleteTest(unittest.TestCase):
         mock_get_supabase_client.return_value = fake_db
         mock_get_collection.return_value = _FakeCollection()
 
+        generation = rag._capture_cache_generation(_DEVICE)
         response = self.client.delete(f"/api/v1/documents/{_DOC_ID}")
 
+        mock_get_collection.assert_not_called()
+        self.assertNotEqual(rag._capture_cache_generation(_DEVICE), generation)
         self.assertEqual(response.status_code, 503)
         row = next(row for row in fake_db.tables["documents"] if row["id"] == _DOC_ID)
         self.assertEqual(row["parse_status"], "deleting")
@@ -289,6 +313,55 @@ class DocumentDeleteTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
         mock_get_collection.assert_not_called()
+
+
+@pytest.mark.parametrize("kind,prefix", [("document_podcast", "podcasts"), ("voice_note", "voice-notes")])
+@pytest.mark.parametrize("persisted", [False, True])
+def test_only_unpersisted_audio_is_cleaned_up(monkeypatch, tmp_path, kind, prefix, persisted):
+    db = _FakeSupabaseClient()
+    url = f"https://bucket.test/{prefix}/{_DEVICE}/new.wav"
+    delete = Mock(side_effect=RuntimeError("oss down"))
+    enqueue = Mock(side_effect=RuntimeError("queue down"))
+    failed = Mock()
+    monkeypatch.setattr(documents_api, "get_supabase_client", lambda: db)
+    monkeypatch.setattr(documents_api, "delete_file_by_public_url", delete)
+    monkeypatch.setattr(documents_api, "enqueue_pending_object_deletion_from_public_url", enqueue)
+    monkeypatch.setattr(documents_api, "mark_background_job_processing", Mock())
+    monkeypatch.setattr(documents_api, "mark_background_job_ready", Mock(side_effect=RuntimeError("job update")))
+    monkeypatch.setattr(documents_api, "mark_background_job_failed", failed)
+    if kind == "document_podcast":
+        update = _TableQuery.update
+
+        def save(query, payload):
+            if not persisted and payload.get("status") == "ready":
+                raise RuntimeError("podcast update")
+            return update(query, payload)
+
+        monkeypatch.setattr(_TableQuery, "update", save)
+        monkeypatch.setattr(documents_api, "synthesize_podcast_to_oss", Mock(return_value=url))
+        documents_api._generate_audio_and_update_document_podcast("pod-1", _DEVICE, "script")
+        assert db.tables["document_podcasts"][0]["status"] == "failed"
+    else:
+        monkeypatch.setattr(documents_api, "upload_file", Mock(return_value=url))
+        monkeypatch.setattr(documents_api, "transcribe_voice_note", Mock(return_value=None))
+        monkeypatch.setattr(documents_api, "_update_document_after_parse",
+                            Mock(side_effect=None if persisted else RuntimeError("voice update")))
+        monkeypatch.setattr(documents_api, "_document_accepts_vectors", Mock(return_value=True))
+        monkeypatch.setattr(documents_api, "_vectorize_document_content", Mock(return_value=None))
+        mark_error = Mock()
+        monkeypatch.setattr(documents_api, "_mark_document_parse_error", mark_error)
+        documents_api._run_voice_note_task(doc_id=_DOC_ID, device_uuid=_DEVICE, title="Voice", original_name="a.wav",
+                                           safe_duration=1, trimmed_note="", local_path=str(tmp_path / "a.wav"))
+        mark_error.assert_called_once()
+    failed.assert_called_once()
+    if persisted:
+        delete.assert_not_called()
+        enqueue.assert_not_called()
+    else:
+        delete.assert_called_once_with(url, allowed_prefix=f"{prefix}/{_DEVICE}/")
+        enqueue.assert_called_once()
+        assert enqueue.call_args.kwargs["source_type"] == kind
+        assert enqueue.call_args.kwargs["object_url"] == url
 
 
 if __name__ == "__main__":
