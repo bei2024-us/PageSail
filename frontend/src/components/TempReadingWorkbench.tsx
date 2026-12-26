@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkPlus,
+  CheckSquare,
   Clock,
   FileText,
+  HelpCircle,
   Languages,
   Search,
   ShieldCheck,
@@ -27,15 +29,28 @@ import {
 } from '../lib/libraryLookup';
 import type { LocalPdfSelectionContext, LocalPdfSession } from '../lib/localPdfSession';
 import {
+  CHECKLIST_DATE_STATUS_META,
   MAX_EPHEMERAL_PAGES,
   MAX_EPHEMERAL_TOTAL_CHARS,
+  buildChecklistExcerptInput,
   buildEphemeralPageExcerptInput,
   collectSelectedPagesText,
   parsePageSelectionSpec,
   type CollectedPagesPreview,
 } from '../lib/ephemeralPageHelper';
 import {
+  MAX_TEMP_QUESTION_SCAN_PAGES,
+  buildQuestionAnswerExcerptInput,
+  extractTempPdfPageCorpus,
+  listSavedQuestionsForMatching,
+  matchQuestionsAgainstTempCorpus,
+  type SavedQuestionItem,
+  type TempPdfCorpus,
+  type TempQuestionMatchResult,
+} from '../lib/tempQuestionMatcher';
+import {
   processEphemeralPages,
+  type EphemeralPageChecklistItem,
   type EphemeralPageMode,
   type EphemeralPageResponse,
 } from '../api/ephemeralPage';
@@ -99,10 +114,12 @@ export default function TempReadingWorkbench({
   const searchSeqRef = useRef(0);
   const pdfSessionRef = useRef<LocalPdfSession | null>(null);
   const pageProcessAbortRef = useRef<AbortController | null>(null);
+  const questionScanAbortRef = useRef<AbortController | null>(null);
 
   const [mobilePane, setMobilePane] = useState<'source' | 'tools'>('source');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageCount, setPageCount] = useState(0);
+  const [jumpRequest, setJumpRequest] = useState<{ page: number; seq: number } | null>(null);
   const [imageZoom, setImageZoom] = useState(1);
   const [query, setQuery] = useState('');
   const [scopeMode, setScopeMode] = useState<SearchScopeMode>('all');
@@ -136,6 +153,24 @@ export default function TempReadingWorkbench({
   const [pageError, setPageError] = useState('');
   const [pagePreview, setPagePreview] = useState<CollectedPagesPreview | null>(null);
   const [pageResult, setPageResult] = useState<EphemeralPageResponse | null>(null);
+  const [selectedChecklistIndices, setSelectedChecklistIndices] = useState<number[]>([]);
+
+  const [questionPanelOpen, setQuestionPanelOpen] = useState(false);
+  const [customQuestionInput, setCustomQuestionInput] = useState('');
+  const [questionScanBusy, setQuestionScanBusy] = useState(false);
+  const [questionError, setQuestionError] = useState('');
+  const [questionCorpusMeta, setQuestionCorpusMeta] = useState<Pick<
+    TempPdfCorpus,
+    'totalPages' | 'scannedTextPages' | 'skippedScanOnlyPages' | 'truncatedByPageLimit'
+  > | null>(null);
+  const [questionMatches, setQuestionMatches] = useState<TempQuestionMatchResult[]>([]);
+  const [questionRevision, setQuestionRevision] = useState(0);
+
+  const visibleDocIdSet = useMemo(() => new Set(visibleDocs.map((d) => d.id)), [visibleDocs]);
+  const savedQuestions = useMemo(
+    () => listSavedQuestionsForMatching(visibleDocIdSet),
+    [visibleDocIdSet, questionRevision],
+  );
 
   const byokConfig = useMemo(() => loadByokConfig(undefined, device), [device]);
   const ephemeralDestinationLabel = useMemo(() => {
@@ -155,9 +190,15 @@ export default function TempReadingWorkbench({
     () => () => {
       ephemeralAbortRef.current?.abort();
       pageProcessAbortRef.current?.abort();
+      questionScanAbortRef.current?.abort();
     },
     [],
   );
+
+  const jumpToSourcePage = useCallback((pageNum: number) => {
+    setJumpRequest((prev) => ({ page: Math.max(1, Math.floor(pageNum)), seq: (prev?.seq ?? 0) + 1 }));
+    setMobilePane('source');
+  }, []);
 
   const folderOptions = useMemo(
     () => [{ id: 'inbox', name: '待整理' }, ...filing.folders],
@@ -319,6 +360,7 @@ export default function TempReadingWorkbench({
       );
       if (controller.signal.aborted) return;
       setPageResult(res);
+      setSelectedChecklistIndices([]);
       setPagePreview(null);
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -345,6 +387,117 @@ export default function TempReadingWorkbench({
       setNotice(`已保存摘录（原件未保存 · ${coverageLabel}），可在书架搜索找回。`);
     } else {
       setNotice('未能保存摘录，请检查本机存储空间。');
+    }
+  };
+
+  const handleSaveChecklistItem = (item: EphemeralPageChecklistItem) => {
+    const saved = addReaderAnnotation(
+      buildChecklistExcerptInput(item, {
+        fileName: session.fileName,
+        contentHash: session.contentHash,
+        coverageLabel: pageResult?.coverage_label,
+      }),
+    );
+    if (saved) {
+      setNotice(`已保存任务「${item.task}」（原件未保存），可在书架搜索找回。`);
+    } else {
+      setNotice('未能保存任务，请检查本机存储空间。');
+    }
+  };
+
+  const handleSaveSelectedChecklist = () => {
+    const items = pageResult?.checklist_items ?? [];
+    const chosen = selectedChecklistIndices
+      .filter((idx) => idx >= 0 && idx < items.length)
+      .map((idx) => items[idx]);
+    if (chosen.length === 0) return;
+    let savedCount = 0;
+    for (const item of chosen) {
+      const saved = addReaderAnnotation(
+        buildChecklistExcerptInput(item, {
+          fileName: session.fileName,
+          contentHash: session.contentHash,
+          coverageLabel: pageResult?.coverage_label,
+        }),
+      );
+      if (saved) savedCount += 1;
+    }
+    setSelectedChecklistIndices([]);
+    setNotice(
+      savedCount > 0
+        ? `已保存 ${savedCount} 条行动清单摘录（原件未保存），可在书架搜索找回。`
+        : '未能保存所选清单条目，请检查本机存储空间。',
+    );
+  };
+
+  const handleScanOldQuestions = async () => {
+    const sessionHandle = pdfSessionRef.current;
+    if (!sessionHandle || pageCount <= 0 || questionScanBusy) return;
+    const extraQuestion = customQuestionInput.trim();
+    const candidates: SavedQuestionItem[] = [
+      ...(extraQuestion
+        ? [
+            {
+              id: `adhoc-${Date.now()}`,
+              question: extraQuestion,
+              isUnanswered: true,
+              createdAt: new Date().toISOString(),
+            },
+          ]
+        : []),
+      ...savedQuestions,
+    ];
+    if (candidates.length === 0) {
+      setQuestionError('本机暂无已存问题，可先在上方输入一条想核对的问题。');
+      return;
+    }
+    questionScanAbortRef.current?.abort();
+    const controller = new AbortController();
+    questionScanAbortRef.current = controller;
+    setQuestionScanBusy(true);
+    setQuestionError('');
+    try {
+      const corpus = await extractTempPdfPageCorpus(sessionHandle, pageCount, {
+        maxPages: MAX_TEMP_QUESTION_SCAN_PAGES,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      const matches = matchQuestionsAgainstTempCorpus(candidates, corpus, {
+        deviceUuid: device,
+        maxHitsPerQuestion: 2,
+      });
+      setQuestionCorpusMeta({
+        totalPages: corpus.totalPages,
+        scannedTextPages: corpus.scannedTextPages,
+        skippedScanOnlyPages: corpus.skippedScanOnlyPages,
+        truncatedByPageLimit: corpus.truncatedByPageLimit,
+      });
+      setQuestionMatches(matches);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setQuestionError('本机扫描 PDF 文字层失败，请稍后重试。');
+    } finally {
+      if (!controller.signal.aborted) {
+        setQuestionScanBusy(false);
+      }
+    }
+  };
+
+  const handleSaveQuestionEvidence = (questionText: string, evidenceText: string, pageNumber: number) => {
+    const saved = addReaderAnnotation(
+      buildQuestionAnswerExcerptInput({
+        question: questionText,
+        evidenceText,
+        fileName: session.fileName,
+        contentHash: session.contentHash,
+        pageNumber,
+      }),
+    );
+    if (saved) {
+      setQuestionRevision((v) => v + 1);
+      setNotice(`已存为答案摘录（原件未保存 · 第 ${pageNumber} 页），可在书架搜索找回。`);
+    } else {
+      setNotice('未能保存答案摘录，请检查本机存储空间。');
     }
   };
 
@@ -522,7 +675,7 @@ export default function TempReadingWorkbench({
         >
           <Sparkles size={14} />
           <span>对照与页处理</span>
-          {(groups.length > 0 || activeSelection || pageResult) && (
+          {(groups.length > 0 || activeSelection || pageResult || questionMatches.length > 0) && (
             <span
               className={
                 'rounded-full px-1.5 py-0.5 text-[10px] leading-none ' +
@@ -531,7 +684,7 @@ export default function TempReadingWorkbench({
                   : 'bg-[#6B46C1]/15 text-[#5B35B5] dark:bg-violet-400/20 dark:text-violet-200')
               }
             >
-              {pageResult ? '已生成' : groups.length > 0 ? groups.length : '新'}
+              {pageResult ? '已生成' : questionMatches.length > 0 ? '线索' : groups.length > 0 ? groups.length : '新'}
             </span>
           )}
         </button>
@@ -549,6 +702,8 @@ export default function TempReadingWorkbench({
             <LocalPdfViewer
               source={session.source}
               fileName={session.fileName}
+              targetPage={jumpRequest?.page ?? null}
+              targetPageTrigger={jumpRequest?.seq ?? 0}
               dark={dark}
               onSessionReady={(handle) => {
                 pdfSessionRef.current = handle;
@@ -695,12 +850,13 @@ export default function TempReadingWorkbench({
                     />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] sm:grid-cols-4">
                     {(
                       [
                         ['summary', '要点摘要'],
                         ['terminology', '术语解释'],
                         ['translate', '整页翻译'],
+                        ['checklist', '行动清单'],
                       ] as const
                     ).map(([modeKey, label]) => (
                       <button
@@ -886,8 +1042,217 @@ export default function TempReadingWorkbench({
                           ))}
                         </div>
                       )}
+                      {pageResult.mode === 'checklist' && (pageResult.checklist_items?.length ?? 0) > 0 && (
+                        <div
+                          data-testid="selected-page-checklist-items"
+                          className="space-y-2 border-t border-cyan-500/20 pt-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                            <span className="opacity-80">不会自动保存，请勾选或逐条确认存为摘录</span>
+                            {selectedChecklistIndices.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleSaveSelectedChecklist}
+                                className="rounded bg-[#6B46C1] px-2 py-0.5 font-medium text-white"
+                              >
+                                保存已勾选（{selectedChecklistIndices.length}）
+                              </button>
+                            )}
+                          </div>
+                          {(pageResult.checklist_items ?? []).map((item, idx) => {
+                            const statusMeta =
+                              CHECKLIST_DATE_STATUS_META[item.due_date_status] ??
+                              CHECKLIST_DATE_STATUS_META.unspecified;
+                            const checked = selectedChecklistIndices.includes(idx);
+                            return (
+                              <div
+                                key={`${item.task}-${item.source_page}-${idx}`}
+                                className="space-y-1.5 rounded-lg bg-white/75 p-2.5 dark:bg-black/25"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 font-semibold">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        setSelectedChecklistIndices((prev) =>
+                                          prev.includes(idx)
+                                            ? prev.filter((i) => i !== idx)
+                                            : [...prev, idx],
+                                        )
+                                      }
+                                      className="mt-0.5 accent-[#6B46C1]"
+                                    />
+                                    <span className="break-words">{item.task}</span>
+                                  </label>
+                                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${statusMeta.className}`}>
+                                    {statusMeta.label}
+                                  </span>
+                                </div>
+                                <div className="space-y-0.5 text-[11px] opacity-90">
+                                  <p>截止时间：{item.due_date || '原文未写明'}</p>
+                                  {item.due_date_note && (
+                                    <p className="text-amber-800 dark:text-amber-200">
+                                      歧义提示：{item.due_date_note}
+                                    </p>
+                                  )}
+                                  <p>格式要求：{item.format_requirement || '原文未写明'}</p>
+                                  <p>提交方式：{item.submission_method || '原文未写明'}</p>
+                                </div>
+                                {item.quote && (
+                                  <p className="border-l-2 border-current/20 pl-2 opacity-75">
+                                    “{item.quote}”
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[10px]">
+                                  <button
+                                    type="button"
+                                    onClick={() => jumpToSourcePage(item.source_page)}
+                                    className="font-medium text-sky-700 hover:underline dark:text-sky-300"
+                                  >
+                                    跳到第 {item.source_page} 页 ↗
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveChecklistItem(item)}
+                                    className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                                  >
+                                    确认存为摘录
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {isPdfMime(session.mime) && pageCount > 0 && (
+            <div
+              data-testid="old-questions-matcher"
+              className={
+                'shrink-0 rounded-xl border text-xs ' +
+                (dark ? 'border-slate-700/80 bg-slate-800/40' : 'border-slate-200 bg-slate-50/80')
+              }
+            >
+              <button
+                type="button"
+                aria-expanded={questionPanelOpen}
+                onClick={() => {
+                  setQuestionPanelOpen((prev) => !prev);
+                  setQuestionError('');
+                }}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 font-medium"
+              >
+                <span className="flex items-center gap-1.5">
+                  <HelpCircle size={14} className="text-emerald-600 dark:text-emerald-400" />
+                  新材料答旧问题（纯本机 · 已存 {savedQuestions.length} 题）
+                </span>
+                <span className="text-[11px] opacity-70">{questionPanelOpen ? '收起' : '展开'}</span>
+              </button>
+
+              {questionPanelOpen && (
+                <div className="max-h-[42vh] space-y-2 overflow-y-auto border-t border-current/10 px-3 pb-3 pt-2.5">
+                  <p className="text-[11px] opacity-75">
+                    仅在内存中扫描前 {MAX_TEMP_QUESTION_SCAN_PAGES} 页本机文字层（零外发），关闭工作台自动销毁临时索引。
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      aria-label="补充临时待查问题"
+                      placeholder="可选：补充一条想核对的问题…"
+                      value={customQuestionInput}
+                      onChange={(e) => setCustomQuestionInput(e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-current/20 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={questionScanBusy}
+                    onClick={() => void handleScanOldQuestions()}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-600/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/15 disabled:opacity-45 dark:border-emerald-400/40 dark:text-emerald-300"
+                  >
+                    <CheckSquare size={13} />
+                    {questionScanBusy ? '本机扫描中…' : '扫描本机文字找线索'}
+                  </button>
+                  {questionError && (
+                    <p role="alert" className="text-[11px] text-red-700 dark:text-red-300">
+                      {questionError}
+                    </p>
+                  )}
+                  {questionCorpusMeta && (
+                    <div className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-200">
+                      已在本机扫描 {questionCorpusMeta.scannedTextPages.length} 页文字层
+                      {questionCorpusMeta.truncatedByPageLimit
+                        ? `（文档共 ${questionCorpusMeta.totalPages} 页，仅扫描前 ${MAX_TEMP_QUESTION_SCAN_PAGES} 页）`
+                        : ''}
+                      {questionCorpusMeta.skippedScanOnlyPages.length > 0
+                        ? `；跳过无文字扫描页：第 ${questionCorpusMeta.skippedScanOnlyPages.join('、')} 页`
+                        : ''}
+                      。
+                    </div>
+                  )}
+                  {questionMatches.map((entry) => (
+                    <div
+                      key={entry.question.id}
+                      className="space-y-1.5 rounded-lg border border-current/10 bg-white/75 p-2.5 text-[11px] dark:bg-black/25"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <p className="font-semibold">{entry.question.question}</p>
+                        {entry.question.isUnanswered && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-200">
+                            待补原文
+                          </span>
+                        )}
+                      </div>
+                      {entry.hits.length === 0 ? (
+                        <p className="opacity-65">在已扫描的文字页中未找到明显线索。</p>
+                      ) : (
+                        entry.hits.map((hit, idx) => (
+                          <div key={`${hit.pageNumber}-${idx}`} className="space-y-1 rounded bg-slate-400/10 p-2">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                                第 {hit.pageNumber} 页
+                              </span>
+                              {hit.matchedViaConfirmedTerm && (
+                                <span className="rounded bg-[rgba(107,70,193,0.12)] px-1.5 py-0.5 text-[#5B35B5] dark:bg-[rgba(167,139,250,0.2)] dark:text-[#DDD6FE]">
+                                  已确认词条：{hit.matchedViaConfirmedTerm}
+                                </span>
+                              )}
+                            </div>
+                            <p className="break-words opacity-90">{hit.snippet}</p>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={() => jumpToSourcePage(hit.pageNumber)}
+                                className="font-medium text-sky-700 hover:underline dark:text-sky-300"
+                              >
+                                跳到第 {hit.pageNumber} 页 ↗
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSaveQuestionEvidence(
+                                    entry.question.question,
+                                    hit.snippet,
+                                    hit.pageNumber,
+                                  )
+                                }
+                                className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                              >
+                                存为答案摘录
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

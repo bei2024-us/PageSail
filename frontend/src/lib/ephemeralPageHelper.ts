@@ -1,5 +1,6 @@
 import type { LocalPdfSession } from './localPdfSession';
 import type { ReaderAnnotationKind, SourceProvenance } from '../offline/readerAnnotations';
+import type { ChecklistDateStatus, EphemeralPageChecklistItem } from '../api/ephemeralPage';
 
 export const MAX_EPHEMERAL_PAGES = 3;
 export const MAX_EPHEMERAL_TOTAL_CHARS = 8000;
@@ -217,6 +218,73 @@ export function buildQuickLookupExcerptInput(
     },
     selectedText: selectedText.trim(),
     ...(trimmedNote ? { note: trimmedNote } : {}),
+  };
+}
+
+export const CHECKLIST_DATE_STATUS_META: Record<
+  ChecklistDateStatus,
+  { label: string; className: string }
+> = {
+  explicit: {
+    label: '明确截止',
+    className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  },
+  ambiguous: {
+    label: '日期有歧义 · 请核对',
+    className: 'bg-amber-500/20 text-amber-800 dark:text-amber-200',
+  },
+  unspecified: {
+    label: '未写明',
+    className: 'bg-slate-500/15 text-slate-700 dark:text-slate-300',
+  },
+};
+
+export function buildChecklistExcerptInput(
+  item: EphemeralPageChecklistItem,
+  meta: {
+    fileName: string;
+    contentHash?: string;
+    coverageLabel?: string;
+  },
+): {
+  docId: string;
+  paragraphIndex: number;
+  kind: ReaderAnnotationKind;
+  sourceUnarchived: true;
+  sourceProvenance: SourceProvenance;
+  selectedText: string;
+  note: string;
+} {
+  const pageNumber = Math.max(1, Math.floor(item.source_page || 1));
+  const pageIndex = pageNumber - 1;
+  const dueText = item.due_date?.trim() || '原文未写明';
+  const statusLabel = CHECKLIST_DATE_STATUS_META[item.due_date_status]?.label ?? '未写明';
+  const lines = [
+    `任务：${item.task.trim()}`,
+    `截止时间：${dueText}（${statusLabel}）`,
+  ];
+  if (item.due_date_note?.trim()) {
+    lines.push(`日期说明：${item.due_date_note.trim()}`);
+  }
+  lines.push(`格式要求：${item.format_requirement?.trim() || '原文未写明'}`);
+  lines.push(`提交方式：${item.submission_method?.trim() || '原文未写明'}`);
+  if (item.quote?.trim()) {
+    lines.push(`原文核对：${item.quote.trim()}`);
+  }
+  const summary = lines.join('\n');
+  return {
+    docId: '',
+    paragraphIndex: pageIndex,
+    kind: 'qa_excerpt',
+    sourceUnarchived: true,
+    sourceProvenance: {
+      fileName: meta.fileName,
+      pageIndex,
+      section: meta.coverageLabel || `行动清单 · 第 ${pageNumber} 页`,
+      ...(meta.contentHash ? { contentHash: meta.contentHash } : {}),
+    },
+    selectedText: item.quote?.trim() || item.task.trim(),
+    note: summary,
   };
 }
 
