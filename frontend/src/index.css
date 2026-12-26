@@ -317,6 +317,26 @@ body {
   }
 }
 
+dialog[aria-label="关于页航"] {
+  top: auto;
+  margin-block: 0;
+  width: calc(100% - 2rem);
+  max-height: calc(100dvh - 2.5rem);
+  overflow-y: auto;
+  transition: opacity var(--duration-enter) ease-out, scale var(--duration-enter) ease-out;
+}
+dialog[aria-label="关于页航"]::backdrop {
+  background-color: rgb(0 0 0 / 35%);
+  transition: background-color var(--duration-enter) ease-out;
+}
+@starting-style {
+  dialog[aria-label="关于页航"][open] { opacity: 0; scale: .98; }
+  dialog[aria-label="关于页航"][open]::backdrop { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog[aria-label="关于页航"], dialog[aria-label="关于页航"]::backdrop { transition: none; }
+}
+
 @media (min-width: 700px) and (min-height: 480px), (min-width: 1000px) and (orientation: landscape) {
   #root { max-width: none; box-shadow: none; }
   .dark #root { background-color: var(--color-bg-night); }
@@ -324,7 +344,7 @@ body {
   .library-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
   .library-grid > * { min-width: 0; margin-block: 0; }
   .library-grid > button { grid-column: 1 / -1; }
-  .tablet-note, .tablet-import, [role="dialog"][aria-label="关于页航"] {
+  .tablet-note, .tablet-import, dialog[aria-label="关于页航"] {
     top: 50%; bottom: auto; translate: 0 -50%; width: calc(100% - 48px);
     max-height: calc(100dvh - 48px); overflow-y: auto; border-radius: 28px;
   }
@@ -492,7 +512,7 @@ body {
   .library-search-trigger svg { color: #9ca3af; }
   .dark .library-search-trigger, .dark .search-results { background: #252529; color: #d1d5db; }
   .search-results { background: white; }
-  .page-content [role="dialog"][aria-label="关于页航"] { max-width: min(600px,calc(100vw - 48px)); }
+  .page-content dialog[aria-label="关于页航"] { max-width: min(600px,calc(100vw - 48px)); }
   .page-content [aria-label="关于页航"] p { overflow-wrap: break-word; }
 
   .voice-screen {
@@ -608,6 +628,36 @@ body {
 .home-greeting[data-hidden=true] { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .home-greeting { transition: none; } }
 [data-rag-paragraph] { scroll-margin-top: calc(76px + env(safe-area-inset-top)); }
+.reader-block-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 120px;
+}
+
+.dual-pane-container { container-type: inline-size; }
+.dual-pane-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .dual-pane-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@supports (container-type: inline-size) {
+  .dual-pane-grid { grid-template-columns: minmax(0, 1fr); }
+  @container (min-width: 900px) {
+    .dual-pane-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+}
+
+@supports (position-area: block-end) {
+  .reader-translation-details {
+    position: fixed;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    inset: auto;
+    margin-top: 4px;
+  }
+}
 .reader-outline { display: flex; flex-direction: column; overflow: hidden; }
 .reader-outline-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .outline-row { display: flex; align-items: center; }
@@ -651,31 +701,43 @@ body {
   .tablet-sidebar[data-sliding=true] + .page-content { transition: margin-left 220ms cubic-bezier(.2,.75,.25,1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reader-page { --reader-enter-x: 0px; --reader-enter-y: 0px; animation-duration: 80ms; }
+  .page-content[data-fallback-motion=true] > .reader-page { animation: none; }
   .reader-column, .tablet-sidebar, .tablet-sidebar + .page-content { transition-duration: 0s !important; }
 }
 
 .page-content[data-view="reader"] > .tablet-home { display: none; }
 
-html[data-reader-route] { --route-time: 170ms; }
-html[data-reader-route]::view-transition-group(root) { animation: none; }
-html[data-reader-route]::view-transition-old(root),
-html[data-reader-route]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-html[data-reader-route=enter]::view-transition-new(root) {
-  animation: reader-route-slide var(--route-time) cubic-bezier(.25,.65,.35,1) both;
+:root {
+  --duration-exit: 150ms;
+  --duration-enter: 200ms;
+  --duration-move: 240ms;
 }
-html[data-reader-route=exit]::view-transition-old(root) {
-  z-index: 1; animation: reader-route-slide var(--route-time) cubic-bezier(.25,.65,.35,1) reverse both;
+::view-transition { pointer-events: none; }
+::view-transition-group(.nav-forward),
+::view-transition-group(.nav-back) { animation-duration: var(--duration-move); }
+::view-transition-old(.nav-forward), ::view-transition-new(.nav-back) { --nav-offset: -16px; }
+::view-transition-new(.nav-forward), ::view-transition-old(.nav-back) { --nav-offset: 16px; }
+::view-transition-old(.nav-forward), ::view-transition-old(.nav-back) {
+  animation: page-fade var(--duration-exit) ease-in reverse both,
+             page-slide var(--duration-move) ease-in reverse both;
 }
-@keyframes reader-route-slide {
-  from { opacity: 0; transform: translate(var(--route-x,0px),var(--route-y,16px)); }
-  to { opacity: 1; transform: translate(0,0); }
+::view-transition-new(.nav-forward), ::view-transition-new(.nav-back) {
+  animation: page-fade var(--duration-enter) ease-out both,
+             page-slide var(--duration-move) cubic-bezier(.2,.75,.25,1) both;
 }
-@media (orientation: landscape) {
-  html[data-reader-route] { --route-x: 36px; --route-y: 0px; }
+::view-transition-old(.fade-in), ::view-transition-old(.fade-out) {
+  animation: page-fade var(--duration-exit) ease-in reverse both;
 }
+::view-transition-new(.fade-in), ::view-transition-new(.fade-out) {
+  animation: page-fade var(--duration-enter) ease-out both;
+}
+@keyframes page-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes page-slide { from { translate: var(--nav-offset) 0; } to { translate: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
-  html[data-reader-route] { --route-x: 0px; --route-y: 0px; --route-time: 80ms; }
+  ::view-transition-old(*), ::view-transition-new(*), ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
 }
 
 

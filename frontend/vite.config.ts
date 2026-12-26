@@ -112,13 +112,6 @@ export default defineConfig(({ mode }) => {
             if (normalized.includes('/motion/')) {
               return 'vendor-motion';
             }
-            if (
-              normalized.includes('/antd/') ||
-              normalized.includes('/@ant-design/') ||
-              normalized.includes('/rc-')
-            ) {
-              return 'vendor-antd';
-            }
             if (normalized.includes('/lucide-react/')) {
               return 'vendor-icons';
             }

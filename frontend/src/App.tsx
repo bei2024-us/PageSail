@@ -1,6 +1,5 @@
 import { classic } from './lib/quietMode';
-import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, lazy, Suspense } from 'react';
-import { flushSync } from 'react-dom';
+import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, addTransitionType, ViewTransition, lazy, Suspense } from 'react';
 import { TabletSidebar } from './components/TabletSidebar';
 import { AboutDialog } from './components/AboutDialog';
 import { ShareInbox } from './components/ShareInbox';
@@ -49,6 +48,12 @@ const VectorRestoreCenter = lazy(() => import('./pages/VectorRestoreCenter'));
 const ResourceManagement = lazy(() => import('./pages/ResourceManagement'));
 const AudioResourceManagement = lazy(() => import('./pages/AudioResourceManagement'));
 const Settings = lazy(() => import('./pages/Settings'));
+
+const routeClasses = {
+  default: 'none',
+  'nav-forward': 'nav-forward',
+  'nav-back': 'nav-back',
+} as const;
 
 function RouteFallback() {
   return (
@@ -153,7 +158,7 @@ export default function App() {
   const backFallbackTimerRef = useRef<number | null>(null);
   const backInFlightRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     currentViewRef.current = currentView;
   }, [currentView]);
 
@@ -286,46 +291,14 @@ export default function App() {
   const loadedReader = useRef<typeof import('./pages/Reader').default | null>(null);
   const Reader = loadedReader.current ?? LazyReader;
   const routeIntent = useRef(0);
-  const readerTransition = useRef<ViewTransition | null>(null);
-  const showView = useCallback(async (from: AppView, to: AppView) => {
+  const showView = useCallback(async (to: AppView, direction: 'nav-forward' | 'nav-back') => {
     const intent = ++routeIntent.current;
-    readerTransition.current?.skipTransition();
     if (to === 'reader') loadedReader.current = (await loadReader()).default;
     if (intent !== routeIntent.current) return;
-    const commit = () => {
-      if (intent !== routeIntent.current) return;
-      if (to === 'reader') window.scrollTo(0, 0);
-      flushSync(() => setCurrentView(to));
-    };
-    if (from !== 'reader' && to !== 'reader') {
-      startTransition(() => setCurrentView(to));
-      return;
-    }
-    if (!document.startViewTransition) {
-      if (from === 'reader') {
-        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const shift = matchMedia('(orientation: landscape)').matches ? '36px 0' : '0 16px';
-        const exit = document.querySelector('.reader-page')?.animate(
-          [{ opacity: 1 }, { opacity: 0, translate: reduced ? '0 0' : shift }],
-          { duration: reduced ? 80 : 170, easing: 'ease-out' },
-        );
-        if (exit) await exit.finished.catch(() => {});
-      }
-      commit();
-      return;
-    }
-    const root = document.documentElement;
-    root.dataset.readerRoute = to === 'reader' ? 'enter' : 'exit';
-    const transition = document.startViewTransition(commit);
-    readerTransition.current = transition;
-    try {
-      await transition.finished;
-    } finally {
-      if (readerTransition.current === transition) {
-        delete root.dataset.readerRoute;
-        readerTransition.current = null;
-      }
-    }
+    startTransition(() => {
+      addTransitionType(direction);
+      setCurrentView(to);
+    });
   }, []);
 
   const navigateTo = useCallback((nextView: AppView) => {
@@ -354,7 +327,8 @@ export default function App() {
       }
     }
 
-    void showView(from, nextView);
+    const goingBack = isHomeView(nextView) || (from === 'player' && nextView === 'reader');
+    void showView(nextView, goingBack ? 'nav-back' : 'nav-forward');
   }, [showView]);
 
   const backToTarget = useCallback((from: AppView, target: AppView, reason: 'history' | 'button' | 'fallback') => {
@@ -364,7 +338,7 @@ export default function App() {
         if (reader) reader.dataset.leaving = 'true';
       }
       await applyNavigationTransition({ from, to: target, reason });
-      await showView(from, target);
+      await showView(target, 'nav-back');
       if (typeof window !== 'undefined' && reason !== 'history') {
         if (isHomeView(target)) {
           window.history.replaceState(getRootNavState(), '');
@@ -447,7 +421,8 @@ export default function App() {
 
       if (from === target) {
         routeIntent.current++;
-        readerTransition.current?.skipTransition();
+        // Supersede a pending lazy route even if its transition hasn't committed yet.
+        setCurrentView(target);
         return;
       }
 
@@ -544,36 +519,68 @@ export default function App() {
         />
       )}
       {(classic || currentView !== 'home') && !['reader', 'player', 'tree'].includes(currentView) && <TabletSidebar collapsed={sidebarCollapsed} onCollapse={setSidebarCollapsed} view={currentView} navigate={navigateTo} about={() => showAbout(true)} />}
-      <div className="page-content" data-fallback-motion={typeof document.startViewTransition !== 'function'} data-view={currentView}>
-      {(currentView === 'home' || (currentView === 'reader' && readerOrigin.current === 'home')) && <Home active={currentView === 'home'} onNavigate={navigateTo} isAboutOpen={aboutOpen} setIsAboutOpen={showAbout} />}
-      <Suspense fallback={<RouteFallback />}>
-        {currentView === 'reader' && <Reader onNavigate={navigateTo} onBack={requestBack} />}
-        {currentView === 'player' && <Player onNavigate={navigateTo} onBack={requestBack} />}
-        {currentView === 'tree' && (
-          <InsightTree
-            onBack={requestBack}
-            onOpenDocument={(doc) => {
-              void ensureDocumentDetail(doc).then((detailedDocument) => {
-                if (!detailedDocument) {
-                  return;
-                }
-                setCurrentReadingDocument(detailedDocument);
-                navigateTo('reader');
-              }).catch((error) => {
-                console.warn('[App] ensureDocumentDetail failed in onOpenDocument', error);
-              });
-            }}
-          />
+      <div className="page-content" data-fallback-motion={typeof document === 'undefined' || typeof document.startViewTransition !== 'function'} data-view={currentView}>
+        {(currentView === 'home' || (currentView === 'reader' && readerOrigin.current === 'home')) && (
+          <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+            <Home active={currentView === 'home'} onNavigate={navigateTo} isAboutOpen={aboutOpen} setIsAboutOpen={showAbout} />
+          </ViewTransition>
         )}
-        {currentView === 'archive' && <MindSyncArchive onNavigate={navigateTo} onBack={requestBack} />}
-        {currentView === 'restore' && <VectorRestoreCenter onBack={requestBack} />}
-        {currentView === 'resources' && <ResourceManagement onNavigate={navigateTo} onBack={requestBack} />}
-        {currentView === 'audio-resources' && (
-          <AudioResourceManagement onBack={requestBack} />
-        )}
-        {currentView === 'settings' && <Settings onBack={requestBack} />}
-      </Suspense>
-      <AboutDialog open={aboutOpen} isDarkMode={theme === 'dark'} onClose={() => showAbout(false)} />
+        <Suspense fallback={<RouteFallback />}>
+          {currentView === 'reader' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <Reader onNavigate={navigateTo} onBack={requestBack} />
+            </ViewTransition>
+          )}
+          {currentView === 'player' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <Player onNavigate={navigateTo} onBack={requestBack} />
+            </ViewTransition>
+          )}
+          {currentView === 'tree' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <InsightTree
+                onBack={requestBack}
+                onOpenDocument={(doc) => {
+                  void ensureDocumentDetail(doc).then((detailedDocument) => {
+                    if (!detailedDocument) {
+                      return;
+                    }
+                    setCurrentReadingDocument(detailedDocument);
+                    navigateTo('reader');
+                  }).catch((error) => {
+                    console.warn('[App] ensureDocumentDetail failed in onOpenDocument', error);
+                  });
+                }}
+              />
+            </ViewTransition>
+          )}
+          {currentView === 'archive' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <MindSyncArchive onNavigate={navigateTo} onBack={requestBack} />
+            </ViewTransition>
+          )}
+          {currentView === 'restore' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <VectorRestoreCenter onBack={requestBack} />
+            </ViewTransition>
+          )}
+          {currentView === 'resources' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <ResourceManagement onNavigate={navigateTo} onBack={requestBack} />
+            </ViewTransition>
+          )}
+          {currentView === 'audio-resources' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <AudioResourceManagement onBack={requestBack} />
+            </ViewTransition>
+          )}
+          {currentView === 'settings' && (
+            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+              <Settings onBack={requestBack} />
+            </ViewTransition>
+          )}
+        </Suspense>
+        <AboutDialog open={aboutOpen} isDarkMode={theme === 'dark'} onClose={() => showAbout(false)} />
       </div>
     </>
   );

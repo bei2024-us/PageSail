@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState, ViewTransition } from 'react';
 import { Columns2, FileText, Loader2, RefreshCw, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { fetchDocumentSourceUrl } from '../api/documentSource';
@@ -25,6 +25,7 @@ export function DualPaneModeToggle({
   onLayoutModeChange: (mode: ReaderLayoutMode) => void;
   isDarkMode: boolean;
 }) {
+  const changeMode = (mode: ReaderLayoutMode) => startTransition(() => onLayoutModeChange(mode));
   const buttonClass = (active: boolean) =>
     cn(
       'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
@@ -49,7 +50,7 @@ export function DualPaneModeToggle({
       <button
         type="button"
         aria-pressed={layoutMode === 'markdown'}
-        onClick={() => onLayoutModeChange('markdown')}
+        onClick={() => changeMode('markdown')}
         className={buttonClass(layoutMode === 'markdown')}
       >
         精读
@@ -57,7 +58,7 @@ export function DualPaneModeToggle({
       <button
         type="button"
         aria-pressed={layoutMode === 'split'}
-        onClick={() => onLayoutModeChange('split')}
+        onClick={() => changeMode('split')}
         className={cn(buttonClass(layoutMode === 'split'), 'hidden lg:inline-flex')}
       >
         <Columns2 className="h-3 w-3" />
@@ -66,7 +67,7 @@ export function DualPaneModeToggle({
       <button
         type="button"
         aria-pressed={layoutMode === 'original_pdf'}
-        onClick={() => onLayoutModeChange('original_pdf')}
+        onClick={() => changeMode('original_pdf')}
         className={buttonClass(layoutMode === 'original_pdf')}
       >
         <FileText className="h-3 w-3" />
@@ -135,10 +136,6 @@ export function DualPaneReaderShell({
     setRetryToken((n) => n + 1);
   }, []);
 
-  if (layoutMode === 'markdown') {
-    return <>{children}</>;
-  }
-
   const pdfPane = (
     <div
       className={cn(
@@ -159,7 +156,7 @@ export function DualPaneReaderShell({
         <button
           type="button"
           aria-label="返回精读视图"
-          onClick={() => onLayoutModeChange('markdown')}
+          onClick={() => startTransition(() => onLayoutModeChange('markdown'))}
           className="rounded-full p-1 opacity-70 hover:opacity-100"
         >
           <X className="h-4 w-4" />
@@ -201,14 +198,25 @@ export function DualPaneReaderShell({
     </div>
   );
 
-  if (layoutMode === 'original_pdf') {
-    return <div className="mx-auto h-[calc(100vh-5rem)] max-w-5xl px-4 pb-6 pt-20">{pdfPane}</div>;
-  }
-
   return (
-    <div className="grid grid-cols-1 gap-4 px-3 lg:grid-cols-2 lg:items-start">
-      <div className="min-w-0">{children}</div>
-      <aside className="sticky top-20 h-[calc(100vh-6rem)] min-w-0">{pdfPane}</aside>
+    <div className="dual-pane-container">
+      <div className={layoutMode === 'split' ? 'dual-pane-grid gap-4 px-3' : undefined}>
+        {layoutMode !== 'original_pdf' && (
+          <ViewTransition default="none" enter="fade-in" exit="fade-out">
+            <div className="min-w-0">{children}</div>
+          </ViewTransition>
+        )}
+        {layoutMode !== 'markdown' && (
+          <ViewTransition default="none" enter="fade-in" exit="fade-out">
+            <aside className={layoutMode === 'split'
+              ? 'sticky top-20 h-[calc(100vh-6rem)] min-w-0'
+              : 'mx-auto h-[calc(100vh-5rem)] max-w-5xl px-4 pb-6 pt-20'}
+            >
+              {pdfPane}
+            </aside>
+          </ViewTransition>
+        )}
+      </div>
     </div>
   );
 }

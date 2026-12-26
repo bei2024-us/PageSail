@@ -1,5 +1,6 @@
 import { classic } from '../lib/quietMode';
 import { scheduledFor } from '../lib/exploration';
+import { shouldDeferReaderBlock } from '../lib/readerBlockDefer';
 import { Ellipsis as ReaderMore, ChevronDown as ExpandIdeas } from 'lucide-react';
 import { Fragment } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
@@ -667,6 +668,7 @@ const ReaderMarkdownImage = memo(function ReaderMarkdownImage({
 type ReaderBlockViewProps = {
   block: ReaderBlock;
   isDarkMode: boolean;
+  isDeferred: boolean;
   isWormholeHit: boolean;
   shouldShowRagVisibility: boolean;
   ragRenderKey: string;
@@ -686,6 +688,7 @@ type ReaderBlockViewProps = {
 const ReaderBlockView = memo(function ReaderBlockView({
   block,
   isDarkMode,
+  isDeferred,
   isWormholeHit,
   shouldShowRagVisibility,
   ragVisibilityStatus,
@@ -735,6 +738,7 @@ const ReaderBlockView = memo(function ReaderBlockView({
       }
       className={cn(
         "wormhole-target-shell relative -mx-4 rounded-[28px] px-4 py-3",
+        isDeferred && 'reader-block-deferred',
         isWormholeHit && "wormhole-jump-hit",
         isWormholeHit && (isDarkMode ? "wormhole-jump-hit-dark" : "wormhole-jump-hit-light"),
       )}
@@ -856,6 +860,7 @@ const ReaderBlockView = memo(function ReaderBlockView({
 }, (previous, next) =>
   previous.block === next.block &&
   previous.isDarkMode === next.isDarkMode &&
+  previous.isDeferred === next.isDeferred &&
   previous.isWormholeHit === next.isWormholeHit &&
   previous.shouldShowRagVisibility === next.shouldShowRagVisibility &&
   previous.ragRenderKey === next.ragRenderKey &&
@@ -1353,6 +1358,11 @@ export default function Reader({
   onNavigate: (view: AppView) => void;
   onBack: () => void;
 }) {
+  // Reset after React captures the outgoing page, before restoring a reading target.
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
   const {
     theme,
     toggleTheme,
@@ -4852,7 +4862,7 @@ export default function Reader({
           className={`${resolveParagraphSpacingClass(readingPreferences.paragraphSpacing)} tracking-[0.02em] transition-colors duration-700 ${isDarkMode ? 'text-[#D0D0D0]' : 'text-[#2C2C2C]'}`}
           style={{ lineHeight: readingPreferences.lineHeight }}
         >
-          {renderedReadingBlocks.map((block) => {
+          {renderedReadingBlocks.map((block, blockIndex) => {
             const isWormholeHit = wormholeParagraphId === block.id;
             const shouldShowRagVisibility = activeParagraphId === block.id;
             return (
@@ -4860,6 +4870,7 @@ export default function Reader({
               <ReaderBlockView
                 block={block}
                 isDarkMode={isDarkMode}
+                isDeferred={shouldDeferReaderBlock(blockIndex, isWormholeHit || shouldShowRagVisibility)}
                 isWormholeHit={isWormholeHit}
                 shouldShowRagVisibility={shouldShowRagVisibility}
                 ragRenderKey={shouldShowRagVisibility ? activeRagRenderKey : ''}
