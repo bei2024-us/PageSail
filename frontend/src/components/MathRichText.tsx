@@ -5,6 +5,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { cn } from '../lib/utils';
 import { normalizeMathText } from '../lib/mathText';
+import { sanitizeExternalHref } from '../lib/safeUrl';
 
 export type MathRichTextProps = {
   text: string;
@@ -79,7 +80,21 @@ export const MathRichText: React.FC<MathRichTextProps> = ({
         className,
       )}
     >
-      <ReactMarkdown remarkPlugins={BLOCK_REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
+      <ReactMarkdown
+        remarkPlugins={BLOCK_REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        components={{
+          a: ({ href, children }) => {
+            const safeHref = sanitizeExternalHref(href);
+            if (!safeHref) return <span>{children}</span>;
+            return (
+              <a href={safeHref} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                {children}
+              </a>
+            );
+          },
+        }}
+      >
         {normalized}
       </ReactMarkdown>
     </div>

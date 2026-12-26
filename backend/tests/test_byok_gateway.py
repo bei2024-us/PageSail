@@ -256,7 +256,7 @@ def test_quota_and_status(client, upstream, monkeypatch):
     upstream.side_effect = lambda request: sse(delta(CHAT, "OK"), "[DONE]")
     assert events(client.post(STREAM, headers=HEADERS, json=PAYLOAD))[0][1]["byok_used"]
     status("quota", 2, 2)
-    monkeypatch.setattr(settings, "qwen_api_key", "platform")
+    monkeypatch.setattr(settings, "qwen_api_key", "offline-platform-key")
     upstream.side_effect = lambda request: sse(delta(CHAT, "platform"), "[DONE]")
     for left in (1, 0):
         meta, _, done = events(client.post(STREAM, json=PAYLOAD))

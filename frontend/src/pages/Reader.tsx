@@ -73,7 +73,7 @@ import ReactMarkdown from 'react-markdown';
 import { ReaderMarkdownParagraph } from '../components/ReaderMarkdownParagraph';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
@@ -135,6 +135,7 @@ import VoiceNoteCard from '../components/VoiceNoteCard';
 import { parseVoiceNoteContent } from '../lib/voiceNote';
 import { resolveDegradedNotice, type DegradedDocumentNotice } from '../lib/degradedDocument';
 import { getDocumentReadBlockReason } from '../lib/documentReadiness';
+import { readerSanitizeSchema } from '../lib/readerSanitizeSchema';
 import { sanitizeExternalHref } from '../lib/safeUrl';
 import { formatReadableDocumentTitle } from '../lib/documentTitle';
 import {
@@ -873,120 +874,6 @@ const ReaderBlockView = memo(function ReaderBlockView({
   previous.isTranslationPending === next.isTranslationPending &&
   previous.isTranslationSkipped === next.isTranslationSkipped
 );
-
-const readerSanitizeSchema = {
-  ...defaultSchema,
-  tagNames: Array.from(
-    new Set([
-      ...(defaultSchema.tagNames || []),
-      'table',
-      'thead',
-      'tbody',
-      'tfoot',
-      'tr',
-      'th',
-      'td',
-      'colgroup',
-      'col',
-      'img',
-      'figure',
-      'figcaption',
-      'div',
-      'span',
-      'math',
-      'semantics',
-      'mrow',
-      'mi',
-      'mn',
-      'mo',
-      'msup',
-      'msub',
-      'msubsup',
-      'mfrac',
-      'msqrt',
-      'mroot',
-      'mtable',
-      'mtr',
-      'mtd',
-      'annotation',
-    ]),
-  ),
-  attributes: {
-    ...(defaultSchema.attributes || {}),
-    div: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.div) || []),
-      ['className'],
-    ],
-    span: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.span) || []),
-      ['className'],
-      ['style'],
-    ],
-    code: [
-      ['className', /^language-./, 'math-display', 'math-inline'],
-    ],
-    table: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.table) || []),
-      ['className'],
-    ],
-    img: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.img) || []),
-      ['src'],
-      ['alt'],
-      ['title'],
-      ['width'],
-      ['height'],
-      ['loading'],
-      ['decoding'],
-      ['className'],
-    ],
-    figure: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.figure) || []),
-      ['className'],
-    ],
-    figcaption: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.figcaption) || []),
-      ['className'],
-    ],
-    thead: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.thead) || []),
-      ['className'],
-    ],
-    tbody: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.tbody) || []),
-      ['className'],
-    ],
-    tr: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.tr) || []),
-      ['className'],
-    ],
-    th: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.th) || []),
-      ['className'],
-      ['colSpan'],
-      ['rowSpan'],
-      ['align'],
-    ],
-    td: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.td) || []),
-      ['className'],
-      ['colSpan'],
-      ['rowSpan'],
-      ['align'],
-    ],
-    col: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.col) || []),
-      ['span'],
-      ['width'],
-    ],
-    math: [['xmlns']],
-    annotation: [['encoding']],
-    '*': [
-      ...((defaultSchema.attributes && defaultSchema.attributes['*']) || []),
-      ['className'],
-    ],
-  },
-};
 
 const HIGHLIGHT_STOPWORDS = new Set([
   '用户',
@@ -3512,7 +3399,7 @@ export default function Reader({
               <a
                 href={safeHref}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="text-[#6B46C1] underline decoration-[#8A8BE8]/70 underline-offset-4"
               >
                 {children}

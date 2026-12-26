@@ -7,6 +7,7 @@ import {
   DEFAULT_BYOK_CONFIG,
   clearByokConfig,
   loadByokConfig,
+  resolveByokStorageMode,
   saveByokConfig,
   validateByokConfig,
   type ByokConfig,
@@ -19,8 +20,14 @@ import {
   type LlmStatusResponse,
 } from '../api/llm';
 
+const STORAGE_OPTIONS = [
+  { value: 'session', label: '仅本次会话', hint: '关闭标签页后自动清除，适合公用设备。' },
+  { value: 'local', label: '长期保存在本机', hint: '保存在当前设备，下次打开时可直接复用。' },
+] as const;
+
 export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }) {
   const [config, setConfig] = useState<ByokConfig>(() => loadByokConfig());
+  const storageMode = resolveByokStorageMode(config);
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState<LlmStatusResponse | null>(null);
   const [statusError, setStatusError] = useState('');
@@ -98,15 +105,23 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
       setNotice({ tone: 'error', text: err });
       return;
     }
-    saveByokConfig(config);
-    setNotice({ tone: 'ok', text: config.enabled ? '已保存并启用自带模型（仅存本机）' : '已保存（当前未启用 BYOK）' });
+    if (!saveByokConfig(config)) {
+      setNotice({ tone: 'error', text: '未能完成保存或清除旧密钥，请检查浏览器存储权限。' });
+      return;
+    }
+    const text = storageMode === 'session'
+      ? '已保存（仅本次会话，关闭标签页后清除）'
+      : config.enabled ? '已保存并启用自带模型（仅存本机）' : '已保存（当前未启用 BYOK）';
+    setNotice({ tone: 'ok', text });
   };
 
   const handleClear = () => {
-    clearByokConfig();
+    const cleared = clearByokConfig();
     setConfig({ ...DEFAULT_BYOK_CONFIG });
     setTestResult(null);
-    setNotice({ tone: 'ok', text: '已清除本机保存的 API Key 与模型配置' });
+    setNotice(cleared
+      ? { tone: 'ok', text: '已清除本机与当前会话保存的 API Key 与模型配置' }
+      : { tone: 'error', text: '未能清除全部配置，请检查浏览器存储权限。' });
   };
 
   const handleTest = async () => {
@@ -326,6 +341,37 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
             </button>
           </div>
         </div>
+
+        <fieldset className="min-w-0 space-y-1.5">
+          <legend className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>
+            密钥保存方式
+          </legend>
+          <div className={cn('flex rounded-xl p-1', isDarkMode ? 'bg-gray-800' : 'bg-gray-100')}>
+            {STORAGE_OPTIONS.map(({ value, label, hint }) => (
+              <button
+                key={value}
+                type="button"
+                value={value}
+                title={hint}
+                aria-pressed={storageMode === value}
+                className={cn(segmentClass(storageMode === value), 'min-h-[36px]')}
+                onClick={() => {
+                  setNotice(null);
+                  setConfig((prev) => ({ ...prev, storageMode: value }));
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className={cn('grid text-[11px] leading-5', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+            {STORAGE_OPTIONS.map(({ value, hint }) => (
+              <span key={value} className={cn('col-start-1 row-start-1', storageMode !== value && 'invisible')}>
+                {hint}
+              </span>
+            ))}
+          </p>
+        </fieldset>
 
         {notice && (
           <p

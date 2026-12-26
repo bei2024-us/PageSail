@@ -21,6 +21,7 @@ from app.services.byok_llm_client import ByokUpstreamError
 from app.services.reader_qa_service import (
     astream_reader_question_answer,
     build_reader_qa_context,
+    sanitize_reader_qa_answer,
     stream_reader_question_answer,
 )
 
@@ -94,6 +95,10 @@ def reader_qa_stream(
         started_at = asyncio.get_running_loop().time()
         total_bytes = 0
 
+        def done_event() -> str:
+            answer = sanitize_reader_qa_answer("".join(answer_parts), byok_config=access.byok)
+            return _sse_event("done", {"answer": answer})
+
         def send(item: str | Exception | None) -> bool:
             while not cancelled.is_set():
                 try:
@@ -164,7 +169,7 @@ def reader_qa_stream(
                         raise ValueError("response_too_large")
                     answer_parts.append(item)
                     yield _sse_event("delta", {"content": item})
-                yield _sse_event("done", {"answer": "".join(answer_parts)})
+                yield done_event()
             finally:
                 if pending is not None:
                     if not pending.done():
@@ -205,7 +210,7 @@ def reader_qa_stream(
                         raise ValueError("response_too_large")
                     answer_parts.append(item)
                     yield _sse_event("delta", {"content": item})
-                yield _sse_event("done", {"answer": "".join(answer_parts)})
+                yield done_event()
         except Exception as exc:
             if access.byok is None:
                 error = sse_error_payload(exc, label="Reader QA stream failed")
