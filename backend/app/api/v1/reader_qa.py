@@ -9,11 +9,11 @@ import threading
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.core.byok import resolve_generative_llm_access, sanitize_secret_text
+from app.core.byok import resolve_generative_llm_access
 from app.core.config import settings as settings
 from app.core.db import get_supabase_client
 from app.core.deps import ensure_uuid, get_device_uuid
-from app.core.errors import internal_error, new_trace_id, sse_error_payload
+from app.core.errors import internal_error, log_sanitized_exception, sse_error_payload
 from app.core.rate_limit import enforce_paid_rate_limit
 from app.core.scoped_db import scoped_client
 from app.schemas.reader_qa import ReaderQaRequest
@@ -24,6 +24,7 @@ from app.services.reader_qa_service import (
     sanitize_reader_qa_answer,
     stream_reader_question_answer,
 )
+from app.services.prompt_safety import redact_llm_output
 
 router = APIRouter(prefix="/api/v1/reader", tags=["Reader QA"])
 _PING_INTERVAL = 8.0
@@ -47,6 +48,16 @@ def _assert_current_doc_exists(client, payload: ReaderQaRequest, device_uuid: st
 
 def _sse_event(event: str, payload: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _redact_source_payload(value, *, secret: str | None):
+    if isinstance(value, str):
+        return redact_llm_output(value, secret=secret)
+    if isinstance(value, list):
+        return [_redact_source_payload(item, secret=secret) for item in value]
+    if isinstance(value, dict):
+        return {key: _redact_source_payload(item, secret=secret) for key, item in value.items()}
+    return value
 
 
 @router.post("/qa/stream", dependencies=[Depends(enforce_paid_rate_limit)])
@@ -74,7 +85,10 @@ def reader_qa_stream(
 
     async def generate_events() -> AsyncIterator[str]:
         answer_parts: list[str] = []
-        source_payload = [source.model_dump() for source in context.sources]
+        source_payload = _redact_source_payload(
+            [source.model_dump() for source in context.sources],
+            secret=access.byok.api_key if access.byok else None,
+        )
         yield _sse_event(
             "meta",
             {
@@ -212,13 +226,30 @@ def reader_qa_stream(
                     yield _sse_event("delta", {"content": item})
                 yield done_event()
         except Exception as exc:
+            extra_secrets = (
+                settings.qwen_api_key,
+                settings.supabase_service_key,
+                access.byok.api_key if access.byok else None,
+            )
             if access.byok is None:
-                error = sse_error_payload(exc, label="Reader QA stream failed")
+                error = sse_error_payload(
+                    exc,
+                    label="Reader QA stream failed",
+                    extra_secrets=extra_secrets,
+                )
             elif isinstance(exc, ByokUpstreamError):
-                error = {"code": exc.error_code, "message": sanitize_secret_text(exc.message, access.byok.api_key)}
+                log_sanitized_exception(exc, label="Reader QA BYOK stream failed", extra_secrets=extra_secrets)
+                error = {
+                    "code": exc.error_code,
+                    "message": redact_llm_output(exc.message, secret=access.byok.api_key),
+                }
             else:
-                # sse_error_payload logs the raw exception, unsafe for BYOK transports.
-                error = {"code": "internal_error", "trace_id": new_trace_id(), "message": "回答生成失败，请稍后重试"}
+                trace_id = log_sanitized_exception(
+                    exc,
+                    label="Reader QA BYOK stream failed",
+                    extra_secrets=extra_secrets,
+                )
+                error = {"code": "internal_error", "trace_id": trace_id, "message": "回答生成失败，请稍后重试"}
             yield _sse_event("error", error)
         finally:
             cancelled.set()

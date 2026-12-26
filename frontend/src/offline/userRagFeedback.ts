@@ -1,11 +1,19 @@
 import type { RagHitSourceValue, RagInlineHit } from '../types/rag';
 import type { ReaderQaSource } from '../types/readerQa';
+import { loadByokConfig } from '../lib/byokPreferences';
 
 const RAG_USER_EVENT_KEY = 'readverse.offline.rag-user-events.v1';
 const DEVICE_UUID_KEY = 'readverse_device_uuid';
 const MAX_RAG_USER_EVENTS = 500;
 const MAX_TEXT_PREVIEW_CHARS = 500;
 const MAX_HITS_PER_EVENT = 5;
+const CREDENTIAL_PATTERNS = [
+  /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g,
+  /(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}/g,
+  /(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{36}/g,
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g,
+  /(?:\bBearer\s+[A-Za-z0-9._-]{20,})/gi,
+];
 
 export type RagUserFeedbackValue = 'helpful' | 'not_helpful';
 
@@ -109,8 +117,22 @@ const readDeviceUuid = (): string | null => {
   return storage?.getItem(DEVICE_UUID_KEY) || null;
 };
 
+const activeByokApiKey = (): string | null => {
+  const apiKey = loadByokConfig(undefined, readDeviceUuid() ?? undefined).apiKey.trim();
+  return apiKey.length >= 6 ? apiKey : null;
+};
+
+export const redactRagUserText = (value: string): string => {
+  let redacted = value;
+  for (const pattern of CREDENTIAL_PATTERNS) {
+    redacted = redacted.replace(pattern, '[REDACTED]');
+  }
+  const apiKey = activeByokApiKey();
+  return apiKey ? redacted.split(apiKey).join('[REDACTED]') : redacted;
+};
+
 const compactText = (value: string | null | undefined, limit = MAX_TEXT_PREVIEW_CHARS): string => {
-  const normalized = String(value ?? '').replace(/\s+/g, ' ').trim();
+  const normalized = redactRagUserText(String(value ?? '').replace(/\s+/g, ' ').trim());
   if (normalized.length <= limit) {
     return normalized;
   }
@@ -121,7 +143,7 @@ const toNullableString = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
   }
-  const trimmed = value.trim();
+  const trimmed = redactRagUserText(value.trim());
   return trimmed || null;
 };
 
@@ -250,7 +272,7 @@ export const summarizeRagHitsForUserEvent = (hits: RagInlineHit[]): RagUserEvent
 export const summarizeReaderQaSourcesForUserEvent = (sources: ReaderQaSource[]): RagUserEventSource[] =>
   sources.slice(0, MAX_HITS_PER_EVENT).map((source) => ({
     docId: source.doc_id,
-    title: source.title,
+    title: redactRagUserText(source.title),
     sourceType: source.source_type,
     ragHitSource: source.rag_hit_source ?? null,
     snippetPreview: compactText(source.snippet),
@@ -290,6 +312,8 @@ export const appendRagUserEvent = (input: RagUserEventInput): RagUserEvent => {
     hitCount: Math.max(0, Math.trunc(input.hitCount)),
     hits: input.hits.slice(0, MAX_HITS_PER_EVENT).map((hit) => ({
       ...hit,
+      sectionTitle: toNullableString(hit.sectionTitle),
+      contentType: toNullableString(hit.contentType),
       contentPreview: compactText(hit.contentPreview),
     })),
     feedback: input.feedback,
@@ -299,6 +323,7 @@ export const appendRagUserEvent = (input: RagUserEventInput): RagUserEvent => {
     usedRag: input.usedRag,
     sources: input.sources?.slice(0, MAX_HITS_PER_EVENT).map((source) => ({
       ...source,
+      title: redactRagUserText(source.title),
       snippetPreview: compactText(source.snippetPreview),
     })),
     stage: toNullableString(input.stage),

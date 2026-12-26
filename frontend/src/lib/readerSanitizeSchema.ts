@@ -1,5 +1,8 @@
 import { defaultSchema } from 'rehype-sanitize';
 
+const semanticClass = /^(?:math|math-display|math-inline|footnotes|data-footnote-backref|sr-only|contains-task-list|task-list-item)$/;
+const codeClass = /^(?:language-.+|math-display|math-inline)$/;
+
 export const readerSanitizeSchema = {
   ...defaultSchema,
   clobberPrefix: 'user-content-',
@@ -47,18 +50,30 @@ export const readerSanitizeSchema = {
     ...(defaultSchema.attributes || {}),
     div: [
       ...((defaultSchema.attributes && defaultSchema.attributes.div) || []),
-      ['className'],
+      ['className', semanticClass],
     ],
     span: [
       ...((defaultSchema.attributes && defaultSchema.attributes.span) || []),
-      ['className'],
+      ['className', semanticClass],
+    ],
+    section: [
+      ...((defaultSchema.attributes && defaultSchema.attributes.section) || []),
+      ['className', semanticClass],
+    ],
+    ol: [
+      ...((defaultSchema.attributes && defaultSchema.attributes.ol) || []),
+      ['className', semanticClass],
+    ],
+    li: [
+      ...((defaultSchema.attributes && defaultSchema.attributes.li) || []),
+      ['className', semanticClass],
+    ],
+    a: [
+      ...((defaultSchema.attributes && defaultSchema.attributes.a) || []),
+      ['className', semanticClass],
     ],
     code: [
-      ['className', /^language-./, 'math-display', 'math-inline'],
-    ],
-    table: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.table) || []),
-      ['className'],
+      ['className', codeClass],
     ],
     img: [
       ...((defaultSchema.attributes && defaultSchema.attributes.img) || []),
@@ -69,38 +84,15 @@ export const readerSanitizeSchema = {
       ['height'],
       ['loading'],
       ['decoding'],
-      ['className'],
-    ],
-    figure: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.figure) || []),
-      ['className'],
-    ],
-    figcaption: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.figcaption) || []),
-      ['className'],
-    ],
-    thead: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.thead) || []),
-      ['className'],
-    ],
-    tbody: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.tbody) || []),
-      ['className'],
-    ],
-    tr: [
-      ...((defaultSchema.attributes && defaultSchema.attributes.tr) || []),
-      ['className'],
     ],
     th: [
       ...((defaultSchema.attributes && defaultSchema.attributes.th) || []),
-      ['className'],
       ['colSpan'],
       ['rowSpan'],
       ['align'],
     ],
     td: [
       ...((defaultSchema.attributes && defaultSchema.attributes.td) || []),
-      ['className'],
       ['colSpan'],
       ['rowSpan'],
       ['align'],
@@ -112,9 +104,5 @@ export const readerSanitizeSchema = {
     ],
     math: [['xmlns']],
     annotation: [['encoding']],
-    '*': [
-      ...((defaultSchema.attributes && defaultSchema.attributes['*']) || []),
-      ['className'],
-    ],
   },
 };

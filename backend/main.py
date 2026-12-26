@@ -1,7 +1,5 @@
 """FastAPI application entrypoint."""
 
-import logging
-
 import anyio
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,11 +20,10 @@ from app.api.v1.reader_qa import router as reader_qa_router
 from app.core.byok import build_byok_quota_store_from_settings
 from app.core.config import settings
 from app.core.db import check_db_connection
-from app.core.errors import new_trace_id
+from app.core.errors import log_sanitized_exception, new_trace_id
 from app.core.rate_limit import build_rate_limiter_from_settings
 
 app = FastAPI(title="ReadVerse API", version="0.1.0")
-logger = logging.getLogger("readverse.error")
 
 # WA-Q1：进程级限流器挂在 app.state 上；付费端点经 enforce_paid_rate_limit 依赖读取。
 # 未挂载（如自建裸 app 的单测）则天然不限流，互不影响。
@@ -34,7 +31,25 @@ app.state.rate_limiter = build_rate_limiter_from_settings()
 app.state.byok_quota_store = build_byok_quota_store_from_settings()
 
 
+_ALLOWED_ORIGINS = (
+    "http://localhost",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "capacitor://localhost",
+)
 _SENSITIVE_PATHS = ("/api/v1/llm", "/api/v1/reader/qa", "/api/v1/translations/ephemeral")
+_DEVICE_SCOPED_PATHS = (
+    "/api/v1/documents",
+    "/api/v1/translations",
+    "/api/v1/study-guides",
+    "/api/v1/handwritten-cards",
+    "/api/v1/memories",
+    "/api/v1/mind-sync",
+    "/api/v1/rag",
+    "/api/v1/insight-tree",
+)
 
 
 def _secure_headers(scope: Scope, headers: MutableHeaders) -> None:
@@ -42,10 +57,16 @@ def _secure_headers(scope: Scope, headers: MutableHeaders) -> None:
     headers["X-Frame-Options"] = "DENY"
     headers["Referrer-Policy"] = "no-referrer"
     headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
-    if scope["path"].startswith(_SENSITIVE_PATHS) or "x-llm-api-key" in Headers(scope=scope):
+    path = scope["path"]
+    has_llm_key = "x-llm-api-key" in Headers(scope=scope)
+    if path.startswith(_SENSITIVE_PATHS) or has_llm_key:
         cache = ", ".join(headers.getlist("cache-control"))
         if "no-store" not in {part.strip().lower() for part in cache.split(",")}:
             headers["Cache-Control"] = f"{cache}, no-store" if cache else "no-store"
+    elif path.startswith(_DEVICE_SCOPED_PATHS):
+        cache = ", ".join(headers.getlist("cache-control"))
+        if "no-store" not in {part.strip().lower() for part in cache.split(",")}:
+            headers["Cache-Control"] = "private, no-store"
 
 
 class SecurityHeadersMiddleware:
@@ -65,11 +86,25 @@ class SecurityHeadersMiddleware:
 async def _handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
     """Defense-in-depth: any uncaught error returns a sanitized body, never a traceback."""
     trace_id = new_trace_id()
-    logger.exception("Unhandled error [trace=%s] path=%s", trace_id, request.url.path)
+    log_sanitized_exception(
+        exc,
+        label=f"Unhandled error path={request.url.path}",
+        extra_secrets=(
+            settings.qwen_api_key,
+            settings.supabase_service_key,
+            request.headers.get("x-llm-api-key"),
+        ),
+        trace_id=trace_id,
+    )
     response = JSONResponse(
         status_code=500,
         content={"code": "internal_error", "trace_id": trace_id, "message": "服务暂时出错，请稍后重试"},
     )
+    origin = request.headers.get("origin")
+    if origin in _ALLOWED_ORIGINS:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Vary"] = "Origin"
     # ServerErrorMiddleware handles unhandled exceptions outside user middleware.
     _secure_headers(request.scope, response.headers)
     return response
@@ -77,14 +112,7 @@ async def _handle_unhandled_exception(request: Request, exc: Exception) -> JSONR
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "capacitor://localhost",
-    ],
+    allow_origins=_ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allow_headers=[

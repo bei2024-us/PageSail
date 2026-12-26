@@ -290,8 +290,8 @@ class WaveDD2LimitsTest(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.closed = False
                 self.gate = asyncio.Event()
-            async def aiter_lines(self):
-                yield 'data: {"choices":[{"delta":{"content":"ok"}}]}'
+            async def aiter_bytes(self):
+                yield b'data: {"choices":[{"delta":{"content":"ok"}}]}\n'
                 await self.gate.wait()
             async def __aenter__(self):
                 return self

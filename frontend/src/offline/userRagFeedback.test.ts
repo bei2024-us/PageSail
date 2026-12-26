@@ -9,6 +9,7 @@ import {
   readRagUserEvents,
   summarizeRagHitsForUserEvent,
 } from './userRagFeedback';
+import { DEFAULT_BYOK_CONFIG, saveByokConfig } from '../lib/byokPreferences';
 
 const createLocalStorageMock = () => {
   const store = new Map<string, string>();
@@ -71,6 +72,42 @@ test('appendRagUserEvent persists offline RAG exposure events with compact hit p
   assert.equal(events[0]?.hits[0]?.docId, 'doc-1');
   assert.equal(events[0]?.hits[0]?.source, 'on_device_vector');
   assert.ok((events[0]?.hits[0]?.contentPreview.length ?? 0) <= 500);
+});
+
+test('offline RAG previews redact credential patterns and the active BYOK key', () => {
+  const localStorage = (globalThis as { window: { localStorage: ReturnType<typeof createLocalStorageMock> } }).window.localStorage;
+  saveByokConfig({
+    ...DEFAULT_BYOK_CONFIG,
+    enabled: true,
+    apiKey: 'custom-byok-secret',
+  }, localStorage, 'device-user-loop');
+  appendRagUserEvent({
+    kind: 'reader_qa_answer',
+    documentId: 'doc-1',
+    documentTitle: 'title custom-byok-secret',
+    paragraphId: 'p1',
+    paragraphPreview: 'task-20261226-reading-guide mask-regularization-parameter',
+    hitSource: 'cloud',
+    hitCount: 1,
+    hits: [{
+      docId: 'doc-1',
+      chunkId: null,
+      source: 'cloud',
+      score: null,
+      embeddingScore: null,
+      rerankScore: null,
+      sectionTitle: 'section custom-byok-secret',
+      contentType: 'paragraph',
+      contentPreview: 'sk-abcdefghijklmnopqrstuvwx AKIA1234567890ABCDEF ghp_abcdefghijklmnopqrstuvwxyz1234567890',
+    }],
+    question: 'Bearer abcdefghijklmnopqrst',
+    answerPreview: 'eyJ' + 'a'.repeat(20) + '.' + 'b'.repeat(20) + '.' + 'c'.repeat(20),
+  });
+
+  const stored = JSON.stringify(readRagUserEvents());
+  assert.doesNotMatch(stored, /custom-byok-secret|sk-abcdefghijklmnopqrstuvwx|AKIA1234567890ABCDEF|ghp_/);
+  assert.match(stored, /task-20261226-reading-guide|mask-regularization-parameter/);
+  assert.match(stored, /\[REDACTED\]/);
 });
 
 test('feedback summary counts useful and not useful signals separately', () => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 import asyncio
+import codecs
 import json
 import time
 from urllib.parse import urlsplit
@@ -18,6 +19,7 @@ from app.core.http_timeouts import read_limited_bytes, upstream_timeout
 _MAX_NON_STREAM_RESPONSE_BYTES = 2 * 1024 * 1024
 _MAX_STREAM_RESPONSE_BYTES = 256 * 1024
 _MAX_STREAM_DURATION_SEC = 120.0
+_MAX_SSE_LINE_BYTES = 128 * 1024
 
 
 class ByokUpstreamError(Exception):
@@ -177,14 +179,120 @@ def _parse_sse_line(line: str, protocol: str) -> tuple[str | None, bool]:
     return text or None, completed
 
 
-def _deltas(response: httpx.Response, protocol: str, *, max_wire_bytes: int | None = None) -> Iterator[str]:
-    completed = False
+def _iter_sse_lines(
+    response: httpx.Response,
+    *,
+    max_wire_bytes: int,
+    max_duration_sec: float,
+) -> Iterator[str]:
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    line_parts: list[str] = []
+    line_bytes = 0
     wire_bytes = 0
-    for line in response.iter_lines():
-        if max_wire_bytes is not None:
-            wire_bytes += len(line.encode("utf-8")) + 1
-            if wire_bytes > max_wire_bytes:
-                raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+    skip_lf = False
+    started_at = time.monotonic()
+
+    def finish_line() -> str:
+        nonlocal decoder, line_bytes, line_parts
+        line = "".join(line_parts) + decoder.decode(b"", final=True)
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        line_parts = []
+        line_bytes = 0
+        return line
+
+    for raw_chunk in response.iter_bytes():
+        if time.monotonic() - started_at > max_duration_sec:
+            raise ByokUpstreamError("byok_stream_timeout", "模型响应超时，请重试")
+        wire_bytes += len(raw_chunk)
+        if wire_bytes > max_wire_bytes:
+            raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+        for byte in raw_chunk:
+            if skip_lf:
+                skip_lf = False
+                if byte == 0x0A:
+                    continue
+            if byte == 0x0A:
+                yield finish_line()
+            elif byte == 0x0D:
+                skip_lf = True
+                yield finish_line()
+            else:
+                line_bytes += 1
+                if line_bytes > _MAX_SSE_LINE_BYTES:
+                    raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+                decoded = decoder.decode(bytes((byte,)), final=False)
+                if decoded:
+                    line_parts.append(decoded)
+    if skip_lf:
+        yield finish_line()
+    elif line_bytes or line_parts:
+        yield finish_line()
+
+
+async def _aiter_sse_lines(
+    response: httpx.Response,
+    *,
+    max_wire_bytes: int,
+    max_duration_sec: float,
+) -> AsyncIterator[str]:
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    line_parts: list[str] = []
+    line_bytes = 0
+    wire_bytes = 0
+    skip_lf = False
+    started_at = time.monotonic()
+
+    def finish_line() -> str:
+        nonlocal decoder, line_bytes, line_parts
+        line = "".join(line_parts) + decoder.decode(b"", final=True)
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        line_parts = []
+        line_bytes = 0
+        return line
+
+    async for raw_chunk in response.aiter_bytes():
+        if time.monotonic() - started_at > max_duration_sec:
+            raise ByokUpstreamError("byok_stream_timeout", "模型响应超时，请重试")
+        wire_bytes += len(raw_chunk)
+        if wire_bytes > max_wire_bytes:
+            raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+        for byte in raw_chunk:
+            if skip_lf:
+                skip_lf = False
+                if byte == 0x0A:
+                    continue
+            if byte == 0x0A:
+                yield finish_line()
+            elif byte == 0x0D:
+                skip_lf = True
+                yield finish_line()
+            else:
+                line_bytes += 1
+                if line_bytes > _MAX_SSE_LINE_BYTES:
+                    raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+                decoded = decoder.decode(bytes((byte,)), final=False)
+                if decoded:
+                    line_parts.append(decoded)
+    if skip_lf:
+        yield finish_line()
+    elif line_bytes or line_parts:
+        yield finish_line()
+
+
+def _deltas(
+    response: httpx.Response,
+    protocol: str,
+    *,
+    max_wire_bytes: int | None = None,
+    max_duration_sec: float = _MAX_STREAM_DURATION_SEC,
+) -> Iterator[str]:
+    completed = False
+    wire_limit = _MAX_STREAM_RESPONSE_BYTES * 8 if max_wire_bytes is None else max_wire_bytes
+    for line in _iter_sse_lines(
+        response,
+        max_wire_bytes=wire_limit,
+        max_duration_sec=max_duration_sec,
+    ):
         text, line_completed = _parse_sse_line(line, protocol)
         completed = completed or line_completed
         if text:
@@ -227,7 +335,12 @@ def stream_text_completion(
         config, system_prompt, user_prompt, max_tokens, temperature, timeout_sec,
         stream=True, enable_thinking=enable_thinking,
     ) as response:
-        for delta in _deltas(response, config.protocol, max_wire_bytes=max_wire_bytes):
+        for delta in _deltas(
+            response,
+            config.protocol,
+            max_wire_bytes=max_wire_bytes,
+            max_duration_sec=max_duration_sec,
+        ):
             total_bytes += len(delta.encode("utf-8"))
             error = _stream_limit_error(
                 started_at, total_bytes, max_bytes=max_bytes, max_duration_sec=max_duration_sec,
@@ -256,7 +369,6 @@ async def astream_text_completion(
     total_bytes = 0
     pending = ""
     max_wire_bytes = max(int(max_bytes) * 8, 1024 * 1024)
-    wire_bytes = 0
     try:
         async with httpx.AsyncClient(
             timeout=upstream_timeout(timeout_sec),
@@ -266,12 +378,11 @@ async def astream_text_completion(
             async with client.stream("POST", _endpoint(config), headers=headers, json=payload) as response:
                 _check_status(response.status_code)
                 completed = False
-                async for line in response.aiter_lines():
-                    if time.monotonic() - started_at > max_duration_sec:
-                        raise ByokUpstreamError("byok_stream_timeout", "模型响应超时，请重试")
-                    wire_bytes += len(line.encode("utf-8")) + 1
-                    if wire_bytes > max_wire_bytes:
-                        raise ByokUpstreamError("byok_response_too_large", "模型响应过大")
+                async for line in _aiter_sse_lines(
+                    response,
+                    max_wire_bytes=max_wire_bytes,
+                    max_duration_sec=max_duration_sec,
+                ):
                     text, line_completed = _parse_sse_line(line, config.protocol)
                     completed = completed or line_completed
                     if text:

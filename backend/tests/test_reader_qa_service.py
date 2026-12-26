@@ -142,6 +142,10 @@ class ReaderQaServiceTest(unittest.TestCase):
                     self.assertTrue(expected.startswith(visible), (parts, visible))
                 self.assertEqual(visible, expected)
 
+    def test_cleaner_preserves_shell_and_python_prompts_in_fenced_code(self):
+        text = "value >>> 1\n```python\n>>> print('x')\nvalue >>> 1\n```\n"
+        self.assertEqual(sanitize_reader_qa_answer(text), text)
+
     def test_build_context_verifies_rag_hit_content_from_vector_store(self):
         payload = ReaderQaRequest(
             question="这段和历史材料有什么关系？",

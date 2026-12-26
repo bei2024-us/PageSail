@@ -23,4 +23,6 @@ test('sanitizeExternalHref rejects active or unsupported schemes', () => {
   assert.equal(sanitizeExternalHref('javascript:alert(1)'), undefined);
   assert.equal(sanitizeExternalHref('data:text/html,<script>alert(1)</script>'), undefined);
   assert.equal(sanitizeExternalHref('file:///etc/passwd'), undefined);
+  assert.equal(sanitizeExternalHref('//evil.example/path'), undefined);
+  assert.equal(sanitizeExternalHref('/.//evil.example/path'), undefined);
 });

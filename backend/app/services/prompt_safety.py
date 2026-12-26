@@ -57,7 +57,9 @@ def wrap_untrusted_json_payload(data: Any, *, max_chars: int | None = None) -> s
 _TOKEN = r"[A-Za-z0-9_-]"
 _JWT_PART = _TOKEN + r"{20,}"
 _CREDENTIAL = re.compile(
-    rf"sk-{_JWT_PART}|AKIA[0-9A-Z]{{16}}|ghp_[A-Za-z0-9]{{36}}|eyJ{_JWT_PART}\.{_JWT_PART}\.{_JWT_PART}"
+    rf"(?<![A-Za-z0-9_-])sk-{_JWT_PART}|(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{{16}}"
+    rf"|(?<![A-Za-z0-9_-])ghp_[A-Za-z0-9]{{36}}"
+    rf"|(?<![A-Za-z0-9_-])eyJ{_JWT_PART}\.{_JWT_PART}\.{_JWT_PART}"
     r"|(?i:\bBearer\s+[A-Za-z0-9._-]{20,})"
 )
 
@@ -81,8 +83,8 @@ def redact_llm_output(text: str, secret: str | None = None) -> str:
 # Only hold suffixes that could still become credentials. A variable-length
 # token must end before we release it, or its next delta could leak the tail.
 _TOKEN_SUFFIX = re.compile(
-    rf"(?:s|sk|sk-{_TOKEN}*|A|AK|AKI|AKIA[0-9A-Z]*|g|gh|ghp|ghp_[a-zA-Z0-9]*"
-    rf"|e|ey|eyJ{_TOKEN}*(?:\.{_TOKEN}*){{0,2}}"
+    rf"(?:^|(?<![A-Za-z0-9_-]))(?:s|sk|sk-{_TOKEN}*|A|AK|AKI|AKIA[0-9A-Z]*"
+    rf"|g|gh|ghp|ghp_[a-zA-Z0-9]*|e|ey|eyJ{_TOKEN}*(?:\.{_TOKEN}*){{0,2}}"
     r"|(?i:\b(?:B|Be|Bea|Bear|Beare|Bearer(?:\s+[a-z0-9._-]*)?)))\Z"
 )
 _MAX_TOKEN_TAIL = 4096

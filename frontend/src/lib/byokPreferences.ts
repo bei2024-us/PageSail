@@ -256,8 +256,21 @@ export const saveByokConfig = (
     }
     const local = storage.localStorage;
     if (!local) return false;
+    const previousLocalValue = local.getItem(key);
     local.setItem(key, value);
-    return removeConfig(storage, key, 'sessionStorage');
+    if (removeConfig(storage, key, 'sessionStorage')) {
+      return true;
+    }
+    try {
+      if (previousLocalValue === null) {
+        local.removeItem(key);
+      } else {
+        local.setItem(key, previousLocalValue);
+      }
+    } catch {
+      // The caller still receives false; do not replace the original storage failure.
+    }
+    return false;
   } catch {
     return false;
   }
