@@ -86,6 +86,7 @@ interface AppState {
   isUsingOfflineDocuments: boolean;
   isDocumentsLoading: boolean;
   documentsError: string | null;
+  initialFetchDeferred: boolean;
   refreshPendingUploadCount: () => void;
   hydrateDocumentsFromCache: (options?: { markOffline?: boolean }) => void;
   fetchDocuments: (options?: { silent?: boolean }) => Promise<void>;
@@ -334,6 +335,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isUsingOfflineDocuments: false,
   isDocumentsLoading: false,
   documentsError: null,
+  initialFetchDeferred: false,
   refreshPendingUploadCount: () => set({ pendingUploadCount: getPendingUploadCount() }),
   hydrateDocumentsFromCache: (options) => {
     const cachedDocuments = readCachedDocuments();
@@ -361,7 +363,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...cachedDocuments,
       ]);
       writeCachedDocuments(documentsWithKnownContent);
-      set({ documents: documentsWithKnownContent, isDocumentsLoading: false, isUsingOfflineDocuments: false });
+      set({
+        documents: documentsWithKnownContent,
+        isDocumentsLoading: false,
+        isUsingOfflineDocuments: false,
+        initialFetchDeferred: false,
+      });
     } catch (error) {
       if (fetchId !== latestDocumentFetchId) {
         return;
@@ -374,10 +381,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           isDocumentsLoading: false,
           documentsError: null,
           isUsingOfflineDocuments: true,
+          initialFetchDeferred: false,
         });
         return;
       }
-      set({ isDocumentsLoading: false, documentsError: message, isUsingOfflineDocuments: false });
+      set({
+        isDocumentsLoading: false,
+        documentsError: message,
+        isUsingOfflineDocuments: false,
+        initialFetchDeferred: true,
+      });
     }
   },
   findDocumentById: (documentId) => {

@@ -236,18 +236,31 @@ export const cacheAudioFile = async (params: {
   transcript?: unknown;
   durationSec?: number | null;
   sourceDocIds?: string[] | null;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<AudioCacheRecord> => {
-  const response = await fetch(buildAudioProxyUrl(params.remoteUrl), {
-    headers: {
-      'X-Device-UUID': getOrCreateDeviceUUID(),
-      'X-Device-Secret': getOrCreateDeviceSecret(),
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`Audio download failed: ${response.status}`);
+  const controller = new AbortController();
+  const handleExternalAbort = () => controller.abort();
+  if (params.signal?.aborted) {
+    handleExternalAbort();
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  } else {
+    params.signal?.addEventListener('abort', handleExternalAbort, { once: true });
   }
+  const timeoutId = setTimeout(() => controller.abort(), params.timeoutMs ?? 45_000);
+  try {
+    const response = await fetch(buildAudioProxyUrl(params.remoteUrl), {
+      headers: {
+        'X-Device-UUID': getOrCreateDeviceUUID(),
+        'X-Device-Secret': getOrCreateDeviceSecret(),
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Audio download failed: ${response.status}`);
+    }
 
-  const blob = await response.blob();
+    const blob = await response.blob();
   const mimeType = blob.type || response.headers.get('content-type') || 'audio/mpeg';
   const blobKey = createBlobKey(params.kind, params.ownerId);
   await putAudioBlobRecord(blobKey, { blob, mimeType });
@@ -279,7 +292,11 @@ export const cacheAudioFile = async (params: {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrlStore.delete(evicted.blobKey);
   }
-  return record;
+    return record;
+  } finally {
+    clearTimeout(timeoutId);
+    params.signal?.removeEventListener('abort', handleExternalAbort);
+  }
 };
 
 export async function saveLocalPodcast(blob: Blob, metadata: Pick<AudioCacheRecord,

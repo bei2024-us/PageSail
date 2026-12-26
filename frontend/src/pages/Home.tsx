@@ -346,6 +346,8 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
   const voiceMimeTypeRef = useRef('audio/webm');
+  const recordedVoiceFileRef = useRef<File | null>(null);
+  const openDocSeqRef = useRef(0);
   const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   
   const {
@@ -366,6 +368,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     currentAudioKind,
     currentAudioDocumentId,
     refreshPendingUploadCount,
+    initialFetchDeferred,
     hydrateDocumentsFromCache,
     fetchDocuments,
     findDocumentById,
@@ -525,6 +528,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
   const resetRecordedVoice = () => {
     voiceChunksRef.current = [];
+    recordedVoiceFileRef.current = null;
     voiceMimeTypeRef.current = 'audio/webm';
     setRecordedVoiceByteSize(0);
   };
@@ -563,7 +567,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     }
 
     setRecordedVoiceByteSize(blob.size);
-    return new File(
+    const file = new File(
       [blob],
       `voice-note-${Date.now()}${resolveVoiceFileExtension(blob.type)}`,
       {
@@ -571,9 +575,12 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         lastModified: Date.now(),
       },
     );
+    recordedVoiceFileRef.current = file;
+    return file;
   };
 
   const flushRecordedVoiceFile = async (): Promise<File | null> => {
+    if (recordedVoiceFileRef.current) return recordedVoiceFileRef.current;
     const recorder = mediaRecorderRef.current;
     if (recorder && typeof recorder.requestData === 'function' && recorder.state !== 'inactive') {
       recorder.requestData();
@@ -1477,7 +1484,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       // Skip if fetchDocuments was already called within the last 5 seconds to avoid
       // redundant requests from multiple trigger sources (online/focus/visibility/timer).
       const now = Date.now();
-      if ((state.isUsingOfflineDocuments || state.documentsError) && now - lastFetchDocumentsCall > 5000) {
+      if ((state.isUsingOfflineDocuments || Boolean(state.documentsError) || state.initialFetchDeferred) && now - lastFetchDocumentsCall > 5000) {
         lastFetchDocumentsCall = now;
         void fetchDocuments({ silent: true });
       }
@@ -1496,7 +1503,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const timer = window.setInterval(() => {
-      if (pendingUploadCount > 0 || isUsingOfflineDocuments || Boolean(documentsError)) {
+      if (pendingUploadCount > 0 || isUsingOfflineDocuments || Boolean(documentsError) || initialFetchDeferred) {
         triggerReplay();
       }
     }, 8000);
@@ -1773,6 +1780,14 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     [],
   );
 
+  useEffect(() => {
+    if (active) return;
+    openDocSeqRef.current += 1;
+    setIsVoiceRecording(false);
+    stopCurrentVoiceCapture(true);
+    setRecordingTime(0);
+  }, [active]);
+
   const performDocumentUpload = async (file: File) => {
     const initialState: SelectedFileState = {
       file,
@@ -1823,33 +1838,31 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     input.type = 'file';
     input.accept = '.pdf,.doc,.docx,.ppt,.pptx,.png,.jpg,.jpeg,.jp2,.webp,.gif,.bmp,.html,.md,.markdown';
     input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) {
-        return;
-      }
-
       try {
-        const sourceSha256 = await computeFileSha256(file);
-        if (sourceSha256 || file.name) {
-          const duplicates = await checkDocumentDuplicate({
-            sourceSha256,
-            fileName: file.name,
-          });
-          if (duplicates.exact_matches.length > 0 || duplicates.name_matches.length > 0) {
-            setPendingDuplicateCheck({ file, duplicates });
-            return;
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          const sourceSha256 = await computeFileSha256(file);
+          if (sourceSha256 || file.name) {
+            const duplicates = await checkDocumentDuplicate({ sourceSha256, fileName: file.name });
+            if (duplicates.exact_matches.length > 0 || duplicates.name_matches.length > 0) {
+              setPendingDuplicateCheck({ file, duplicates });
+              return;
+            }
           }
+        } catch {
+          // Offline or legacy backend: fall through gracefully to normal upload.
         }
-      } catch {
-        // Offline or legacy backend: fall through gracefully to normal upload.
+        await performDocumentUpload(file);
+      } finally {
+        input.value = '';
       }
-
-      await performDocumentUpload(file);
     };
     input.click();
   };
 
   const openDocumentById = async (docId: string, excerpt = '', paragraphId?: string | null, paragraphIndex = 0) => {
+    const seq = ++openDocSeqRef.current;
     let matched = findDocumentById(docId);
     if (!matched) {
       try {
@@ -1866,6 +1879,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         return;
       }
       const detailedDocument = await ensureDocumentDetail(matched);
+      if (openDocSeqRef.current !== seq) return;
       if (!detailedDocument) {
         setQueueNoticeMessage(
           getDocumentReadBlockReason(useAppStore.getState().findDocumentById(docId)) ||

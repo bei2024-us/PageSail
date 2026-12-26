@@ -237,15 +237,19 @@ export function markDocumentTranslationPendingDelete(
   targetLang: TargetLang,
   deviceUuid?: string,
   storage: StorageLike | null = getDefaultStorage(),
-): void {
-  if (!docId) return;
+): number {
+  if (!docId) return 0;
   const deviceKey = resolveDeviceKey(deviceUuid);
   const store = readStore(storage, deviceKey);
+  const key = pendingDeleteKey(docId, targetLang);
+  const previous = store.pendingDeletes?.[key];
+  const markedAt = Math.max(Date.now(), (previous ?? 0) + 1);
   store.pendingDeletes = {
     ...(store.pendingDeletes ?? {}),
-    [pendingDeleteKey(docId, targetLang)]: Date.now(),
+    [key]: markedAt,
   };
   writeStore(storage, deviceKey, store);
+  return markedAt;
 }
 
 export function clearDocumentTranslationPendingDelete(
@@ -253,12 +257,15 @@ export function clearDocumentTranslationPendingDelete(
   targetLang: TargetLang,
   deviceUuid?: string,
   storage: StorageLike | null = getDefaultStorage(),
+  expectedMarkedAt?: number,
 ): void {
   if (!docId) return;
   const deviceKey = resolveDeviceKey(deviceUuid);
   const store = readStore(storage, deviceKey);
   const key = pendingDeleteKey(docId, targetLang);
   if (!store.pendingDeletes || !(key in store.pendingDeletes)) return;
+  const storedMarkedAt = store.pendingDeletes[key];
+  if (expectedMarkedAt !== undefined && storedMarkedAt > expectedMarkedAt) return;
   delete store.pendingDeletes[key];
   if (Object.keys(store.pendingDeletes).length === 0) {
     delete store.pendingDeletes;
@@ -347,6 +354,7 @@ export async function flushPendingDocumentTranslationDeletes(
           entry.targetLang,
           options?.deviceUuid,
           storage,
+          entry.markedAt,
         );
         flushed += 1;
       } catch {

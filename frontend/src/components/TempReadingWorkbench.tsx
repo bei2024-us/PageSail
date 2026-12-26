@@ -190,8 +190,11 @@ export default function TempReadingWorkbench({
   useEffect(
     () => () => {
       ephemeralAbortRef.current?.abort();
+      ephemeralAbortRef.current = null;
       pageProcessAbortRef.current?.abort();
+      pageProcessAbortRef.current = null;
       questionScanAbortRef.current?.abort();
+      questionScanAbortRef.current = null;
     },
     [],
   );
@@ -255,6 +258,7 @@ export default function TempReadingWorkbench({
   const handleTextSelect = useCallback(
     (selection: LocalPdfSelectionContext) => {
       ephemeralAbortRef.current?.abort();
+      ephemeralAbortRef.current = null;
       setDisclosureOpen(false);
       setEphemeralBusy(false);
       setEphemeralResult(null);
@@ -270,6 +274,8 @@ export default function TempReadingWorkbench({
   const handleConfirmEphemeralTranslate = async () => {
     if (!activeSelection?.selectedText.trim() || ephemeralBusy) return;
     ephemeralAbortRef.current?.abort();
+    ephemeralAbortRef.current = null;
+    setEphemeralBusy(false);
     const controller = new AbortController();
     ephemeralAbortRef.current = controller;
     setEphemeralBusy(true);
@@ -293,7 +299,8 @@ export default function TempReadingWorkbench({
       if (controller.signal.aborted) return;
       setEphemeralError(err instanceof Error ? err.message : '选区翻译失败，请稍后重试。');
     } finally {
-      if (!controller.signal.aborted) {
+      if (ephemeralAbortRef.current === controller) {
+        ephemeralAbortRef.current = null;
         setEphemeralBusy(false);
       }
     }
@@ -316,6 +323,7 @@ export default function TempReadingWorkbench({
     const sessionHandle = pdfSessionRef.current;
     if (!sessionHandle || pageCount <= 0 || pagePreviewBusy) return;
     pageProcessAbortRef.current?.abort();
+    pageProcessAbortRef.current = null;
     setPageProcessBusy(false);
     setPageError('');
     setPagePreview(null);
@@ -342,6 +350,8 @@ export default function TempReadingWorkbench({
   const handleConfirmProcessPages = async () => {
     if (!pagePreview || pagePreview.pages.length === 0 || pageProcessBusy) return;
     pageProcessAbortRef.current?.abort();
+    pageProcessAbortRef.current = null;
+    setPageProcessBusy(false);
     const controller = new AbortController();
     pageProcessAbortRef.current = controller;
     setPageProcessBusy(true);
@@ -367,7 +377,8 @@ export default function TempReadingWorkbench({
       if (controller.signal.aborted) return;
       setPageError(err instanceof Error ? err.message : '选中页处理失败，请稍后重试。');
     } finally {
-      if (!controller.signal.aborted) {
+      if (pageProcessAbortRef.current === controller) {
+        pageProcessAbortRef.current = null;
         setPageProcessBusy(false);
       }
     }
@@ -453,6 +464,8 @@ export default function TempReadingWorkbench({
       return;
     }
     questionScanAbortRef.current?.abort();
+    questionScanAbortRef.current = null;
+    setQuestionScanBusy(false);
     const controller = new AbortController();
     questionScanAbortRef.current = controller;
     setQuestionScanBusy(true);
@@ -478,7 +491,8 @@ export default function TempReadingWorkbench({
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setQuestionError('本机扫描 PDF 文字层失败，请稍后重试。');
     } finally {
-      if (!controller.signal.aborted) {
+      if (questionScanAbortRef.current === controller) {
+        questionScanAbortRef.current = null;
         setQuestionScanBusy(false);
       }
     }
@@ -965,6 +979,8 @@ export default function TempReadingWorkbench({
                           type="button"
                           onClick={() => {
                             pageProcessAbortRef.current?.abort();
+                            pageProcessAbortRef.current = null;
+                            setPageProcessBusy(false);
                             setPagePreview(null);
                           }}
                           className="rounded-md border border-current/20 px-2 py-1"

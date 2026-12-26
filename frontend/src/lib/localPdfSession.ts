@@ -246,6 +246,7 @@ export function createLocalPdfSession(
     initialPage?: number;
     initialScale?: number;
     sessionId?: string;
+    onDestroy?: () => Promise<void> | void;
   },
 ): LocalPdfSession {
   const pageCount = Math.max(1, Math.floor(doc.numPages || 1));
@@ -328,8 +329,17 @@ export function createLocalPdfSession(
       if (destroyed) return;
       destroyed = true;
       textCache.clear();
-      if (typeof doc.destroy === 'function') {
-        await doc.destroy();
+      try {
+        if (typeof doc.destroy === 'function') {
+          await doc.destroy();
+        }
+      } finally {
+        try {
+          await options?.onDestroy?.();
+        } catch {
+          // Teardown is best effort and remains idempotent even if the loading task
+          // has already completed or rejected its own destroy operation.
+        }
       }
     },
   };
@@ -390,6 +400,7 @@ export async function openLocalPdfDocument(
       fileName: options?.fileName,
       initialPage: options?.initialPage,
       initialScale: options?.initialScale,
+      onDestroy: () => loadingTask.destroy(),
     });
     return { session, pdfDocument };
   } finally {

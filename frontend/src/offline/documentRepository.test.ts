@@ -120,3 +120,34 @@ test('writeCachedDocuments removes corrupt cache instead of throwing when quota 
   assert.doesNotThrow(() => writeCachedDocuments([createDocument('doc-tiny-quota', '正文')]));
   assert.deepEqual(readCachedDocuments(), []);
 });
+
+test('late IndexedDB hydration cannot overwrite a newer in-memory write', async () => {
+  const localStorage = installWindowShim();
+  localStorage.setItem('readverse_device_uuid', 'device-doc-cache');
+  const store = __installIndexedDbJsonMemoryStoreForTests();
+  const oldDocument = createDocument('old', 'old content');
+  const newDocument = createDocument('new', 'new content');
+  store.set(`${DOCUMENT_CACHE_KEY}:full`, {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    documents: [oldDocument],
+    deviceUuid: 'device-doc-cache',
+  });
+
+  const hydration = hydrateCachedDocumentsFromIndexedDb();
+  writeCachedDocuments([newDocument]);
+  const result = await hydration;
+  assert.deepEqual(result.map((item) => item.id), ['new']);
+  assert.deepEqual(readCachedDocuments().map((item) => item.id), ['new']);
+});
+
+test('document cache payloads from another device are isolated', () => {
+  const localStorage = installWindowShim();
+  localStorage.setItem(DOCUMENT_CACHE_KEY, JSON.stringify({
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    deviceUuid: 'other-device',
+    documents: [createDocument('other', 'other content')],
+  }));
+  assert.deepEqual(readCachedDocuments(), []);
+});

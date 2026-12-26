@@ -146,8 +146,14 @@ export default function QuickLookupSheet({
   useEffect(
     () => () => {
       cloudAbortRef.current?.abort();
+      cloudAbortRef.current = null;
       translateAbortRef.current?.abort();
+      translateAbortRef.current = null;
       checklistAbortRef.current?.abort();
+      checklistAbortRef.current = null;
+      setCloudBusy(false);
+      setTranslateBusy(false);
+      setChecklistBusy(false);
     },
     [],
   );
@@ -158,6 +164,8 @@ export default function QuickLookupSheet({
       const seq = searchSeqRef.current + 1;
       searchSeqRef.current = seq;
       cloudAbortRef.current?.abort();
+      cloudAbortRef.current = null;
+      setCloudBusy(false);
       setCloudError('');
       setUsedCloud(false);
       if (!trimmed) {
@@ -205,6 +213,19 @@ export default function QuickLookupSheet({
     setTranslateDisclosureOpen(false);
     setCloudDisclosureOpen(false);
     setChecklistDisclosureOpen(false);
+    cloudAbortRef.current?.abort();
+    cloudAbortRef.current = null;
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    checklistAbortRef.current?.abort();
+    checklistAbortRef.current = null;
+    setTranslateBusy(false);
+    setCloudBusy(false);
+    setChecklistBusy(false);
+    setExcerptNote('');
+    setShowNoteInput(false);
+    setUsedCloud(false);
+    searchSeqRef.current += 1;
     setChecklistResult(null);
     setChecklistError('');
     setNotice('');
@@ -231,8 +252,15 @@ export default function QuickLookupSheet({
     setCloudError('');
     setChecklistError('');
     translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
     cloudAbortRef.current?.abort();
+    cloudAbortRef.current = null;
     checklistAbortRef.current?.abort();
+    checklistAbortRef.current = null;
+    setTranslateBusy(false);
+    setCloudBusy(false);
+    setChecklistBusy(false);
+    searchSeqRef.current += 1;
   };
 
   const handleSaveExcerpt = () => {
@@ -254,6 +282,8 @@ export default function QuickLookupSheet({
     const trimmed = query.trim();
     if (!trimmed || translateBusy) return;
     translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setTranslateBusy(false);
     const controller = new AbortController();
     translateAbortRef.current = controller;
     setTranslateBusy(true);
@@ -273,7 +303,8 @@ export default function QuickLookupSheet({
       if (controller.signal.aborted) return;
       setTranslateError(err instanceof Error ? err.message : '临时翻译失败，请稍后重试。');
     } finally {
-      if (!controller.signal.aborted) {
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
         setTranslateBusy(false);
       }
     }
@@ -283,6 +314,8 @@ export default function QuickLookupSheet({
     const trimmed = query.trim();
     if (!trimmed || cloudBusy) return;
     cloudAbortRef.current?.abort();
+    cloudAbortRef.current = null;
+    setCloudBusy(false);
     const controller = new AbortController();
     cloudAbortRef.current = controller;
     const seq = searchSeqRef.current + 1;
@@ -311,7 +344,8 @@ export default function QuickLookupSheet({
       if (controller.signal.aborted) return;
       setCloudError(err instanceof Error ? err.message : '联网语义检索失败，已保留本机结果。');
     } finally {
-      if (!controller.signal.aborted) {
+      if (cloudAbortRef.current === controller) {
+        cloudAbortRef.current = null;
         setCloudBusy(false);
       }
     }
@@ -321,6 +355,8 @@ export default function QuickLookupSheet({
     const trimmed = query.trim();
     if (!trimmed || checklistBusy) return;
     checklistAbortRef.current?.abort();
+    checklistAbortRef.current = null;
+    setChecklistBusy(false);
     const controller = new AbortController();
     checklistAbortRef.current = controller;
     setChecklistBusy(true);
@@ -341,7 +377,8 @@ export default function QuickLookupSheet({
       if (controller.signal.aborted) return;
       setChecklistError(err instanceof Error ? err.message : '行动清单提取失败，请稍后重试。');
     } finally {
-      if (!controller.signal.aborted) {
+      if (checklistAbortRef.current === controller) {
+        checklistAbortRef.current = null;
         setChecklistBusy(false);
       }
     }

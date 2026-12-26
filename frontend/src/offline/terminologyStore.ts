@@ -21,6 +21,7 @@ export type ConfirmedTermEntry = {
   allowRagIndex?: boolean;
   remoteId?: string | null;
   remoteUpdatedAt?: string | null;
+  hasConflict?: boolean;
   updatedAt: string;
 };
 
@@ -121,6 +122,7 @@ const normalizeEntry = (value: unknown): ConfirmedTermEntry | null => {
     ...(candidate.remoteUpdatedAt !== undefined
       ? { remoteUpdatedAt: normalizeOptionalField(candidate.remoteUpdatedAt, MAX_DOC_ID_CHARS) }
       : {}),
+    ...(candidate.hasConflict !== undefined ? { hasConflict: Boolean(candidate.hasConflict) } : {}),
     updatedAt:
       typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim()
         ? candidate.updatedAt
@@ -336,6 +338,7 @@ export const upsertConfirmedTerm = (
         input.remoteUpdatedAt !== undefined
           ? normalizeOptionalField(input.remoteUpdatedAt, MAX_DOC_ID_CHARS)
           : (existing.remoteUpdatedAt ?? null),
+      ...(existing.hasConflict ? { hasConflict: true } : {}),
       updatedAt: now,
     };
     nextEntries = state.entries.map((entry, idx) => (idx === existingIndex ? saved : entry));
@@ -391,6 +394,7 @@ export const updateConfirmedTerm = (
       | 'allowRagIndex'
       | 'remoteId'
       | 'remoteUpdatedAt'
+      | 'hasConflict'
     >
   >,
   deviceUuid?: string,
@@ -445,6 +449,9 @@ export const updateConfirmedTerm = (
       patch.remoteUpdatedAt !== undefined
         ? normalizeOptionalField(patch.remoteUpdatedAt, MAX_DOC_ID_CHARS)
         : (existing.remoteUpdatedAt ?? null),
+    ...(patch.hasConflict !== undefined
+      ? { hasConflict: Boolean(patch.hasConflict) }
+      : (existing.hasConflict ? { hasConflict: true } : {})),
     updatedAt: new Date().toISOString(),
   };
 
@@ -462,7 +469,12 @@ export const updateConfirmedTerm = (
 
 export const setConfirmedTermSyncMeta = (
   id: string,
-  meta: { remoteId?: string | null; remoteUpdatedAt?: string | null; allowRagIndex?: boolean },
+  meta: {
+    remoteId?: string | null;
+    remoteUpdatedAt?: string | null;
+    allowRagIndex?: boolean;
+    hasConflict?: boolean;
+  },
   deviceUuid?: string,
 ): boolean => {
   const targetId = id.trim();
@@ -479,6 +491,13 @@ export const setConfirmedTermSyncMeta = (
     ...(meta.allowRagIndex !== undefined
       ? { allowRagIndex: Boolean(meta.allowRagIndex) && existing.status === 'confirmed' }
       : {}),
+    ...(meta.hasConflict !== undefined
+      ? { hasConflict: Boolean(meta.hasConflict) }
+      : (existing.hasConflict ? { hasConflict: true } : {})),
+    updatedAt:
+      meta.hasConflict === true
+        ? existing.updatedAt
+        : (meta.remoteUpdatedAt ?? existing.updatedAt),
   };
   return writeState(
     {
