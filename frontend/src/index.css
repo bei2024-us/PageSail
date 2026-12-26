@@ -256,17 +256,56 @@ body {
   color: #ff8a8a !important;
 }
 
+:root {
+  --reader-scrollbar-thumb: #76728a;
+  --reader-scrollbar-track: #eeecf4;
+}
+.dark {
+  --reader-scrollbar-thumb: #a29ab8;
+  --reader-scrollbar-track: #302d3a;
+}
+::selection { background-color: #dcd1ff; color: #261549; }
+.dark ::selection { background-color: #685294; color: #fff; }
+
+.reader-column :is(h1, h2, h3, h4) { text-wrap: balance; }
+.reader-column p { text-wrap: pretty; }
+.reader-column a { text-underline-position: from-font; }
+.outline-progress { font-variant-numeric: tabular-nums; }
+
 @layer base {
-  /* 强制抹除所有元素的默认滚动条 */
+  /* Hide chrome scrollbars, except where readers need to discover overflow. */
   * {
     -ms-overflow-style: none !important; 
     scrollbar-width: none !important; 
   }
   
-  *::-webkit-scrollbar {
+  *:not(:where(.katex-display, .reader-table-scroll, .reader-outline-list))::-webkit-scrollbar {
     display: none !important; 
     width: 0 !important;
     height: 0 !important;
+  }
+
+  :is(.katex-display, .reader-table-scroll, .reader-outline-list) {
+    scrollbar-width: thin !important;
+    scrollbar-color: var(--reader-scrollbar-thumb) var(--reader-scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    :is(.katex-display, .reader-table-scroll, .reader-outline-list) {
+      scrollbar-width: auto !important;
+    }
+    :is(.katex-display, .reader-table-scroll, .reader-outline-list)::-webkit-scrollbar {
+      display: block !important;
+      width: 6px !important;
+      height: 6px !important;
+    }
+    :is(.katex-display, .reader-table-scroll, .reader-outline-list)::-webkit-scrollbar-thumb {
+      border-radius: 6px;
+      background: var(--reader-scrollbar-thumb);
+    }
+    :is(.katex-display, .reader-table-scroll, .reader-outline-list)::-webkit-scrollbar-track {
+      background: var(--reader-scrollbar-track);
+    }
   }
   
   /* 极其关键：防止 iOS 和触屏设备上滑动到顶/底部的“橡皮筋”透底效应 */

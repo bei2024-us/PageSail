@@ -32,7 +32,7 @@ export function SkyModeWhisperCard({
     <aside
       aria-label="思跃模式轻提示"
       className={cn(
-        'fixed bottom-20 right-4 z-30 w-[min(90vw,310px)] rounded-2xl border p-3 shadow-lg backdrop-blur-xl',
+        'fixed bottom-[max(5rem,calc(env(safe-area-inset-bottom)+4.5rem))] right-4 z-30 w-[min(90vw,310px)] rounded-2xl border p-3 shadow-lg backdrop-blur-xl',
         isDarkMode
           ? 'border-[#9F7AEA]/25 bg-[#1C1C22]/92 text-gray-100'
           : 'border-[#6B46C1]/18 bg-white/94 text-gray-900',
@@ -76,7 +76,7 @@ export function SkyModeWhisperCard({
                     type="button"
                     aria-label="打开关联资料"
                     onClick={() => onOpenHit(hit)}
-                    className="rounded-md p-1 opacity-65 hover:opacity-100"
+                    className="flex min-h-9 min-w-9 items-center justify-center rounded-md p-1 opacity-65 hover:opacity-100"
                   >
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </button>
@@ -84,7 +84,7 @@ export function SkyModeWhisperCard({
                     type="button"
                     aria-label="忽略此线索"
                     onClick={() => onDismissHit(key)}
-                    className="rounded-md p-1 opacity-55 hover:opacity-100"
+                    className="flex min-h-9 min-w-9 items-center justify-center rounded-md p-1 opacity-55 hover:opacity-100"
                   >
                     <X className="h-3 w-3" />
                   </button>

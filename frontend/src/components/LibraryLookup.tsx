@@ -378,7 +378,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
           <input
             autoFocus={!historyFirst}
             type="search"
-            className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none"
+            className="min-w-0 flex-1 bg-transparent py-3 text-base sm:text-sm outline-none"
             placeholder="搜原文、术语、缩写或一句描述…"
             value={query}
             onChange={(e) => {

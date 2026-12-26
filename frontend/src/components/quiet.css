@@ -89,6 +89,7 @@
  .quiet .q-search{width:40px;justify-content:center;padding:0;background:transparent;border:0;color:inherit}
  .q-search span{display:none}
  .q-actions{gap:5px}
+ .quiet .q-actions button,.q-heading button{min-height:44px}
  .q-actions .q-primary{padding:0 13px;gap:4px}
  .quiet nav{margin-bottom:20px}
  .quiet .q-lead{padding:22px 20px;border-radius:20px}
@@ -103,7 +104,7 @@
  .q-list{padding:0 12px}
  .q-item{gap:10px;padding:14px 0}
  .q-symbol{width:32px;height:38px}
- .q-row>button:not(.q-item){width:35px}
+ .q-row>button:not(.q-item){min-width:44px;min-height:44px}
  .q-item small{margin-top:3px;font-size:11px}
 }
 @media(min-width:481px) and (max-width:699px){#root:has(.quiet-home){max-width:100%}}

@@ -61,7 +61,8 @@ export function ReaderOutlineContents({ items, blocks, currentIndex, activeId, o
     <div className="outline-progress" role="progressbar" aria-label="阅读进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
       style={{ '--read-percent': percent + '%' } as CSSProperties}>
       <span className="outline-ring" aria-hidden="true" />
-      <span>阅读进度 <b>{percent}%</b></span><small>{current} / {blocks.length} 段</small>
+      <span>阅读进度 <b className="tabular-nums">{percent}%</b></span>
+      <small className="tabular-nums">{current} / {blocks.length} 段</small>
       <span className="outline-track" aria-hidden="true"><i /></span>
     </div>
   </>;
