@@ -133,9 +133,11 @@ export const uploadVoiceNote = async (payload: {
   file: File;
   durationSec: number;
   note?: string;
+  document_purpose?: 'study' | 'record';
 }, queueTaskId?: string): Promise<CreateDocumentResponse> => {
   const formData = new FormData();
   formData.append('file', payload.file);
+  if (payload.document_purpose) formData.append('document_purpose', payload.document_purpose);
   formData.append('duration_sec', String(payload.durationSec));
   formData.append('note', payload.note?.trim() ?? '');
   const fingerprint = `${payload.file.name}:${payload.file.size}:${payload.durationSec}:${payload.note || ''}`;

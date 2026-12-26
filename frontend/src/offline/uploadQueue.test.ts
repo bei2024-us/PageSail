@@ -6,6 +6,7 @@ import {
   enqueuePendingFileUpload,
   enqueuePendingLinkImport,
   enqueuePendingTextDraft,
+  enqueuePendingVoiceUpload,
   markPendingFileUploadAsProcessing,
   readLatestReplaySummary,
   readPendingFileBlob,
@@ -212,4 +213,15 @@ test('upload queue reads and updates only the current device while preserving ot
     const persisted = JSON.parse(storage.getItem('readverse.offline.upload-queue.v1') || '[]') as Array<{ id: string }>;
     assert.deepEqual(persisted.map((task) => task.id), ['other']);
   });
+});
+
+test('queued document purpose survives storage for all four upload kinds', async () => {
+  enqueuePendingTextDraft({ title: 'text', raw_content: 'draft', documentPurpose: 'record' });
+  enqueuePendingLinkImport({ url: 'https://example.com/article', documentPurpose: 'study' });
+  await enqueuePendingFileUpload(new File(['doc'], 'doc.pdf'), 'record');
+  await enqueuePendingVoiceUpload({
+    file: new File(['audio'], 'voice.wav'), durationSec: 2, note: '', documentPurpose: 'study',
+  });
+  assert.deepEqual(Object.fromEntries(readPendingUploads().map((task) => [task.kind, task.documentPurpose])),
+    { text: 'record', link: 'study', file: 'record', voice: 'study' });
 });

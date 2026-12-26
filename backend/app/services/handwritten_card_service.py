@@ -44,11 +44,12 @@ def embed_card(text: str) -> list[float]:
 
 def upsert_handwritten_card_vector(
     *, device_uuid: str, doc_id: str, card_id: str, title: str,
-    text: str, embedding: list[float], source_origin: str,
+    text: str, embedding: list[float], source_origin: str, write_id: str | None = None,
 ) -> None:
     get_or_create_collection().upsert(
         ids=[card_vector_id(card_id)], embeddings=[embedding], documents=[text],
         metadatas=[{
+            **({"write_id": write_id} if write_id is not None else {}),
             "device_uuid": device_uuid, "doc_id": doc_id, "card_id": card_id,
             "source_origin": source_origin, "content_type": "handwritten_index_card",
             "chunk_strategy": "atomic_note", "section_title": title, "section_depth": 1,
@@ -59,9 +60,15 @@ def upsert_handwritten_card_vector(
     clear_inline_rag_cache(device_uuid=device_uuid)
 
 
-def delete_handwritten_card_vector(*, device_uuid: str, card_id: str) -> bool:
+def delete_handwritten_card_vector(*, device_uuid: str, card_id: str, write_id: str | None = None) -> bool:
     try:
-        get_or_create_collection().delete(ids=[card_vector_id(card_id)])
+        collection = get_or_create_collection()
+        if write_id is not None:
+            collection.delete(where={"$and": [
+                {"device_uuid": device_uuid}, {"card_id": card_id}, {"write_id": write_id},
+            ]})
+        else:
+            collection.delete(ids=[card_vector_id(card_id)])
     except Exception:
         logger.warning("Could not remove handwritten card vector: card_id=%s", card_id)
         return False

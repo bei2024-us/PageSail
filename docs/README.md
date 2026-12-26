@@ -12,7 +12,7 @@
 | 业务后端播客 | [部署、接口兼容与平板验收](../deploy/podcast-service/README.md) |
 | 候选设计 | [改造方向](design/改造方向.md) · [补充版](design/改造方向_补充版.md) · [V1.2 任务拆解](design/改造任务拆解_V1.2.md) · [P1-1 迁移与回滚](design/p1_migrations_and_rollback.md) |
 | P2 渐进翻译（计划 6） | 后端 PR #28（`document_translations` 复用 Migration 018、`GET/POST batch/DELETE /api/v1/documents/{doc_id}/translations`、`GET /api/v1/translations/search`、`POST /api/v1/translations/ephemeral`）；前端 `ReaderTranslationBar` / `translationCache` / `LibraryLookup` 译文字面检索 / `TempReadingWorkbench` 显式披露临时选区翻译 |
-| 评测与验收 | [V1.2 P0 量化评测报告](../backend/reports/v1.2_p0_eval_report.md) · [V1.2 P0 联合验收报告](qa/v1.2_p0_acceptance_report.md) · [V1.2 P0 审计签核报告](qa/v1.2_p0_audit_signoff.md) · [V1.2 P1 量化评测报告](../backend/reports/v1.2_p1_eval_report.md) · [V1.2 P1 Wave 1–2 验收报告](qa/v1.2_p1_wave1_2_acceptance_report.md) · [V1.2 P1 全量验收报告](qa/v1.2_p1_acceptance_report.md) · [V1.2 P1 审计签核报告](qa/v1.2_p1_audit_signoff.md) |
+| 评测与验收 | [V1.2 P0 量化评测报告](../backend/reports/v1.2_p0_eval_report.md) · [V1.2 P0 联合验收报告](qa/v1.2_p0_acceptance_report.md) · [V1.2 P0 审计签核报告](qa/v1.2_p0_audit_signoff.md) · [V1.2 P1 量化评测报告](../backend/reports/v1.2_p1_eval_report.md) · [V1.2 P1 Wave 1–2 验收报告](qa/v1.2_p1_wave1_2_acceptance_report.md) · [V1.2 P1 全量验收报告](qa/v1.2_p1_acceptance_report.md) · [V1.2 P1 审计签核报告](qa/v1.2_p1_audit_signoff.md) · [V1.2 全栈代码审查整改签核报告](qa/v1.2_code_review_remediation_signoff.md) |
 
 | 角色或任务 | 推荐阅读顺序 |
 | --- | --- |

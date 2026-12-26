@@ -1,6 +1,8 @@
 """Mind sync APIs for Quest 3.4."""
 
 import logging
+import threading
+from weakref import WeakValueDictionary
 import functools
 import re
 import anyio
@@ -45,6 +47,17 @@ from app.utils.oss_client import delete_file_by_public_url
 
 router = APIRouter(prefix="/api/v1/mind-sync", tags=["Mind Sync"])
 logger = logging.getLogger(__name__)
+
+_locks = WeakValueDictionary()
+_locks_guard = threading.Lock()
+
+
+def _get_mind_sync_lock(device_uuid: str) -> threading.Lock:
+    with _locks_guard:
+        lock = _locks.get(device_uuid)
+        if lock is None:
+            lock = _locks[device_uuid] = threading.Lock()
+        return lock
 
 
 def _offload_sync_route(fn):
@@ -736,6 +749,13 @@ def trigger_mind_sync(
     device_uuid: str = Depends(get_device_uuid),
 ) -> MindSyncTriggerResponse:
     """Manual trigger endpoint for latest mind sync archive generation."""
+    with _get_mind_sync_lock(device_uuid):
+        return _trigger_mind_sync_sync(payload, background_tasks, device_uuid)
+
+
+def _trigger_mind_sync_sync(
+    payload: MindSyncTriggerRequest, background_tasks: BackgroundTasks, device_uuid: str,
+) -> MindSyncTriggerResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         _reap_stale_pending(client, device_uuid, background_tasks=background_tasks)
@@ -790,6 +810,13 @@ def auto_trigger_mind_sync_if_needed(
             min_new_docs=payload.min_new_docs,
         )
 
+    with _get_mind_sync_lock(device_uuid):
+        return _auto_trigger_mind_sync_if_needed_sync(payload, background_tasks, device_uuid)
+
+
+def _auto_trigger_mind_sync_if_needed_sync(
+    payload: MindSyncAutoTriggerRequest, background_tasks: BackgroundTasks, device_uuid: str,
+) -> MindSyncAutoTriggerResponse:
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         _reap_stale_pending(client, device_uuid, background_tasks=background_tasks)

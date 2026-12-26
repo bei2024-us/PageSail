@@ -8,6 +8,8 @@ import {
   clampPdfScale,
   createLocalPdfSession,
   extractPageTextInfo,
+  openLocalPdfDocument,
+  pdfCanvasOutputScale,
   searchPageText,
   type LocalPdfDocumentLike,
 } from './localPdfSession';
@@ -229,5 +231,26 @@ test('真实 pdfjs-dist 离线解析双页最小 PDF：第 1 页有文字层，�
     await session.destroy();
   } finally {
     await loadingTask.destroy();
+  }
+});
+
+test('remote PDF timeout destroys a stuck loading task without waiting for teardown', async () => {
+  let destroyed = 0;
+  await assert.rejects(openLocalPdfDocument({ url: 'https://example.com/book.pdf' }, {
+    timeoutMs: 5,
+    startLoad: () => ({
+      promise: new Promise<never>(() => {}),
+      destroy: () => { destroyed++; return new Promise<void>(() => {}); },
+    }),
+  }), /超时/);
+  assert.equal(destroyed, 1);
+});
+
+test('PDF canvas caps high-DPI and poster pages at four megapixels', () => {
+  assert.equal(pdfCanvasOutputScale(600, 800, 3), 2);
+  for (const [width, height] of [[2000, 3000], [8192, 8192]]) {
+    const scale = pdfCanvasOutputScale(width, height, 2);
+    const pixels = Math.floor(width * scale) * Math.floor(height * scale);
+    assert.ok(pixels > 4_180_000 && pixels <= 4_194_304);
   }
 });

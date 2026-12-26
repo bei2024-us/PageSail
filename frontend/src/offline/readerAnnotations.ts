@@ -147,6 +147,7 @@ const normalizeAnnotation = (value: unknown): ReaderAnnotation | null => {
 // 解析缓存：以 scoped key + localStorage 原始字符串为键。getItem 很廉价，命中即跳过昂贵的
 // JSON.parse + 逐条 normalize；key 或 raw 一旦变化（含切设备/另一标签页改写）键不匹配会自动失效，
 // 故无需监听 storage 事件，天然跨标签页安全（与 WF-Q4 不冲突）。
+let memoriesVersion = 0;
 let annotationParseCache: { key: string; raw: string; state: ReaderAnnotationState } | null = null;
 
 const readState = (): ReaderAnnotationState => {
@@ -177,6 +178,7 @@ const readState = (): ReaderAnnotationState => {
       annotations,
     };
     annotationParseCache = { key, raw, state };
+    memoriesVersion += 1;
     return state;
   } catch {
     if (annotationParseCache?.key === key) {
@@ -196,6 +198,7 @@ const writeState = (state: ReaderAnnotationState): boolean => {
     window.localStorage.setItem(key, raw);
     // 写时增量更新缓存：key/raw 与 state 同步，后续读直接命中、无需重解析。
     annotationParseCache = { key, raw, state };
+    memoriesVersion += 1;
     return true;
   } catch {
     // 存储满 / 隐私模式：写入失败时返回 false，由调用方据此提示用户，不再静默吞掉。
@@ -339,6 +342,12 @@ export const __resetReaderAnnotationsForTests = (): void => {
 };
 
 /** Return visible shelf memories plus standalone excerpts whose source was not archived. */
+export const getReadingMemoriesVersion = (): number => {
+  if (typeof window === 'undefined' || !window.localStorage) return 0;
+  // readState also detects writes from other tabs via its raw storage cache.
+  return readState().annotations.length ? memoriesVersion : 0;
+};
+
 export const listReadingMemories = (visible: Set<string>) =>
   readState().annotations.filter(item =>
     item.sourceUnarchived === true ||

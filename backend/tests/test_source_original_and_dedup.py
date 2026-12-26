@@ -1,4 +1,5 @@
 import hashlib
+from collections import OrderedDict
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
@@ -213,7 +214,7 @@ def test_delete(http, db, bucket, mode, monkeypatch):
 @pytest.mark.parametrize('mode', ['ok', 'disabled', 'optout', 'failure', 'legacy'])
 def test_upload(http, db, bucket, mode, monkeypatch):
     db.legacy = mode == 'legacy'
-    monkeypatch.setattr(api, '_UPLOAD_TASKS', {})
+    monkeypatch.setattr(api, '_UPLOAD_TASKS', OrderedDict())
     monkeypatch.setattr(api, 'is_oss_configured', lambda: mode != 'disabled')
     content = b'%PDF-1.4\n' + b'x' * 1048576
     parsed = []

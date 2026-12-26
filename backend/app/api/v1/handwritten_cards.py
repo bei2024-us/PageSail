@@ -3,7 +3,9 @@
 from datetime import datetime, timezone
 import json
 import logging
-from uuid import UUID
+import threading
+from weakref import WeakValueDictionary
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -28,6 +30,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["HandwrittenCards"])
 _TABLE = "handwritten_index_cards"
 _FIELDS = "id, device_uuid, doc_id, title, keywords, summary, source_origin, confirmed, allow_rag_index, created_at, updated_at"
+
+_locks = WeakValueDictionary()
+_locks_guard = threading.Lock()
+
+
+def _get_card_lock(device_uuid: str, card_id: str) -> threading.Lock:
+    key = (device_uuid, card_id)
+    with _locks_guard:
+        lock = _locks.get(key)
+        if lock is None:
+            lock = _locks[key] = threading.Lock()
+        return lock
 
 
 def _ensure_document_owned(client, device_uuid, doc_id) -> dict:
@@ -56,8 +70,8 @@ def _validated_fields(payload: HandwrittenCardCreateRequest) -> dict:
     return data
 
 
-def _remove_vector(client, device_uuid: str, card_id: str) -> None:
-    if delete_handwritten_card_vector(device_uuid=device_uuid, card_id=card_id):
+def _remove_vector(client, device_uuid: str, card_id: str, *, write_id: str | None = None) -> None:
+    if delete_handwritten_card_vector(device_uuid=device_uuid, card_id=card_id, write_id=write_id):
         return
     try:
         if enqueue_pending_object_deletion_from_key(
@@ -78,21 +92,23 @@ def _same_revision(current: dict, row: dict) -> bool:
     ))
 
 
-def _check_index_permission(client, row: dict) -> dict:
+def _check_index_permission(client, row: dict, *, write_id: str | None = None) -> dict:
     try:
         current = _card(client, row["id"])
     except HTTPException as exc:
         if exc.status_code == 404:
-            _remove_vector(client, row["device_uuid"], row["id"])
+            _remove_vector(client, row["device_uuid"], row["id"], write_id=write_id)
         raise
     if not (current["confirmed"] and current["allow_rag_index"]):
-        _remove_vector(client, row["device_uuid"], row["id"])
+        _remove_vector(client, row["device_uuid"], row["id"], write_id=write_id)
         raise HTTPException(409, "Card indexing permission was revoked")
+    if write_id and not _same_revision(current, row):
+        _remove_vector(client, row["device_uuid"], row["id"], write_id=write_id)
     return current
 
 
-def _handle_index_failure(client, row: dict) -> None:
-    if not _same_revision(_check_index_permission(client, row), row):
+def _handle_index_failure(client, row: dict, *, write_id: str | None = None) -> None:
+    if not _same_revision(_check_index_permission(client, row, write_id=write_id), row):
         return
     update = client.table(_TABLE).update({
         "allow_rag_index": False, "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -110,17 +126,21 @@ def _index_card(client, row: dict) -> None:
     try:
         embedding = embed_card(text)
     except Exception:
-        return _handle_index_failure(client, row)
-    if not _same_revision(_check_index_permission(client, row), row):
-        return
-    try:
-        upsert_handwritten_card_vector(
-            device_uuid=row["device_uuid"], doc_id=row["doc_id"], card_id=row["id"],
-            title=row["title"], text=text, embedding=embedding, source_origin=row["source_origin"],
-        )
-    except Exception:
-        return _handle_index_failure(client, row)
-    _check_index_permission(client, row)
+        with _get_card_lock(row["device_uuid"], row["id"]):
+            return _handle_index_failure(client, row)
+    with _get_card_lock(row["device_uuid"], row["id"]):
+        if not _same_revision(_check_index_permission(client, row), row):
+            return
+        write_id = str(uuid4())
+        try:
+            upsert_handwritten_card_vector(
+                device_uuid=row["device_uuid"], doc_id=row["doc_id"], card_id=row["id"],
+                title=row["title"], text=text, embedding=embedding, source_origin=row["source_origin"],
+                write_id=write_id,
+            )
+        except Exception:
+            return _handle_index_failure(client, row, write_id=write_id)
+        _check_index_permission(client, row, write_id=write_id)
 
 
 @router.get("/documents/{doc_id}/handwritten-cards")
@@ -163,7 +183,10 @@ def update_card(card_id: UUID, payload: HandwrittenCardUpdateRequest,
     if values["confirmed"] and values["allow_rag_index"]:
         _index_card(client, rows[0])
     elif old["allow_rag_index"]:
-        _remove_vector(client, device_uuid, str(card_id))
+        with _get_card_lock(device_uuid, str(card_id)):
+            current = _card(client, card_id)
+            if not (current["confirmed"] and current["allow_rag_index"]):
+                _remove_vector(client, device_uuid, str(card_id))
     return rows[0]
 
 
@@ -172,7 +195,8 @@ def delete_card(card_id: UUID, device_uuid: str = Depends(get_device_uuid)) -> H
     client = scoped_client(get_supabase_client(), device_uuid)
     _card(client, card_id)
     client.table(_TABLE).delete().eq("id", str(card_id)).execute()
-    _remove_vector(client, device_uuid, str(card_id))
+    with _get_card_lock(device_uuid, str(card_id)):
+        _remove_vector(client, device_uuid, str(card_id))
     return HandwrittenCardDeleteResponse(card_id=str(card_id), deleted=True)
 
 

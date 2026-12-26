@@ -1,8 +1,9 @@
 import zlib
+from collections import OrderedDict
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -136,7 +137,7 @@ def env(monkeypatch):
         monkeypatch.setattr(module, "get_or_create_collection", lambda: collection)
         monkeypatch.setattr(module, "clear_inline_rag_cache", clear)
     monkeypatch.setattr(notes, "embed_texts", embed)
-    monkeypatch.setattr(docs, "_UPLOAD_TASKS", {})
+    monkeypatch.setattr(docs, "_UPLOAD_TASKS", OrderedDict())
     monkeypatch.setattr(docs, "is_oss_configured", lambda: False)
     monkeypatch.setattr(docs, "parse_local_document", Mock(return_value=SimpleNamespace(
         markdown="# Notes\nSample", task_id="provider", batch_id="batch")))
@@ -217,6 +218,7 @@ def test_card_lifecycle(env, revoke):
     assert args["ids"] == ids and args["embeddings"] == [[0.1, 0.2]]
     env.embed.assert_called_once_with(args["documents"])
     assert args["metadatas"] == [{
+        "write_id": str(UUID(args["metadatas"][0]["write_id"])),
         "device_uuid": DEVICE, "doc_id": DOC, "card_id": row["id"], "source_origin": "ai_verified_note",
         "content_type": "handwritten_index_card", "chunk_strategy": "atomic_note", "section_title": "Notes",
         "section_depth": 1, "stable_paragraph_id": "hwc-" + row["id"], "chunk_char_count": len(args["documents"][0]),
@@ -460,6 +462,8 @@ def test_withdrawal_during_upsert_removes_written_vector(env, deleted):
     env.collection.upsert.side_effect = withdraw
     response = env.http.post(CARDS, json=INDEXED)
     assert response.status_code == (404 if deleted else 409)
-    ids = env.collection.upsert.call_args.kwargs['ids']
-    env.collection.delete.assert_called_once_with(ids=ids)
+    meta = env.collection.upsert.call_args.kwargs['metadatas'][0]
+    env.collection.delete.assert_called_once_with(where={"$and": [
+        {"device_uuid": DEVICE}, {"card_id": meta["card_id"]}, {"write_id": meta["write_id"]},
+    ]})
     assert env.clear.call_count == 2

@@ -11,7 +11,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         if (savedInstanceState == null) {
-            PageSailSharePlugin.cleanupTempViewRoot(getApplicationContext());
+            final android.content.Context appContext = getApplicationContext();
+            new Thread(() -> PageSailSharePlugin.cleanupTempViewRoot(appContext), "pagesail-temp-cleanup").start();
         }
         registerPlugin(PageSailSharePlugin.class);
         registerPlugin(LocalPodcastPlugin.class);
