@@ -16,6 +16,7 @@ concurrency:
 jobs:
   backend-offline-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       SUPABASE_URL: https://offline.invalid
       SUPABASE_SERVICE_KEY: offline-test
@@ -25,11 +26,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/constraints-deploy.txt
       - name: Install backend dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir -r backend/requirements.txt -c backend/constraints-deploy.txt pytest
+          pip install -r backend/requirements.txt -c backend/constraints-deploy.txt pytest
       - name: Run offline tests
         working-directory: backend
         run: pytest -q
@@ -39,6 +42,7 @@ jobs:
 
   frontend-lint-test-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -52,13 +56,15 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - name: Run frontend tests
-        run: TSX_DISABLE_CACHE=1 NODE_DISABLE_COMPILE_CACHE=1 node --import tsx --test $(find src -name "*.test.ts" -o -name "*.test.tsx" | sort)
+        run: TSX_DISABLE_CACHE=1 NODE_DISABLE_COMPILE_CACHE=1 node --import tsx --test $(find src scripts -name "*.test.ts" -o -name "*.test.tsx" | sort)
       - run: npm run build
       - name: Check for source maps
         run: test -z "$(find dist -name '*.map')"
 
   docker-compose-validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: docker compose --profile worker config --quiet
+      - run: docker compose build backend

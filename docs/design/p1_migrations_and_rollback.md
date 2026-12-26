@@ -119,3 +119,16 @@ commit;
 - [ ] 要求退出码 0、JSON `passed` 和 `rollback_intact` 为 true、`target_space` 为 cosine。核对数量、ID、逐 ID 元数据、正文和向量，以及单位向量查询前 3 名（不足 3 条取全部）的有序 ID。未归一化、并列或近似检索可能导致差异；一次探针不代表真实召回质量。另用代表性查询验证设备和文档范围、召回与延迟。
 - [ ] 团队签字后，暂停写入，记录原路径、集合名、开关和快照，补齐增量并复验。核实应用实际持久化路径内有已验收的 v2 集合；仅切开关不会指向另一目录。切换配置、重启并验证读写，保留旧集合和写入变更记录。
 - [ ] 回退时停写，将切换后的新增、更新及删除同步回旧集合并核对，恢复原路径和旧集合名，将 `chroma_use_v2_cosine_collection` 设回 `False`，重启后核对数量、ID、设备过滤及样例查询，再恢复写入。保留 v2 供排查。
+
+## Wave P：Compose 部署与探针
+
+1. **旧卷权限**：运行镜像使用 `USER 10001:10001`。若旧 `chroma-data` 卷归 root 所有，先核对 Compose 项目名和 `/data/chroma` 挂载，停止 backend、worker 及其他写入进程，备份卷并记录原属主。用已构建的镜像在同一项目下执行一次：
+
+   ```sh
+   docker compose run --rm --no-deps --user 0:0 backend chown -R 10001:10001 /data/chroma
+   docker compose run --rm --no-deps backend test -w /data/chroma
+   ```
+
+   验证失败时保持停写，核对挂载并按记录恢复权限或还原快照。
+2. **存活与就绪**：先单独启动 backend。容器存活探针 `/health` 不访问数据库；生产流量就绪探针用 `/ready`，它实际检查 Supabase 连通性，失败返回 503。启动 worker 前确认 `curl -fsS http://127.0.0.1:8000/ready` 返回 200；Compose 的 `service_healthy` 仅保证存活。
+3. **Chroma 单写进程**：`_vectorization_locks` 只在同一 Python 进程内按设备和文档互斥。backend 和 worker 共享卷，`--workers 1` 不能跨容器加锁。启用 `docker compose --profile worker up -d worker` 前，确保只有一个进程写入该卷（包括导入、重建和删除）；`pg_worker` 只将重向量化转入队列。无法隔离其他写入时不要启用该 profile。

@@ -22,6 +22,7 @@ export interface AudioSlice {
   // Global Audio State
   isPlaying: boolean;
   currentTime: number;
+  seekRequestId: number;
   duration: number;
   audioUrl: string | null;
   audioError: string | null;
@@ -174,6 +175,7 @@ export const createAudioSlice: StateCreator<AppState, [], [], AudioSlice> = (set
   // Global Audio State
   isPlaying: false,
   currentTime: 0,
+  seekRequestId: 0,
   duration: 0,
   audioUrl: null,
   audioError: null,
@@ -207,7 +209,7 @@ export const createAudioSlice: StateCreator<AppState, [], [], AudioSlice> = (set
       set({ isPlaying: false });
     }
   },
-  seekTo: (time) => set({ currentTime: time }),
+  seekTo: (time) => set((state) => ({ currentTime: time, seekRequestId: state.seekRequestId + 1 })),
   syncTime: (time) =>
     set((state) => {
       const activeItemId = findActiveTranscriptId(state.transcript, time);
@@ -247,7 +249,11 @@ export const createAudioSlice: StateCreator<AppState, [], [], AudioSlice> = (set
       isPlaying: false,
       activeTranscriptId: null,
     }),
-  handleAudioEnded: () => set({ isPlaying: false }),
+  handleAudioEnded: () => set((state) => state.duration > 0 ? {
+    isPlaying: false,
+    currentTime: state.duration,
+    activeTranscriptId: findActiveTranscriptId(state.transcript, state.duration) ?? state.activeTranscriptId,
+  } : { isPlaying: false }),
   pausePlayback: () => set({ isPlaying: false }),
   setAudioError: (message) => set({ audioError: message, isPlaying: message ? false : get().isPlaying }),
   clearAudio: () =>

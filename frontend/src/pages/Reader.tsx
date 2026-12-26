@@ -81,7 +81,7 @@ import { RecallPicker } from '../components/RecallPicker';
 import { sheetMotion } from '../lib/sheetMotion';
 import { ReaderOutlineContents } from '../components/ReaderOutlineContents';
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type CSSProperties } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import { ReaderMarkdownParagraph } from '../components/ReaderMarkdownParagraph';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -857,6 +857,14 @@ export default function Reader({
   const readerColumn = useRef<HTMLDivElement>(null);
   const pendingOutlineParagraphRef = useRef<string | null>(null);
   const columnPanel = isReaderQaOpen ? 'qa' : isOutlineOpen ? 'outline' : 'none';
+  const changeLayoutMode = useCallback((mode: ReaderLayoutMode) => {
+    if (mode === 'split') {
+      setIsOutlineOpen(false);
+      const container = readerColumn.current?.querySelector('.dual-pane-container');
+      if (isReaderQaOpen && container && container.clientWidth < 900) setReaderQaOpen(false);
+    }
+    setLayoutMode(mode);
+  }, [isReaderQaOpen, setReaderQaOpen]);
 
   // Track the line below the toolbar separately from the paragraph used for AI suggestions.
   useLayoutEffect(() => {
@@ -1479,6 +1487,25 @@ export default function Reader({
         .join('|'),
     [currentReadingDocument?.image_assets],
   );
+  const markdownImageComponents = useMemo<Pick<Components, 'img' | 'p'>>(() => ({
+    p: ({ children, node }) => (
+      <ReaderMarkdownParagraph node={node} isDarkMode={isDarkMode}>
+        {children}
+      </ReaderMarkdownParagraph>
+    ),
+    img: ({ src, alt, title, width, height }) => (
+      <ReaderMarkdownImage
+        src={src}
+        alt={alt}
+        title={title}
+        width={width}
+        height={height}
+        imageAssets={currentReadingDocument?.image_assets}
+        documentSourceUrl={currentReadingDocument?.source_url}
+        isDarkMode={isDarkMode}
+      />
+    ),
+  }), [currentReadingDocument?.image_assets, currentReadingDocument?.source_url, isDarkMode]);
   const neighborParagraphs = [
     readingBlocks[activeParagraphIndex - 1]?.plainText || '',
     readingBlocks[activeParagraphIndex + 1]?.plainText || '',
@@ -2586,11 +2613,7 @@ export default function Reader({
               {children}
             </h4>
           ),
-          p: ({ children, node }) => (
-            <ReaderMarkdownParagraph node={node} isDarkMode={isDarkMode}>
-              {children}
-            </ReaderMarkdownParagraph>
-          ),
+          ...markdownImageComponents,
           ul: ({ children }) => <ul className="space-y-3 pl-5 list-disc">{children}</ul>,
           ol: ({ children }) => <ol className="space-y-3 pl-5 list-decimal">{children}</ol>,
           li: ({ children }) => <li className="ml-2">{children}</li>,
@@ -2650,18 +2673,6 @@ export default function Reader({
             >
               <table className="min-w-full border-collapse text-[0.92em]">{children}</table>
             </div>
-          ),
-          img: ({ src, alt, title, width, height }) => (
-            <ReaderMarkdownImage
-              src={src}
-              alt={alt}
-              title={title}
-              width={width}
-              height={height}
-              imageAssets={currentReadingDocument?.image_assets}
-              documentSourceUrl={currentReadingDocument?.source_url}
-              isDarkMode={isDarkMode}
-            />
           ),
           thead: ({ children }) => <thead className={isDarkMode ? "bg-white/6" : "bg-black/[0.04]"}>{children}</thead>,
           tbody: ({ children }) => <tbody>{children}</tbody>,
@@ -3482,7 +3493,7 @@ export default function Reader({
           {hasOriginalPdfSource(currentReadingDocument) && (
             <DualPaneModeToggle
               layoutMode={layoutMode}
-              onLayoutModeChange={setLayoutMode}
+              onLayoutModeChange={changeLayoutMode}
               isDarkMode={isDarkMode}
             />
           )}
@@ -3520,7 +3531,11 @@ export default function Reader({
             <button
               onClick={() => {
                 if (isReaderQaOpen) setReaderQaOpen(false);
-                setIsOutlineOpen(isReaderQaOpen || !isOutlineOpen);
+                const opening = isReaderQaOpen || !isOutlineOpen;
+                if (opening && layoutMode === 'split' && typeof window !== 'undefined' && window.innerWidth < 1280) {
+                  setLayoutMode('markdown');
+                }
+                setIsOutlineOpen(opening);
                 setIsTypographyOpen(false);
               }}
               aria-expanded={isOutlineOpen && !isReaderQaOpen}
@@ -3688,7 +3703,7 @@ export default function Reader({
         docId={currentReadingDocument?.id || ''}
         fileName={currentReadingDocument?.source_file_name || undefined}
         layoutMode={hasOriginalPdfSource(currentReadingDocument) && currentReadingDocument?.id ? layoutMode : 'markdown'}
-        onLayoutModeChange={setLayoutMode}
+        onLayoutModeChange={changeLayoutMode}
         targetPage={resolvePageNumberForParagraph(
           activeParagraphText || '',
           currentReadingDocument?.structured_blocks_meta,
@@ -3708,7 +3723,7 @@ export default function Reader({
             {hasOriginalPdfSource(currentReadingDocument) && (
               <DualPaneModeToggle
                 layoutMode={layoutMode}
-                onLayoutModeChange={setLayoutMode}
+                onLayoutModeChange={changeLayoutMode}
                 isDarkMode={isDarkMode}
               />
             )}
@@ -3977,6 +3992,7 @@ export default function Reader({
                 annotationItems={annotationsByParagraphId[block.id]}
                 documentImageAssetsVersion={documentImageAssetsVersion}
                 renderBlockBody={renderBlockBody}
+                markdownImageComponents={markdownImageComponents}
                 renderRagVisibilityStatus={renderRagVisibilityStatus}
                 onRecallJump={jumpToRecall}
                 onRemoveAnnotation={handleRemoveAnnotation}

@@ -162,9 +162,20 @@ function Root({
 }
 
 function Viewport({ children }: Pick<Props, 'children'>) {
-  const { layoutMode } = useDualPane();
+  const { layoutMode, setLayoutMode } = useDualPane();
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (layoutMode !== 'split' || !container.current || typeof ResizeObserver === 'undefined') return;
+    // Match the grid's container query when rotation or another panel narrows the reader.
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (width > 0 && width < 900) setLayoutMode('markdown');
+    });
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, [layoutMode, setLayoutMode]);
   return (
-    <div className="dual-pane-container">
+    <div ref={container} className="dual-pane-container">
       <div className={layoutMode === 'split' ? 'dual-pane-grid gap-4 px-3' : undefined}>
         {children}
       </div>
