@@ -153,8 +153,9 @@ def search_translations(q: str = Query(..., min_length=1, max_length=500),
     query = client.table(_TABLE).select(_FIELDS).in_("doc_id", eligible)
     if target_lang:
         query = query.eq("target_lang", target_lang)
+    fetch_limit = min(max(limit * 5, 100), 500)
     rows = (query.ilike("translated_text", f"%{escape_postgrest_ilike(q)}%")
-            .order("updated_at", desc=True).execute().data)
+            .order("updated_at", desc=True).limit(fetch_limit).execute().data)
     seen = set()
     for row in rows:
         key = (row["doc_id"], row["anchor_id"])

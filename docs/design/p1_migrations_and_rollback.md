@@ -30,6 +30,56 @@ select job_type, count(*) from public.background_jobs group by job_type;
 
 检索时复核设备、确认状态和授权；新向量还需匹配 `memory_updated_at`。旧向量缺少该字段时只能核验当前授权。删文会尝试清理学习指南、解除笔记关联并关闭其索引。运行 `backend/tests/test_learning_memories_and_rag_feedback.py` 和 `backend/tests/test_arxiv_and_study_guides.py` 验证离线行为。索引锁仅覆盖同一进程，跨进程并发及真实数据库与 Chroma 联动仍需隔离环境验证。
 
+## Wave J / Migration 021（RLS initPlan、外键/部分/三元组索引与搜索限流）
+
+**正向**：确认 020 完成，备份策略并核对同名索引，在维护窗口用有建扩展权限的角色按事务执行 `backend/migrations/021_rls_initplan_and_query_indexes.sql`。可重复执行：替换函数、按名重建策略，扩展和索引存在则跳过。缺表会跳过对应步骤，补表后重跑；普通建索引期间会阻塞写入。
+
+- `public.readverse_request_device_uuid()` 固定空 `search_path`，显式调用 `pg_catalog.current_setting`。11 表共 43 条策略改用标量子查询以便生成 initPlan；`device_auth` 保留 `device_uuid::text` 和原有三条策略。
+- 6 个索引覆盖 `memory_links` 两端外键及设备内反向查询、活跃任务轮询（保留 `idx_background_jobs_worker_poll`）、译文按设备/文档/语言倒序读取及文本 GIN 搜索。新装 `pg_trgm` 优先用 `extensions` schema（`extensions.pg_trgm`），否则用默认 schema；已有扩展按实际位置解析 `gin_trgm_ops`。
+- `translations.py` 的 `search_translations` 按更新时间倒序，以 `.limit(min(max(limit * 5, 100), 500))` 取候选，再按文档和锚点去重。重复版本过多时可能不足请求条数。`get_translations` 不加此限制。
+
+**回退**：可独立回退后端。数据库仅移除确认由 021 新建的索引，保留空搜索路径和 `pg_trgm`（其他对象可能依赖）。如需恢复 010、011、012、018、019 的直接调用条件，在确认策略完整后执行下方可选 `DO` 块；仅回退索引时跳过该块。全程保留数据和 RLS。
+
+```sql
+begin;
+drop index if exists public.idx_memory_links_from_memory_id;
+drop index if exists public.idx_memory_links_to_memory_id;
+drop index if exists public.idx_memory_links_device_to_memory;
+drop index if exists public.idx_background_jobs_active_poll;
+drop index if exists public.idx_document_translations_device_doc_lang_updated;
+drop index if exists public.idx_document_translations_text_trgm;
+
+do $$
+declare
+    t text;
+    prefix text;
+    predicate text;
+begin
+    foreach t in array array[
+        'documents', 'mind_sync_archives', 'document_podcasts', 'device_auth',
+        'pending_object_deletions', 'background_jobs', 'document_study_guides',
+        'document_translations', 'handwritten_index_cards', 'learning_memories', 'memory_links'
+    ] loop
+        if to_regclass('public.' || t) is null then continue; end if;
+        if t = 'device_auth' then
+            prefix := 'device_auth_self_';
+            predicate := 'device_uuid::text = public.readverse_request_device_uuid()';
+        else
+            prefix := t || '_device_';
+            predicate := 'device_uuid = public.readverse_request_device_uuid()';
+            execute format('alter policy %I on public.%I using (%s)', prefix || 'delete', t, predicate);
+        end if;
+        execute format('alter policy %I on public.%I using (%s)', prefix || 'select', t, predicate);
+        execute format('alter policy %I on public.%I with check (%s)', prefix || 'insert', t, predicate);
+        execute format('alter policy %I on public.%I using (%s) with check (%s)',
+                       prefix || 'update', t, predicate, predicate);
+    end loop;
+end $$;
+commit;
+```
+
+**验证状态**：仓库离线 pytest（`788 passed, 1 warning, 75 subtests passed`）已通过。测试 Supabase（`PageSail`，Postgres `17.12`）已于 2026-12-26 完成实测：连续执行两遍 `021` 确认幂等；`pg_trgm` 安装于 `extensions` schema；`pg_policies` 确认 11 表共 43 条策略全部使用 `( SELECT readverse_request_device_uuid() ...)` initPlan 形式；Security Advisor `0011_function_search_path_mutable` 与 Performance Advisor 2 条 `0001_unindexed_foreign_keys` 均已清零（仅余新空表上的 `0005_unused_index` INFO）；事务内自动回滚实测确认双设备隔离（A/B 各见 1 条、伪造跨设备插入被拒）、`documents` RLS 计划命中 `InitPlan 1`、`enable_seqscan=off` 下 5 条查询分别命中 `idx_document_translations_text_trgm`、`idx_background_jobs_active_poll`、`idx_memory_links_device_to_memory`、`idx_memory_links_from_memory_id`、`idx_memory_links_to_memory_id`；回滚后确认 10 张租户表均为 `0` 行、`device_auth` 保持基线 `6` 行。大规模生产数据下的实际延迟与回退脚本仍待生产维护窗口按需验证。
+
 ## 数据库回退（020 → 019 → 018 → 017）
 
 先停新任务生产者、Worker 及新表写入。优先保留新增表、列、RLS 和数据，回退应用。若已有新类型任务，先隔离队列，确认旧消费者不会处理它们。仅在原约束确认为 012 基线、且无任何新类型记录（包括终态）时执行以下可选 SQL；否则保留扩展约束，不删除或改写任务。异常时执行 `ROLLBACK`。以下不删数据，移除的索引可重跑对应迁移恢复。
