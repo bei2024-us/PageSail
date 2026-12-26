@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, Headphones, Trash2 } from 'lucide-react';
@@ -39,7 +40,9 @@ const resolveAudioKindLabel = (kind: AudioCacheRecord['kind']): string =>
   kind === 'document' ? '单篇伴读播客' : '思想织锦';
 
 export default function AudioResourceManagement({ onBack }: { onBack: () => void }) {
-  const { theme } = useAppStore();
+  const { theme } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+  })));
   const isDarkMode = theme === 'dark';
   const [audioRecords, setAudioRecords] = useState<AudioCacheRecord[]>([]);
   const [audioActionMessage, setAudioActionMessage] = useState<string | null>(null);

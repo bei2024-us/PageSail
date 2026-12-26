@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { podcastOwner } from '../lib/podcastBackend';
 import { AnimatePresence, motion } from 'motion/react';
 import { PodcastPicker, speedOptions } from '../components/PodcastPicker';
@@ -21,10 +22,10 @@ export default function Player({
   onNavigate: (view: AppView) => void;
   onBack: () => void;
 }) {
-  const { 
-    theme, 
-    isPlaying, 
-    currentTime, 
+  const {
+    theme,
+    isPlaying,
+    currentTime,
     duration,
     currentAudioKind,
     currentAudioDocumentId,
@@ -37,16 +38,39 @@ export default function Player({
     currentReadingDocument,
     audioUrl,
     audioError,
-    transcript, 
+    transcript,
     activeTranscriptId,
     togglePlay,
-    pausePlayback,
     seekTo,
     syncTime,
     ensureDocumentDetail,
     setCurrentReadingDocument,
     setPendingWormholeTarget,
-  } = useAppStore();
+  } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+    isPlaying: state.isPlaying,
+    currentTime: state.currentTime,
+    duration: state.duration,
+    currentAudioKind: state.currentAudioKind,
+    currentAudioDocumentId: state.currentAudioDocumentId,
+    currentAudioCacheOwnerId: state.currentAudioCacheOwnerId,
+    currentMindSyncArchiveId: state.currentMindSyncArchiveId,
+    currentDocumentPodcastId: state.currentDocumentPodcastId,
+    currentMindSyncTheme: state.currentMindSyncTheme,
+    currentMindSyncSourceDocIds: state.currentMindSyncSourceDocIds,
+    documents: state.documents,
+    currentReadingDocument: state.currentReadingDocument,
+    audioUrl: state.audioUrl,
+    audioError: state.audioError,
+    transcript: state.transcript,
+    activeTranscriptId: state.activeTranscriptId,
+    togglePlay: state.togglePlay,
+    seekTo: state.seekTo,
+    syncTime: state.syncTime,
+    ensureDocumentDetail: state.ensureDocumentDetail,
+    setCurrentReadingDocument: state.setCurrentReadingDocument,
+    setPendingWormholeTarget: state.setPendingWormholeTarget,
+  })));
   const isDarkMode = theme === 'dark';
   const DOUBLE_TAP_THRESHOLD_MS = 280;
   const AUTO_CENTER_SUPPRESS_MS = 640;

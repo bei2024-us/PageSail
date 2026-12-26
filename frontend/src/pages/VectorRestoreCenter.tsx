@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { motion } from 'motion/react';
 import { ChevronLeft, Layers, RotateCcw, ArchiveRestore, Trash2, Check, AlertCircle } from 'lucide-react';
@@ -81,7 +82,9 @@ const toggleDocSelection = (
 };
 
 export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) {
-  const { theme } = useAppStore();
+  const { theme } = useAppStore(useShallow((state) => ({
+    theme: state.theme,
+  })));
   const isDarkMode = theme === 'dark';
 
   const [vectorSyncMeta, setVectorSyncMeta] = useState<LocalVectorSyncMeta | null>(null);

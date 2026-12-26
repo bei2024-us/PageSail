@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import { Aperture, BookOpen, FileText, Link, Files, Network, Layers, HardDrive, SlidersHorizontal, Info, Moon, Sun, PanelLeft } from 'lucide-react';
 import type { AppView } from '../lib/navigation';
@@ -13,7 +14,23 @@ export function TabletSidebar({ view, navigate, about, collapsed, onCollapse }: 
 }) {
   const [sliding, setSliding] = useState(false);
   const setCollapsed = (value: boolean) => { setSliding(true); onCollapse(value); };
-  const { documents, activeCategory, setCategory, toggleTheme, theme, isDrawerOpen, setDrawerOpen } = useAppStore();
+  const {
+    documents,
+    activeCategory,
+    setCategory,
+    toggleTheme,
+    theme,
+    isDrawerOpen,
+    setDrawerOpen,
+  } = useAppStore(useShallow((state) => ({
+    documents: state.documents,
+    activeCategory: state.activeCategory,
+    setCategory: state.setCategory,
+    toggleTheme: state.toggleTheme,
+    theme: state.theme,
+    isDrawerOpen: state.isDrawerOpen,
+    setDrawerOpen: state.setDrawerOpen,
+  })));
   const hidden = new Set(readHiddenDocumentIds());
   const visible = documents.filter(doc => !hidden.has(doc.id));
   const current = view === 'restore' || view === 'audio-resources' ? 'resources' : view;

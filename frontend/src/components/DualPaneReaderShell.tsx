@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useRef, useState, ViewTransition } from 'react';
+import { createContext, startTransition, use, useMemo, useCallback, useEffect, useRef, useState, ViewTransition } from 'react';
 import { Columns2, FileText, Loader2, RefreshCw, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { fetchDocumentSourceUrl } from '../api/documentSource';
@@ -16,15 +16,32 @@ type Props = {
   children: React.ReactNode;
 };
 
+type DualPaneValue = Omit<Props, 'children' | 'onLayoutModeChange'> & {
+  setLayoutMode: Props['onLayoutModeChange'];
+  source: LocalPdfSource | null;
+  loading: boolean;
+  error: string;
+  retry: () => void;
+};
+
+const DualPaneContext = createContext<DualPaneValue | null>(null);
+
+export function useDualPane() {
+  const context = use(DualPaneContext);
+  if (!context) throw new Error('useDualPane must be used inside DualPane.Root');
+  return context;
+}
+
+function ModeToggle() {
+  const { layoutMode, setLayoutMode, isDarkMode } = useDualPane();
+  return <DualPaneModeToggle layoutMode={layoutMode} onLayoutModeChange={setLayoutMode} isDarkMode={isDarkMode} />;
+}
+
 export function DualPaneModeToggle({
   layoutMode,
   onLayoutModeChange,
   isDarkMode,
-}: {
-  layoutMode: ReaderLayoutMode;
-  onLayoutModeChange: (mode: ReaderLayoutMode) => void;
-  isDarkMode: boolean;
-}) {
+}: Pick<Props, 'layoutMode' | 'onLayoutModeChange' | 'isDarkMode'>) {
   const changeMode = (mode: ReaderLayoutMode) => startTransition(() => onLayoutModeChange(mode));
   const buttonClass = (active: boolean) =>
     cn(
@@ -77,7 +94,7 @@ export function DualPaneModeToggle({
   );
 }
 
-export function DualPaneReaderShell({
+function Root({
   docId,
   fileName,
   layoutMode,
@@ -136,6 +153,39 @@ export function DualPaneReaderShell({
     setRetryToken((n) => n + 1);
   }, []);
 
+  const value = useMemo<DualPaneValue>(() => ({
+    docId, fileName, layoutMode, setLayoutMode: onLayoutModeChange, targetPage, isDarkMode,
+    source, loading, error, retry: handleRetry,
+  }), [docId, fileName, layoutMode, onLayoutModeChange, targetPage, isDarkMode, source, loading, error, handleRetry]);
+
+  return <DualPaneContext value={value}>{children}</DualPaneContext>;
+}
+
+function Viewport({ children }: Pick<Props, 'children'>) {
+  const { layoutMode } = useDualPane();
+  return (
+    <div className="dual-pane-container">
+      <div className={layoutMode === 'split' ? 'dual-pane-grid gap-4 px-3' : undefined}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Content({ children }: Pick<Props, 'children'>) {
+  const { layoutMode } = useDualPane();
+  if (layoutMode === 'original_pdf') return null;
+  return (
+    <ViewTransition default="none" enter="fade-in" exit="fade-out">
+      <div className="min-w-0">{children}</div>
+    </ViewTransition>
+  );
+}
+
+function PdfPane() {
+  const { layoutMode, setLayoutMode, fileName, targetPage, isDarkMode, source, loading, error, retry } = useDualPane();
+  if (layoutMode === 'markdown') return null;
+
   const pdfPane = (
     <div
       className={cn(
@@ -156,7 +206,7 @@ export function DualPaneReaderShell({
         <button
           type="button"
           aria-label="返回精读视图"
-          onClick={() => startTransition(() => onLayoutModeChange('markdown'))}
+          onClick={() => startTransition(() => setLayoutMode('markdown'))}
           className="rounded-full p-1 opacity-70 hover:opacity-100"
         >
           <X className="h-4 w-4" />
@@ -173,7 +223,7 @@ export function DualPaneReaderShell({
             <p className="max-w-xs text-amber-600 dark:text-amber-300">{error}</p>
             <button
               type="button"
-              onClick={handleRetry}
+              onClick={retry}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-medium transition-colors',
                 isDarkMode
@@ -199,24 +249,26 @@ export function DualPaneReaderShell({
   );
 
   return (
-    <div className="dual-pane-container">
-      <div className={layoutMode === 'split' ? 'dual-pane-grid gap-4 px-3' : undefined}>
-        {layoutMode !== 'original_pdf' && (
-          <ViewTransition default="none" enter="fade-in" exit="fade-out">
-            <div className="min-w-0">{children}</div>
-          </ViewTransition>
-        )}
-        {layoutMode !== 'markdown' && (
-          <ViewTransition default="none" enter="fade-in" exit="fade-out">
-            <aside className={layoutMode === 'split'
-              ? 'sticky top-20 h-[calc(100vh-6rem)] min-w-0'
-              : 'mx-auto h-[calc(100vh-5rem)] max-w-5xl px-4 pb-6 pt-20'}
-            >
-              {pdfPane}
-            </aside>
-          </ViewTransition>
-        )}
-      </div>
-    </div>
+    <ViewTransition default="none" enter="fade-in" exit="fade-out">
+      <aside className={layoutMode === 'split'
+        ? 'sticky top-20 h-[calc(100vh-6rem)] min-w-0'
+        : 'mx-auto h-[calc(100vh-5rem)] max-w-5xl px-4 pb-6 pt-20'}
+      >
+        {pdfPane}
+      </aside>
+    </ViewTransition>
+  );
+}
+
+export const DualPane = { Root, ModeToggle, Viewport, Content, PdfPane };
+
+export function DualPaneReaderShell({ children, ...props }: Props) {
+  return (
+    <DualPane.Root {...props}>
+      <DualPane.Viewport>
+        <DualPane.Content>{children}</DualPane.Content>
+        <DualPane.PdfPane />
+      </DualPane.Viewport>
+    </DualPane.Root>
   );
 }
