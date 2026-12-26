@@ -318,6 +318,7 @@ def _parse_deps() -> DocumentParseDeps:
         utc_now_iso=_utc_now_iso,
         chunk_and_store_with_retry=_chunk_and_store_with_retry,
         current_document_title=_current_document_title,
+        delete_or_queue_public_object=_delete_or_queue_public_object,
         delete_document_source_objects=_delete_document_source_objects,
         delete_document_vectors=_delete_document_vectors,
         delete_original=_delete_original,
@@ -367,6 +368,7 @@ def _podcast_deps() -> DocumentPodcastDeps:
         settings=settings,
         synthesize_measured_podcast=synthesize_measured_podcast,
         synthesize_podcast_to_oss=synthesize_podcast_to_oss,
+        delete_or_queue_public_object=_delete_or_queue_public_object,
         background_job_document_podcast=_BACKGROUND_JOB_DOCUMENT_PODCAST,
         doc_podcast_error_messages=_DOC_PODCAST_ERROR_MESSAGES,
         doc_podcast_error_stale=_DOC_PODCAST_ERROR_STALE,
@@ -431,7 +433,7 @@ def _deletion_deps() -> DocumentDeletionDeps:
         get_supabase_client=get_supabase_client,
         scoped_client=scoped_client,
         get_or_create_collection=get_or_create_collection,
-        clear_inline_rag_cache=clear_inline_rag_cache,
+        invalidate_device_inline_cache=clear_inline_rag_cache,
         delete_file_by_public_url=delete_file_by_public_url,
         delete_file_by_object_key=delete_file_by_object_key,
         enqueue_pending_object_deletion_from_public_url=enqueue_pending_object_deletion_from_public_url,
@@ -460,6 +462,10 @@ def _deletion_deps() -> DocumentDeletionDeps:
 
 def _delete_document_vectors(*, device_uuid: str, doc_id: str) -> int:
     return deletion.delete_document_vectors(_deletion_deps(), device_uuid=device_uuid, doc_id=doc_id)
+
+
+def _delete_or_queue_public_object(**kwargs) -> bool:
+    return deletion.delete_or_queue_public_object(_deletion_deps(), **kwargs)
 
 
 def _delete_document_podcast_audio_objects(

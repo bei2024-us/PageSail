@@ -150,22 +150,30 @@ def search_translations(q: str = Query(..., min_length=1, max_length=500),
     eligible = [doc["id"] for doc in docs.execute().data]
     if not eligible:
         return response
-    query = client.table(_TABLE).select(_FIELDS).in_("doc_id", eligible)
-    if target_lang:
-        query = query.eq("target_lang", target_lang)
     fetch_limit = min(max(limit * 5, 100), 500)
-    rows = (query.ilike("translated_text", f"%{escape_postgrest_ilike(q)}%")
-            .order("updated_at", desc=True).limit(fetch_limit).execute().data)
     seen = set()
-    for row in rows:
-        key = (row["doc_id"], row["anchor_id"])
-        if key in seen:
-            continue
-        seen.add(key)
-        response.hits.append(TranslationSearchHit(
-            **row, matched_excerpt=extract_literal_excerpt(row["translated_text"], q),
-        ))
-        if len(response.hits) == limit:
+    # Rebuild each query: PostgREST appends limit/offset parameters in place.
+    for offset in range(0, min(5 * fetch_limit, 1000), fetch_limit):
+        query = client.table(_TABLE).select(_FIELDS).in_("doc_id", eligible)
+        if target_lang:
+            query = query.eq("target_lang", target_lang)
+        query = query.ilike("translated_text", f"%{escape_postgrest_ilike(q)}%").order("updated_at", desc=True)
+        if offset == 0:
+            query = query.limit(fetch_limit)
+        else:
+            query = query.range(offset, min(offset + fetch_limit, 1000) - 1)
+        rows = query.execute().data or []
+        for row in rows:
+            key = (row["doc_id"], row["anchor_id"])
+            if key in seen:
+                continue
+            seen.add(key)
+            response.hits.append(TranslationSearchHit(
+                **row, matched_excerpt=extract_literal_excerpt(row["translated_text"], q),
+            ))
+            if len(response.hits) == limit:
+                return response
+        if len(rows) != fetch_limit:
             break
     return response
 

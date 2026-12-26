@@ -26,6 +26,16 @@ BODY = {"target_lang": "zh-CN", "anchors": [A]}
 
 
 class TranslationQuery(Query):
+    def range(self, start, stop):
+        self._offset = start
+        return self.limit(stop + 1)
+
+    def execute(self):
+        result = super().execute()
+        if hasattr(self, "_offset"):
+            result.data = result.data[self._offset:]
+        return result
+
     def upsert(self, payload, *, on_conflict):
         assert on_conflict == "device_uuid,doc_id,anchor_id,target_lang,model_version"
         for field in on_conflict.split(","):

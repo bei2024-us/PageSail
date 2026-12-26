@@ -38,14 +38,19 @@ export const putIndexedDbJsonRecord = async (key: string, value: unknown): Promi
   }
 
   const db = await openOfflineJsonDb();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(OFFLINE_JSON_STORE_NAME, 'readwrite');
-    transaction.objectStore(OFFLINE_JSON_STORE_NAME).put(value, key);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('write offline indexedDB record failed'));
-  });
-  db.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(OFFLINE_JSON_STORE_NAME, 'readwrite');
+      transaction.objectStore(OFFLINE_JSON_STORE_NAME).put(value, key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('write offline indexedDB record failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('abort offline indexedDB record write'));
+    });
+  } finally {
+    db.close();
+  }
 };
 
 export const getIndexedDbJsonRecord = async <T>(key: string): Promise<T | null> => {
@@ -58,15 +63,19 @@ export const getIndexedDbJsonRecord = async <T>(key: string): Promise<T | null> 
   }
 
   const db = await openOfflineJsonDb();
-  const result = await new Promise<T | null>((resolve, reject) => {
-    const transaction = db.transaction(OFFLINE_JSON_STORE_NAME, 'readonly');
-    const request = transaction.objectStore(OFFLINE_JSON_STORE_NAME).get(key);
-    request.onsuccess = () => resolve((request.result as T | undefined) ?? null);
-    request.onerror = () =>
-      reject(request.error ?? new Error('read offline indexedDB record failed'));
-  });
-  db.close();
-  return result;
+  try {
+    return await new Promise<T | null>((resolve, reject) => {
+      const transaction = db.transaction(OFFLINE_JSON_STORE_NAME, 'readonly');
+      const request = transaction.objectStore(OFFLINE_JSON_STORE_NAME).get(key);
+      transaction.oncomplete = () => resolve((request.result as T | undefined) ?? null);
+      request.onerror = () =>
+        reject(request.error ?? new Error('read offline indexedDB record failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('abort offline indexedDB record read'));
+    });
+  } finally {
+    db.close();
+  }
 };
 
 export const deleteIndexedDbJsonRecord = async (key: string): Promise<void> => {
@@ -79,14 +88,19 @@ export const deleteIndexedDbJsonRecord = async (key: string): Promise<void> => {
   }
 
   const db = await openOfflineJsonDb();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(OFFLINE_JSON_STORE_NAME, 'readwrite');
-    transaction.objectStore(OFFLINE_JSON_STORE_NAME).delete(key);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('delete offline indexedDB record failed'));
-  });
-  db.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(OFFLINE_JSON_STORE_NAME, 'readwrite');
+      transaction.objectStore(OFFLINE_JSON_STORE_NAME).delete(key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('delete offline indexedDB record failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('abort offline indexedDB record delete'));
+    });
+  } finally {
+    db.close();
+  }
 };
 
 export const __installIndexedDbJsonMemoryStoreForTests = (): Map<string, unknown> => {

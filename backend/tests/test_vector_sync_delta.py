@@ -70,6 +70,8 @@ class VectorSyncDeltaTest(unittest.TestCase):
         with (
             patch.object(rag_api, "get_or_create_collection") as factory,
             patch.object(rag_api, "embed_texts", return_value=[[1.0, 0.0]]),
+            patch.object(rag_api, "get_authorized_ready_doc_ids",
+                         side_effect=lambda _device, doc_ids: set(doc_ids)),
             patch.multiple(rag_api.settings, rag_rerank_enabled=False, rag_min_embedding_score=0.1),
         ):
             collection = factory.return_value

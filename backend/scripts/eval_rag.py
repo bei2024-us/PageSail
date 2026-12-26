@@ -1064,12 +1064,23 @@ def _thresholds_from_args(args: argparse.Namespace) -> TraceThresholds:
 def _gate_failures(metrics: dict[str, Any], args: argparse.Namespace) -> list[str]:
     # Report rates are rounded to four decimals; compare the actual fractions for CI.
     failures = []
+    gates_enabled = any(
+        threshold is not None
+        for threshold in (args.min_recall, args.max_fp_rate, args.min_strict_pass)
+    )
+    if gates_enabled and metrics["failed_requests"] > 0:
+        failures.append(f"failed_requests={metrics['failed_requests']} > 0")
     for name, count, total, threshold, minimum in (
         ("recall_at_k", "recall_hits", "recall_evaluable", args.min_recall, True),
         ("false_positive_rate", "false_positive_count", "abstention_evaluable", args.max_fp_rate, False),
         ("strict_pass_rate", "strict_passes", "strict_evaluable", args.min_strict_pass, True),
     ):
-        if threshold is None or not metrics[total]:
+        if threshold is None:
+            continue
+        if not metrics[total]:
+            failures.append(
+                f"{name} has 0 evaluable cases (failed_requests={metrics['failed_requests']})"
+            )
             continue
         value = metrics[count] / metrics[total]
         breached = value < threshold if minimum else value > threshold

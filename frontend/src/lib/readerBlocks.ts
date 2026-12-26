@@ -100,12 +100,16 @@ export const buildReaderBlocks = (
   const stableIds = buildStableParagraphIds(
     blocksWithoutTitle.map((block) => block.plainText || block.markdown),
   );
-
-  return blocksWithoutTitle.map((block, index) => ({
-    ...block,
-    id: stableIds[index],
-    legacyId: paragraphIdFromIndex(index),
-  })) satisfies ReaderBlock[];
+  // Identical text already has an occurrence suffix, but distinct texts can hash alike.
+  const emittedIds = new Set<string>();
+  return blocksWithoutTitle.map((block, index) => {
+    const baseId = stableIds[index];
+    let id = baseId;
+    let suffix = 2;
+    while (emittedIds.has(id)) id = `${baseId}-${suffix++}`;
+    emittedIds.add(id);
+    return { ...block, id, legacyId: paragraphIdFromIndex(index) };
+  }) satisfies ReaderBlock[];
 };
 
 export const hasComplexInlineMarkdown = (text: string): boolean =>

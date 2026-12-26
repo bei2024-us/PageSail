@@ -17,6 +17,7 @@ from app.services.hybrid_rag_service import (
 )
 from app.services.rerank_service import RerankItem
 from scripts import eval_rag
+from tests.test_background_job_service import _FakeDB
 
 
 def test_bilingual_tokens_and_case_sensitive_probe_budget():
@@ -69,7 +70,7 @@ def test_bad_lexical_filter_degrades_to_empty(response):
 
 
 @pytest.fixture
-def inline(monkeypatch):
+def inline_base(monkeypatch):
     rag.clear_inline_rag_cache()
     for name, value in dict(rag_hybrid_lexical_enabled=True, rag_rerank_enabled=False,
                             rag_query_cache_enabled=True, rag_hybrid_min_lexical_score=.35,
@@ -88,6 +89,12 @@ def inline(monkeypatch):
 
     yield retrieve, permissions
     rag.clear_inline_rag_cache()
+
+
+@pytest.fixture
+def inline(inline_base, monkeypatch):
+    monkeypatch.setattr(rag, 'get_authorized_ready_doc_ids', lambda _device, doc_ids: set(doc_ids))
+    return inline_base
 
 
 @pytest.fixture
@@ -164,6 +171,45 @@ def test_single_lexical_rescue_requires_threshold_or_rerank(inline, monkeypatch)
     assert hit.score == hit.rerank_score == .4
 
 
+def test_stale_dense_and_lexical_rows_do_not_survive_document_deletion(inline_base, monkeypatch):
+    retrieve, permissions = inline_base
+    permissions.update({'m', 'c'})
+    db = _FakeDB({'documents': [dict(id=doc, device_uuid='A', parse_status='ready')
+                                for doc in ('dense', 'lexical', 'kept')]})
+    monkeypatch.setattr(rag, 'get_supabase_client', lambda: db)
+    monkeypatch.setattr(settings, 'rag_hybrid_min_lexical_score', .01)
+    dense = dict(ids=[['d', 'k', 'm', 'c']], documents=[['body', 'kept', 'memo', 'card']],
+                 metadatas=[[dict(READY, doc_id='dense'), dict(READY, doc_id='kept'),
+                             dict(MEMORY, doc_id='memory:m'), dict(CARD, doc_id='detached')]],
+                 distances=[[.1] * 4])
+    lexical = dict(ids=['l'], documents=['PEFT'], metadatas=[dict(READY, doc_id='lexical')])
+    collection = SimpleNamespace(query=lambda **_: dense, get=lambda **_: lexical)
+    monkeypatch.setattr(rag, 'get_or_create_collection', lambda: collection)
+    assert {h.chunk_id for h in retrieve(top_k=5).hits} == {'d', 'l', 'k', 'm', 'c'}
+    assert retrieve(top_k=5).trace.cache_hit
+
+    # Simulate deletion in another process while both Chroma channels still say ready.
+    db.tables['documents'][0]['parse_status'] = 'deleting'
+    db.tables['documents'].pop(1)
+    db.tables['documents'].append(dict(id='lexical', device_uuid='B', parse_status='ready'))
+    for query in ('PEFT', 'peft', 'peft'):
+        result = retrieve(query, top_k=5)
+        assert not result.trace.cache_hit
+        assert {h.chunk_id for h in result.hits} == {'k', 'm', 'c'}
+        assert result.trace.lexical_candidate_count == 0
+
+
+def test_ready_lookup_skips_empty_input_and_fails_closed(monkeypatch, caplog):
+    def unavailable():
+        raise RuntimeError('offline')
+
+    monkeypatch.setattr(rag, 'get_supabase_client', unavailable)
+    assert rag.get_authorized_ready_doc_ids('A', set()) == set()
+    assert not caplog.records
+    assert rag.get_authorized_ready_doc_ids('A', {'missing'}) == set()
+    assert 'Could not verify ready documents' in caplog.text
+
+
 def test_fusion_cap_duplicates_and_disallowed_dense_ids(inline, monkeypatch):
     retrieve, _ = inline
     denied = [dict(READY, device_uuid=' A '), dict(READY, rag_status='pending'),
@@ -190,6 +236,7 @@ def test_fusion_cap_duplicates_and_disallowed_dense_ids(inline, monkeypatch):
     hit, = response.hits
     assert hit.chunk_id == 'both' and hit.retrieval_channel == 'hybrid' and hit.lexical_score > 0
     assert hit.score == .8 and hit.embedding_score == .9
+    assert hit.rrf_score == pytest.approx((1 + settings.rag_hybrid_lexical_weight) / (settings.rag_hybrid_rrf_k + 1))
 
 
 @pytest.mark.parametrize('limit,limits', [(1, [40]), (2, [40, 120]), (6, [60, 120])])
@@ -270,11 +317,25 @@ def test_gates_compare_unrounded_fractions(eval_rows):
     assert eval_rag._gate_failures(metrics, eval_rag.parse_args(['--max-fp-rate', '.33331']))
 
 
+def test_eval_gates_reject_failed_requests_and_empty_denominators(eval_rows):
+    args = eval_rag.parse_args(['--min-recall', '0', '--max-fp-rate', '1', '--min-strict-pass', '0'])
+    failed = eval_rag.compute_metrics(eval_rows[-1:])
+    assert eval_rag._gate_failures(failed, eval_rag.parse_args([])) == []
+    for rows, errors in ((eval_rows[-1:], 1), ((), 0)):
+        failures = eval_rag._gate_failures(eval_rag.compute_metrics(rows), args)
+        assert len(failures) == 3 + errors
+        for name in ('recall_at_k', 'false_positive_rate', 'strict_pass_rate'):
+            assert f'{name} has 0 evaluable cases (failed_requests={errors})' in failures
+    assert eval_rag._gate_failures(eval_rag.compute_metrics(eval_rows), args) == ['failed_requests=1 > 0']
+
+
 def test_eval_optional_gates_per_run_write_report_and_skip_dry_run(eval_rows, tmp_path, monkeypatch):
     report = tmp_path / 'report.md'
     args = ['--report', str(report)]
     monkeypatch.setattr(eval_rag, 'run_evaluation', lambda *_a, **_kw: eval_rows)
     assert eval_rag.main(args) == 0
+    assert eval_rag.main(args + ['--min-recall', '0']) == 1
+    monkeypatch.setattr(eval_rag, 'run_evaluation', lambda *_a, **_kw: eval_rows[:-1])
     assert eval_rag.main(args + ['--min-recall', '.5', '--max-fp-rate', '.5', '--min-strict-pass', '.5']) == 0
     for flag, threshold in [('--min-recall', '.51'), ('--max-fp-rate', '0'), ('--min-strict-pass', '.51')]:
         report.unlink()

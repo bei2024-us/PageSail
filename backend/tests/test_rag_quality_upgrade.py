@@ -412,6 +412,8 @@ class InlineRagTest(unittest.IsolatedAsyncioTestCase):
         self.rerank = self.enterContext(patch.object(rag, "rerank_texts", return_value=[
             rerank_service.RerankItem(0, 0.9), rerank_service.RerankItem(1, 0.8),
         ]))
+        self.enterContext(patch.object(rag, "get_authorized_ready_doc_ids",
+                                       side_effect=lambda _device, doc_ids: set(doc_ids)))
         self.get_collection = self.enterContext(patch.object(rag, "get_or_create_collection"))
         self.collection = self.get_collection.return_value
         self.set_rows([0.1, 0.15])

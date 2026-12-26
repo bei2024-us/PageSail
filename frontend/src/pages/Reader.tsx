@@ -773,9 +773,16 @@ export default function Reader({
   );
 
   useEffect(() => {
-    setRenderState({
-      documentKey: renderDocumentKey,
-      limit: getInitialReaderRenderLimit(readingBlocks.length),
+    setRenderState((current) => {
+      const initialLimit = getInitialReaderRenderLimit(readingBlocks.length);
+      if (current.documentKey === renderDocumentKey) {
+        const limit = Math.max(current.limit, initialLimit);
+        return current.limit === limit ? current : { ...current, limit };
+      }
+      return {
+        documentKey: renderDocumentKey,
+        limit: initialLimit,
+      };
     });
   }, [readingBlocks.length, renderDocumentKey]);
 

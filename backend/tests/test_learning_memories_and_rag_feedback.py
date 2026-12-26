@@ -98,6 +98,8 @@ def env(monkeypatch):
     for module in (rag, vectors):
         monkeypatch.setattr(module, "get_or_create_collection", lambda: collection)
         monkeypatch.setattr(module, "embed_texts", Mock(return_value=[[0.1, 0.2]]))
+    monkeypatch.setattr(rag, "get_authorized_ready_doc_ids",
+                        lambda _device, doc_ids: set(doc_ids))
     monkeypatch.setattr(rag.settings, "rag_rerank_enabled", False)
     monkeypatch.setattr(rag.settings, "rag_query_cache_enabled", True)
     rag.clear_inline_rag_cache(DEVICE)
