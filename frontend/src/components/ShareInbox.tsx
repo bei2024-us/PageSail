@@ -67,6 +67,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [saved, setSaved] = useState(false);
+  const opSeqRef = useRef(0);
 
   useEffect(() => {
     const quick = () => setItems((previous) => [...previous, { text: '' }]);
@@ -128,6 +129,8 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
   const url = sharedUrl(text);
 
   const close = (keepToken = false) => {
+    opSeqRef.current += 1;
+    setBusy(false);
     if (token && !keepToken) void pageSailSharePlugin.release({ token }).catch(() => {});
     setItems((previous) => previous.slice(1));
     setMessage('');
@@ -140,27 +143,33 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
 
   async function paste() {
     setBusy(true);
+    const opSeq = ++opSeqRef.current;
     try {
       const value =
         Capacitor.getPlatform() === 'android'
           ? (await pageSailSharePlugin.pasteText()).text
           : await navigator.clipboard.readText();
       if (!value.trim()) throw new Error();
+      if (opSeqRef.current !== opSeq) return;
       setItems((previous) => [{ ...previous[0], text: value }, ...previous.slice(1)]);
       setMessage('');
     } catch {
+      if (opSeqRef.current !== opSeq) return;
       setMessage('未读到文字，请长按输入框手动粘贴。');
     } finally {
+      if (opSeqRef.current !== opSeq) return;
       setBusy(false);
     }
   }
 
   async function readNow() {
     setBusy(true);
+    const opSeq = ++opSeqRef.current;
     try {
       const store = useAppStore.getState();
       if (!store.findDocumentById(docId)) await store.fetchDocuments({ silent: true });
       const doc = await store.ensureDocumentDetail(docId);
+      if (opSeqRef.current !== opSeq) return;
       const reason = getDocumentReadBlockReason(doc);
       if (!doc || reason) {
         setMessage(reason || '正在同步，请稍后从书架打开。');
@@ -169,8 +178,10 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
       onRead(doc);
       close();
     } catch {
+      if (opSeqRef.current !== opSeq) return;
       setMessage('暂时无法打开，请稍后在书架查看。');
     } finally {
+      if (opSeqRef.current !== opSeq) return;
       setBusy(false);
     }
   }
@@ -178,6 +189,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
   async function openTempView() {
     if (!token || !info || busy) return;
     setBusy(true);
+    const opSeq = ++opSeqRef.current;
     setMessage('');
     try {
       const rawHandle = await pageSailSharePlugin.copyToTempView({
@@ -185,6 +197,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
         fileName: info.name || undefined,
         mime: info.mime,
       });
+      if (opSeqRef.current !== opSeq) return;
       const handle = validateTempViewFileHandle(rawHandle);
       if (!handle) {
         throw new Error('corrupted');
@@ -194,8 +207,10 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
       dispatchOpenTempReading(session);
       close(true);
     } catch (e) {
+      if (opSeqRef.current !== opSeq) return;
       setMessage(describeNativeShareError(e));
     } finally {
+      if (opSeqRef.current !== opSeq) return;
       setBusy(false);
     }
   }
@@ -203,6 +218,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
   async function saveToReadLater() {
     if (!token || !info || busy) return;
     setBusy(true);
+    const opSeq = ++opSeqRef.current;
     setMessage('');
     try {
       const rawItem = await pageSailSharePlugin.copyToReadLater({
@@ -210,6 +226,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
         fileName: info.name || undefined,
         mime: info.mime,
       });
+      if (opSeqRef.current !== opSeq) return;
       const validated = validateReadLaterInboxItem(rawItem);
       if (!validated) {
         throw new Error('corrupted');
@@ -220,8 +237,11 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
       setSavedInboxId(validated.id);
       setMessage('已保存到本机收件箱，不上传、不进入书架搜索。');
     } catch (e) {
+      if (opSeqRef.current !== opSeq) return;
       setMessage(describeNativeShareError(e));
     } finally {
+      if (opSeqRef.current !== opSeq) return;
+      if (opSeqRef.current !== opSeq) return;
       setBusy(false);
     }
   }
@@ -229,31 +249,40 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
   async function saveFileToShelf() {
     if (!token || !info || busy) return;
     setBusy(true);
+    const opSeq = ++opSeqRef.current;
     try {
       const file = await readShareFile(info.mime, () => pageSailSharePlugin.readChunk({ token }), info.name);
       const task = await enqueuePendingFileUpload(file);
+      if (opSeqRef.current !== opSeq) return;
       setTaskId(task.id);
       useAppStore.getState().refreshPendingUploadCount();
+      if (opSeqRef.current !== opSeq) return;
       setSaved(true);
       setSavedMode('shelf');
       setMessage('已加入本机队列。联网后回到书架查看上传和解析进度。');
     } catch (e) {
+      if (opSeqRef.current !== opSeq) return;
       setMessage(describeNativeShareError(e));
     } finally {
+      if (opSeqRef.current !== opSeq) return;
       setBusy(false);
     }
   }
 
   async function handlePickedFile(file: File) {
     setBusy(true);
+    const opSeq = ++opSeqRef.current;
     setMessage('');
     try {
       const session = await createWebTempReadingSession(file, 'temp_view');
+      if (opSeqRef.current !== opSeq) return;
       dispatchOpenTempReading(session);
       close();
     } catch (e) {
+      if (opSeqRef.current !== opSeq) return;
       setMessage(describeNativeShareError(e));
     } finally {
+      if (opSeqRef.current !== opSeq) return;
       setBusy(false);
     }
   }
@@ -261,6 +290,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
   async function save(link: string | null) {
     if (busy || !text.trim()) return;
     setBusy(true);
+    const opSeq = ++opSeqRef.current;
     const draft = { title: deriveTextDocumentTitle(text), raw_content: text.trim() };
     try {
       if (lab) {
@@ -293,6 +323,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
       setSaved(true);
       setSavedMode('shelf');
     } catch {
+      if (opSeqRef.current !== opSeq) return;
       setMessage(
         link
           ? '提取失败，可以只保存分享文字和链接。'
@@ -515,8 +546,8 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
             立即阅读
           </button>
         )}
-        <button className="w-full py-2 opacity-75" disabled={busy} onClick={() => close()}>
-          {saved ? (docId ? '稍后再读' : '完成') : '取消'}
+        <button className="w-full py-2 opacity-75" onClick={() => close()}>
+          {busy && !saved ? '取消并关闭' : saved ? (docId ? '稍后再读' : '完成') : '取消'}
         </button>
       </section>
     </div>

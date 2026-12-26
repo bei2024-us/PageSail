@@ -25,6 +25,7 @@ import {
   flushPendingDocumentTranslationDeletes,
   isDocumentTranslationPendingDelete,
   markDocumentTranslationPendingDelete,
+  listPendingDocumentTranslationDeletes,
   mergeDocumentTranslations,
   readDocumentTranslationCache,
 } from '../offline/translationCache';
@@ -1519,9 +1520,32 @@ export default function Reader({
   const wormholeAnimationFrameRef = useRef<number | null>(null);
   const feedbackNoticeTimerRef = useRef<number | null>(null);
   const currentReadingDocumentId = currentReadingDocument?.id;
+  const qaAbortRef = useRef<AbortController | null>(null);
+  const qaRequestSeqRef = useRef(0);
+  const activeReadingDocIdRef = useRef(currentReadingDocumentId);
+  activeReadingDocIdRef.current = currentReadingDocumentId;
   useEffect(() => {
     setTranslationViewMode('original');
   }, [currentReadingDocumentId]);
+  useEffect(() => {
+    qaAbortRef.current?.abort();
+    qaAbortRef.current = null;
+    qaRequestSeqRef.current += 1;
+    setQaLoading(false);
+    setQaStreamingItem(null);
+    setQaError('');
+    return () => {
+      qaAbortRef.current?.abort();
+      qaAbortRef.current = null;
+      qaRequestSeqRef.current += 1;
+    };
+  }, [currentReadingDocumentId]);
+
+  useEffect(() => () => {
+    qaAbortRef.current?.abort();
+    qaAbortRef.current = null;
+    qaRequestSeqRef.current += 1;
+  }, []);
   const podcastLookup = useRef<AbortController | null>(null);
   const [checkingPodcast, setCheckingPodcast] = useState(false);
 
@@ -2417,11 +2441,14 @@ export default function Reader({
       setTranslationStatus('loading_cache');
 
       const deviceUuid = getOrCreateDeviceUUID();
+      const pendingMarkedAt = listPendingDocumentTranslationDeletes(deviceUuid).find(
+        (entry) => entry.docId === docId && entry.targetLang === lang,
+      )?.markedAt;
       if (isDocumentTranslationPendingDelete(docId, lang, deviceUuid)) {
         try {
           await deleteDocumentTranslations(docId, lang);
           if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-          clearDocumentTranslationPendingDelete(docId, lang, deviceUuid);
+          clearDocumentTranslationPendingDelete(docId, lang, deviceUuid, undefined, pendingMarkedAt);
         } catch {
           if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
           setTranslationError('云端旧译文尚未同步清除，请联网后重试。');
@@ -2521,13 +2548,13 @@ export default function Reader({
     const deviceUuid = getOrCreateDeviceUUID();
     cancelActiveTranslation();
     clearDocumentTranslationCache(docId, lang, deviceUuid);
-    markDocumentTranslationPendingDelete(docId, lang, deviceUuid);
+    const markedAt = markDocumentTranslationPendingDelete(docId, lang, deviceUuid);
     setTranslationsByAnchor({});
     setTranslationError(null);
     setTranslationStatus('paused');
     void deleteDocumentTranslations(docId, lang)
       .then(() => {
-        clearDocumentTranslationPendingDelete(docId, lang, deviceUuid);
+        clearDocumentTranslationPendingDelete(docId, lang, deviceUuid, undefined, markedAt);
       })
       .catch(() => {
         if (currentReadingDocumentId === docId && translationTargetLang === lang) {
@@ -3937,6 +3964,12 @@ export default function Reader({
       return;
     }
 
+    qaAbortRef.current?.abort();
+    const controller = new AbortController();
+    qaAbortRef.current = controller;
+    const seq = ++qaRequestSeqRef.current;
+    const docIdAtSubmit = currentReadingDocument.id;
+    const isCurrentQa = () => qaRequestSeqRef.current === seq && activeReadingDocIdRef.current === docIdAtSubmit;
     setQaLoading(true);
     setQaError(null);
     setReaderQaOpen(true);
@@ -4028,6 +4061,7 @@ export default function Reader({
 
       const response = await askReaderQaLocalFirst(payload, {
         onMeta: (meta) => {
+          if (!isCurrentQa()) return;
           setQaStreamingItem((item) =>
             item
               ? {
@@ -4043,6 +4077,7 @@ export default function Reader({
           );
         },
         onDelta: (content) => {
+          if (!isCurrentQa()) return;
           setQaStreamingItem((item) =>
             item
               ? {
@@ -4052,7 +4087,8 @@ export default function Reader({
               : item,
           );
         },
-      });
+      }, { signal: controller.signal });
+      if (!isCurrentQa()) return;
 
       const historyItem: ReaderQaHistoryItem = {
         id: streamingId,
@@ -4067,6 +4103,7 @@ export default function Reader({
         resolvedScope: response.resolved_scope,
         rcsScreenedCount: response.rcs_screened_count,
       };
+      if (!isCurrentQa()) return;
       appendRagUserEvent({
         kind: 'reader_qa_answer',
         ...buildRagUserEventContextFromQaContext(qaRagContext),
@@ -4077,14 +4114,19 @@ export default function Reader({
         sources: summarizeReaderQaSourcesForUserEvent(response.sources),
         stage: 'reader-qa',
       });
-      appendReaderQaHistory(currentReadingDocument.id, historyItem);
+      appendReaderQaHistory(docIdAtSubmit, historyItem);
       setQaQuestion('');
       setQaStreamingItem(null);
     } catch (error) {
+      if (!isCurrentQa()) return;
+      if (error instanceof Error && error.name === 'AbortError') return;
       setQaError(error instanceof Error ? error.message : '问答请求失败，请稍后重试');
       setQaStreamingItem(null);
     } finally {
-      setQaLoading(false);
+      if (qaAbortRef.current === controller && isCurrentQa()) {
+        qaAbortRef.current = null;
+        setQaLoading(false);
+      }
     }
   };
 

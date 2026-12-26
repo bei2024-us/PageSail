@@ -1,4 +1,5 @@
 import type { DocumentItem } from '../types/document';
+import { getOrCreateDeviceUUID } from '../utils/device';
 import {
   canUseIndexedDbJsonStore,
   deleteIndexedDbJsonRecord,
@@ -17,9 +18,20 @@ type DocumentCachePayload = {
   updatedAt: string;
   documents: DocumentItem[];
   storageBackend?: 'localStorage' | 'indexedDB';
+  deviceUuid?: string;
 };
 
 let documentCacheMemory: DocumentItem[] | null = null;
+let documentCacheMemoryDeviceUuid: string | null = null;
+let cacheWriteVersion = 0;
+
+const currentDeviceUuid = (): string => {
+  try {
+    return getOrCreateDeviceUUID();
+  } catch {
+    return 'volatile-device';
+  }
+};
 
 const isDocumentItem = (value: unknown): value is DocumentItem => {
   if (!value || typeof value !== 'object') {
@@ -60,10 +72,14 @@ const buildCachePayload = (documents: DocumentItem[]): DocumentCachePayload => (
   version: 1,
   updatedAt: new Date().toISOString(),
   documents,
+  deviceUuid: currentDeviceUuid(),
 });
 
 const serializeCachePayload = (documents: DocumentItem[]): string =>
   JSON.stringify(buildCachePayload(documents));
+
+const belongsToCurrentDevice = (payload: Partial<DocumentCachePayload>): boolean =>
+  !payload.deviceUuid || payload.deviceUuid === currentDeviceUuid();
 
 const prepareDocumentsForStorage = (documents: DocumentItem[]): DocumentItem[] => {
   const uniqueDocuments = Array.from(new Map(documents.map((document) => [document.id, document])).values())
@@ -129,7 +145,7 @@ const writePreviewDocumentsToLocalStorage = (documents: DocumentItem[]): boolean
 
 export const readCachedDocuments = (): DocumentItem[] => {
   if (documentCacheMemory) {
-    return documentCacheMemory;
+    return documentCacheMemoryDeviceUuid === currentDeviceUuid() ? documentCacheMemory : [];
   }
   if (typeof window === 'undefined') {
     return [];
@@ -142,6 +158,7 @@ export const readCachedDocuments = (): DocumentItem[] => {
     }
 
     const parsed = JSON.parse(raw) as Partial<DocumentCachePayload>;
+    if (!belongsToCurrentDevice(parsed)) return [];
     return normalizeDocuments(parsed.documents);
   } catch {
     return [];
@@ -149,6 +166,7 @@ export const readCachedDocuments = (): DocumentItem[] => {
 };
 
 export const writeCachedDocuments = (documents: DocumentItem[]): void => {
+  cacheWriteVersion += 1;
   if (typeof window === 'undefined') {
     return;
   }
@@ -157,6 +175,7 @@ export const writeCachedDocuments = (documents: DocumentItem[]): void => {
   if (canUseIndexedDbJsonStore()) {
     writePreviewDocumentsToLocalStorage(indexedDbDocuments);
     documentCacheMemory = indexedDbDocuments;
+    documentCacheMemoryDeviceUuid = currentDeviceUuid();
     writeDocumentsToIndexedDb(indexedDbDocuments);
     return;
   }
@@ -165,6 +184,7 @@ export const writeCachedDocuments = (documents: DocumentItem[]): void => {
   try {
     window.localStorage.setItem(DOCUMENT_CACHE_KEY, serializeCachePayload(preparedDocuments));
     documentCacheMemory = preparedDocuments;
+    documentCacheMemoryDeviceUuid = currentDeviceUuid();
   } catch {
     try {
       const fallbackDocuments = preparedDocuments.map(toPreviewDocument).slice(0, 50);
@@ -173,20 +193,30 @@ export const writeCachedDocuments = (documents: DocumentItem[]): void => {
         serializeCachePayload(fallbackDocuments),
       );
       documentCacheMemory = fallbackDocuments;
+      documentCacheMemoryDeviceUuid = currentDeviceUuid();
     } catch {
       window.localStorage.removeItem(DOCUMENT_CACHE_KEY);
       documentCacheMemory = null;
+      documentCacheMemoryDeviceUuid = null;
     }
   }
 };
 
 export const hydrateCachedDocumentsFromIndexedDb = async (): Promise<DocumentItem[]> => {
+  const startVersion = cacheWriteVersion;
   const payload = await getIndexedDbJsonRecord<Partial<DocumentCachePayload>>(DOCUMENT_CACHE_IDB_KEY);
+  if (cacheWriteVersion !== startVersion) {
+    return readCachedDocuments();
+  }
+  if (!payload || !belongsToCurrentDevice(payload)) {
+    return [];
+  }
   const documents = normalizeDocuments(payload?.documents);
   if (documents.length === 0) {
     return [];
   }
   documentCacheMemory = prepareDocumentsForIndexedDb(documents);
+  documentCacheMemoryDeviceUuid = currentDeviceUuid();
   writePreviewDocumentsToLocalStorage(documentCacheMemory);
   return documentCacheMemory;
 };
@@ -197,6 +227,7 @@ export const findCachedDocumentById = (documentId: string): DocumentItem | null 
 };
 
 export const removeCachedDocumentById = (documentId: string): DocumentItem[] => {
+  cacheWriteVersion += 1;
   const documents = readCachedDocuments();
   const nextDocuments = documents.filter((item) => item.id !== documentId);
   writeCachedDocuments(nextDocuments);
@@ -206,6 +237,18 @@ export const removeCachedDocumentById = (documentId: string): DocumentItem[] => 
   return nextDocuments;
 };
 
+export const clearCachedDocuments = (): void => {
+  cacheWriteVersion += 1;
+  documentCacheMemory = null;
+  documentCacheMemoryDeviceUuid = null;
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(DOCUMENT_CACHE_KEY);
+  }
+  void deleteIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY).catch(() => undefined);
+};
+
 export const __resetDocumentRepositoryForTests = (): void => {
   documentCacheMemory = null;
+  documentCacheMemoryDeviceUuid = null;
+  cacheWriteVersion = 0;
 };

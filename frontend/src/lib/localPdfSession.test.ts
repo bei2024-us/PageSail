@@ -89,6 +89,21 @@ test('页码与缩放边界钳制正确', () => {
   assert.equal(clampPdfScale(1.236), 1.24);
 });
 
+test('没有 doc.destroy 时 session.destroy 仍调用 onDestroy 且重复销毁只执行一次', async () => {
+  let destroyCalls = 0;
+  const session = createLocalPdfSession(
+    {
+      numPages: 1,
+      getPage: async () => ({ getTextContent: async () => ({ items: [] }) }),
+    },
+    { onDestroy: () => { destroyCalls += 1; } },
+  );
+
+  await session.destroy();
+  await session.destroy();
+  assert.equal(destroyCalls, 1);
+});
+
 test('多页混合 PDF 会话支持中英文提取、扫描页诚实标记、旋转保页与选区上下文', async () => {
   let destroyed = false;
   const pages = [

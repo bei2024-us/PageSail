@@ -183,6 +183,20 @@ test('translationCache pendingDeletes persists per device and targets doc+lang o
   assert.equal(isDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-a', storage), false);
 });
 
+test('较旧 ACK 不会清除更新后的 pending delete 意图', () => {
+  const storage = createMemoryStorage();
+  const first = markDocumentTranslationPendingDelete('doc-race', 'zh-CN', 'dev-race', storage);
+  const second = markDocumentTranslationPendingDelete('doc-race', 'zh-CN', 'dev-race', storage);
+  assert.ok(second > first);
+
+  clearDocumentTranslationPendingDelete('doc-race', 'zh-CN', 'dev-race', storage, first);
+  assert.equal(isDocumentTranslationPendingDelete('doc-race', 'zh-CN', 'dev-race', storage), true);
+  assert.equal(
+    listPendingDocumentTranslationDeletes('dev-race', storage)[0]?.markedAt,
+    second,
+  );
+});
+
 test('listPendingDocumentTranslationDeletes and flushPendingDocumentTranslationDeletes handle offline and partial failure', async () => {
   const storage = createMemoryStorage();
   markDocumentTranslationPendingDelete('doc-1', 'zh-CN', 'dev-flush', storage);

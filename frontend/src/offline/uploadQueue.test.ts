@@ -168,3 +168,48 @@ test('writeLatestReplaySummary persists per-item replay results', () => {
   assert.equal(summary?.processingCount, 1);
   assert.equal(summary?.items[1]?.label, 'paper.pdf');
 });
+
+test('browser without IndexedDB rejects file queueing instead of claiming durable storage', async () => {
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {} });
+  const originalIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Reflect.deleteProperty(globalThis, 'indexedDB');
+  try {
+    await assert.rejects(
+      enqueuePendingFileUpload(new File(['no idb'], 'no-idb.pdf', { type: 'application/pdf' })),
+      /当前浏览器不支持持久化本地队列存储/,
+    );
+  } finally {
+    if (originalIndexedDb) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDb);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('upload queue reads and updates only the current device while preserving other entries', () => {
+  const storage = (globalThis as { window: { localStorage: Storage } }).window.localStorage;
+  storage.setItem('readverse_device_uuid', '11111111-1111-4111-8111-111111111111');
+  storage.setItem('readverse.offline.upload-queue.v1', JSON.stringify([
+    {
+      id: 'current',
+      deviceUuid: '11111111-1111-4111-8111-111111111111',
+      kind: 'text',
+      payload: { title: 'current', raw_content: 'current' },
+      createdAt: '2026-12-26T00:00:00Z',
+      status: 'pending',
+    },
+    {
+      id: 'other',
+      deviceUuid: '22222222-2222-4222-8222-222222222222',
+      kind: 'text',
+      payload: { title: 'other', raw_content: 'other' },
+      createdAt: '2026-12-26T00:00:01Z',
+      status: 'pending',
+    },
+  ]));
+
+  assert.deepEqual(readPendingUploads().map((task) => task.id), ['current']);
+  return removePendingUploadById('current').then(() => {
+    const persisted = JSON.parse(storage.getItem('readverse.offline.upload-queue.v1') || '[]') as Array<{ id: string }>;
+    assert.deepEqual(persisted.map((task) => task.id), ['other']);
+  });
+});

@@ -176,6 +176,13 @@ export async function syncConfirmedTermToServer(
     return { synced: true, item };
   } catch (err) {
     const message = err instanceof Error ? err.message : '同步失败，已保留在本机';
+    if (message.includes('409')) {
+      setConfirmedTermSyncMeta(
+        entry.id,
+        { remoteUpdatedAt: entry.remoteUpdatedAt ?? null, hasConflict: true },
+        options?.deviceUuid,
+      );
+    }
     return {
       synced: false,
       conflict: message.includes('409'),
@@ -296,11 +303,12 @@ export async function syncPendingMemoriesToServer(input: {
 export async function pullConfirmedTermsFromServer(options?: {
   deviceUuid?: string;
   deps?: SyncDependencies;
-}): Promise<{ pulled: number; merged: number; truncated?: boolean; error?: string }> {
+}): Promise<{ pulled: number; merged: number; skippedConflicts: number; truncated?: boolean; error?: string }> {
   const listFn = options?.deps?.listMemoriesFn ?? listMemories;
   try {
     const remoteItems = await listFn({ memoryType: 'confirmed_term', limit: 200 });
     let merged = 0;
+    let skippedConflicts = 0;
     const tombstones = listTerminologyTombstones(options?.deviceUuid);
     const localAll = listConfirmedTerms({ status: 'all', deviceUuid: options?.deviceUuid });
     const localById = new Map(localAll.map((entry) => [entry.id, entry]));
@@ -328,6 +336,17 @@ export async function pullConfirmedTermsFromServer(options?: {
         localByRemoteId.get(remote.id) ?? (localId ? localById.get(localId) : undefined);
 
       if (existing) {
+        const localUpdatedMs = parseTimestampMs(existing.updatedAt);
+        const remoteBaselineMs = parseTimestampMs(existing.remoteUpdatedAt);
+        const hasUnsyncedLocalEdit =
+          Boolean((existing as ConfirmedTermEntry & { hasConflict?: boolean }).hasConflict) ||
+          (Number.isFinite(remoteBaselineMs) &&
+            Number.isFinite(localUpdatedMs) &&
+            localUpdatedMs > remoteBaselineMs);
+        if (hasUnsyncedLocalEdit) {
+          skippedConflicts += 1;
+          continue;
+        }
         const remoteMs = parseTimestampMs(remote.updated_at);
         const baselineMs = parseTimestampMs(existing.remoteUpdatedAt ?? existing.updatedAt);
         const shouldApply =
@@ -345,9 +364,17 @@ export async function pullConfirmedTermsFromServer(options?: {
               allowRagIndex: remote.status === 'confirmed' ? Boolean(remote.allow_rag_index) : false,
               remoteId: remote.id,
               remoteUpdatedAt: remote.updated_at ?? null,
+              hasConflict: false,
             },
             options?.deviceUuid,
           );
+          if (remote.updated_at) {
+            setConfirmedTermSyncMeta(
+              existing.id,
+              { remoteId: remote.id, remoteUpdatedAt: remote.updated_at, hasConflict: false },
+              options?.deviceUuid,
+            );
+          }
           merged += 1;
         } else if (!existing.remoteId) {
           setConfirmedTermSyncMeta(
@@ -374,19 +401,30 @@ export async function pullConfirmedTermsFromServer(options?: {
           },
           options?.deviceUuid,
         );
-        if (saved) merged += 1;
+        if (saved) {
+          if (remote.updated_at) {
+            setConfirmedTermSyncMeta(
+              saved.id,
+              { remoteId: remote.id, remoteUpdatedAt: remote.updated_at, hasConflict: false },
+              options?.deviceUuid,
+            );
+          }
+          merged += 1;
+        }
       }
     }
 
     return {
       pulled: remoteItems.length,
       merged,
+      skippedConflicts,
       truncated: remoteItems.length >= 200,
     };
   } catch (err) {
     return {
       pulled: 0,
       merged: 0,
+      skippedConflicts: 0,
       error: err instanceof Error ? err.message : '拉取失败，当前展示本机词条',
     };
   }

@@ -289,3 +289,84 @@ test('non-network runtime TypeError is not misclassified as offline in askReader
     else Reflect.deleteProperty(globalThis, 'navigator');
   }
 });
+
+test('external abort preserves AbortError and is not classified as timeout or offline', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  globalThis.fetch = (async (_url, init) => {
+    init?.signal?.addEventListener('abort', () => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return new Response(new ReadableStream<Uint8Array>({
+      start(streamController) {
+        controller.signal.addEventListener('abort', () => {
+          streamController.error(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      },
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const pending = askReaderQaLocalFirst(
+      createPayload(),
+      {},
+      { connectTimeoutMs: 500, idleTimeoutMs: 500, totalTimeoutMs: 5_000, signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 20);
+    await assert.rejects(
+      pending,
+      (error: unknown) => error instanceof Error && error.name === 'AbortError' &&
+        !/联网|超时/.test(error.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('continuous keepalives cannot extend the total Reader QA deadline', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url, init) => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      const timer = setInterval(() => controller.enqueue(new TextEncoder().encode(': ping\n\n')), 5);
+      init?.signal?.addEventListener('abort', () => {
+        clearInterval(timer);
+        controller.error(new DOMException('The operation was aborted.', 'AbortError'));
+      });
+    },
+  }), { status: 200 })) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      askReaderQaStream(
+        createPayload(),
+        {},
+        { connectTimeoutMs: 100, idleTimeoutMs: 100, totalTimeoutMs: 35 },
+      ),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'ReaderQaTimeoutError' && /总时限/.test(error.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('403/429 error JSON body is bounded by the idle timeout', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    const response = new Response(null, { status: 429, statusText: 'Too Many Requests' });
+    response.json = (() => new Promise<unknown>(() => undefined)) as typeof response.json;
+    return response;
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      askReaderQaStream(createPayload(), {}, { idleTimeoutMs: 25, totalTimeoutMs: 1_000 }),
+      (error: unknown) => error instanceof Error &&
+        error.name === 'ReaderQaTimeoutError' && /响应超时/.test(error.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

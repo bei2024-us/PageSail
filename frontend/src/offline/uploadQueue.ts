@@ -1,5 +1,6 @@
 import { getUserWebUrlIdentity, normalizeUserWebUrlInput } from '../lib/userWebUrl';
 import { clearTaskIdempotencyKey } from '../api/idempotency';
+import { getOrCreateDeviceUUID } from '../utils/device';
 
 const UPLOAD_QUEUE_KEY = 'readverse.offline.upload-queue.v1';
 const UPLOAD_QUEUE_REPLAY_SUMMARY_KEY = 'readverse.offline.upload-queue.last-replay.v1';
@@ -40,6 +41,7 @@ export type PendingUploadVoicePayload = {
 export type PendingUploadTask =
   | {
       id: string;
+      deviceUuid?: string;
       kind: 'text';
       payload: PendingUploadTextPayload;
       createdAt: string;
@@ -47,6 +49,7 @@ export type PendingUploadTask =
     }
   | {
       id: string;
+      deviceUuid?: string;
       kind: 'link';
       payload: PendingUploadLinkPayload;
       createdAt: string;
@@ -54,6 +57,7 @@ export type PendingUploadTask =
     }
   | {
       id: string;
+      deviceUuid?: string;
       kind: 'file';
       payload: PendingUploadFilePayload;
       createdAt: string;
@@ -61,6 +65,7 @@ export type PendingUploadTask =
     }
   | {
       id: string;
+      deviceUuid?: string;
       kind: 'voice';
       payload: PendingUploadVoicePayload;
       createdAt: string;
@@ -107,6 +112,9 @@ const getStorage = (): Storage | null => {
 };
 
 const canUseIndexedDb = (): boolean => typeof indexedDB !== 'undefined';
+const isDomRuntime = (): boolean => typeof document !== 'undefined';
+const durableQueueStorageError = (): Error =>
+  new Error('当前浏览器不支持持久化本地队列存储，请联网后直接上传');
 
 const createFileFromRecord = (record: PendingUploadFileRecord): File =>
   new File([record.blob], record.name, {
@@ -132,22 +140,33 @@ const openUploadQueueFileDb = async (): Promise<IDBDatabase> =>
 const putPendingUploadFileRecord = async (
   blobKey: string,
   record: PendingUploadFileRecord,
+  options?: { allowMemoryFallback?: boolean },
 ): Promise<void> => {
   if (!canUseIndexedDb()) {
+    if (isDomRuntime() && !options?.allowMemoryFallback) {
+      throw durableQueueStorageError();
+    }
     memoryBlobStore.set(blobKey, record);
     return;
   }
 
-  const db = await openUploadQueueFileDb();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
-    store.put(record, blobKey);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('write indexedDB blob failed'));
-  });
-  db.close();
+  try {
+    const db = await openUploadQueueFileDb();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
+      store.put(record, blobKey);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('write indexedDB blob failed'));
+    });
+    db.close();
+  } catch {
+    if (isDomRuntime() && !options?.allowMemoryFallback) {
+      throw durableQueueStorageError();
+    }
+    memoryBlobStore.set(blobKey, record);
+  }
 };
 
 const getPendingUploadFileRecord = async (
@@ -267,6 +286,16 @@ const normalizeQueue = (value: unknown): PendingUploadTask[] => {
   return value.filter(isValidPendingUploadTask);
 };
 
+const currentDeviceUuid = (): string => {
+  try {
+    return getOrCreateDeviceUUID();
+  } catch {
+    return 'volatile-device';
+  }
+};
+const isCurrentDeviceTask = (task: PendingUploadTask): boolean =>
+  !task.deviceUuid || task.deviceUuid === currentDeviceUuid();
+
 const writePendingUploads = (tasks: PendingUploadTask[]): void => {
   const storage = getStorage();
   if (!storage) {
@@ -327,7 +356,7 @@ export const readPendingUploads = (): PendingUploadTask[] => {
     if (!raw) {
       return [];
     }
-    return normalizeQueue(JSON.parse(raw));
+    return normalizeQueue(JSON.parse(raw)).filter(isCurrentDeviceTask);
   } catch {
     return [];
   }
@@ -342,6 +371,7 @@ export const enqueuePendingTextDraft = (payload: {
 }): PendingUploadTask =>
   appendPendingTask({
     id: createTaskId(),
+    deviceUuid: currentDeviceUuid(),
     kind: 'text',
     payload,
     createdAt: new Date().toISOString(),
@@ -360,6 +390,7 @@ export const enqueuePendingLinkImport = (payload: { url: string }): PendingUploa
 
   return appendPendingTask({
     id: createTaskId(),
+    deviceUuid: currentDeviceUuid(),
     kind: 'link',
     payload: { url: normalizedUrl },
     createdAt: new Date().toISOString(),
@@ -380,6 +411,7 @@ export const enqueuePendingFileUpload = async (file: File): Promise<PendingUploa
   try {
     return appendPendingTask({
     id: taskId,
+    deviceUuid: currentDeviceUuid(),
     kind: 'file',
     payload: {
       name: file.name,
@@ -415,6 +447,7 @@ export const enqueuePendingVoiceUpload = async (payload: {
   try {
     return appendPendingTask({
     id: taskId,
+    deviceUuid: currentDeviceUuid(),
     kind: 'voice',
     payload: {
       name: payload.file.name,
@@ -435,7 +468,9 @@ export const enqueuePendingVoiceUpload = async (payload: {
 };
 
 export const readPendingFileBlob = async (taskId: string): Promise<File | null> => {
-  const task = readPendingUploadsForMutation().find((item) => item.id === taskId);
+  const task = readPendingUploadsForMutation().find(
+    (item) => item.id === taskId && isCurrentDeviceTask(item),
+  );
   if (!task || (task.kind !== 'file' && task.kind !== 'voice') || !task.payload.blobKey) {
     return null;
   }
@@ -451,7 +486,9 @@ export const markPendingFileUploadAsProcessing = async (
     remoteDocId: string;
   },
 ): Promise<void> => {
-  const task = readPendingUploadsForMutation().find((item) => item.id === taskId);
+  const task = readPendingUploadsForMutation().find(
+    (item) => item.id === taskId && isCurrentDeviceTask(item),
+  );
   if (!task || task.kind !== 'file') {
     return;
   }
@@ -477,7 +514,9 @@ export const markPendingVoiceUploadAsProcessing = async (
     remoteDocId: string;
   },
 ): Promise<void> => {
-  const task = readPendingUploadsForMutation().find((item) => item.id === taskId);
+  const task = readPendingUploadsForMutation().find(
+    (item) => item.id === taskId && isCurrentDeviceTask(item),
+  );
   if (!task || task.kind !== 'voice') {
     return;
   }
@@ -500,8 +539,10 @@ export const getPendingUploadCount = (): number => readPendingUploads().length;
 
 export const removePendingUploadById = async (taskId: string): Promise<void> => {
   const queue = readPendingUploadsForMutation();
-  const task = queue.find((item) => item.id === taskId);
-  const nextQueue = queue.filter((item) => item.id !== taskId);
+  const task = queue.find((item) => item.id === taskId && isCurrentDeviceTask(item));
+  const nextQueue = queue.filter(
+    (item) => item.id !== taskId || !isCurrentDeviceTask(item),
+  );
   writePendingUploads(nextQueue);
   clearTaskIdempotencyKey(taskId);
   if ((task?.kind === 'file' || task?.kind === 'voice') && task.payload.blobKey) {

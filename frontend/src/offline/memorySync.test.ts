@@ -17,6 +17,7 @@ import {
   mapAnnotationToMemoryPayload,
   mapTermToMemoryPayload,
   pullConfirmedTermsFromServer,
+  syncConfirmedTermToServer,
   syncPendingMemoriesToServer,
 } from './memorySync';
 
@@ -238,6 +239,46 @@ test('pullConfirmedTermsFromServer 合并远端词条并同步远端撤销状态
   const all = listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID });
   assert.equal(all.find((t) => t.id === local.id)?.status, 'revoked');
   assert.ok(all.some((t) => t.left === 'KV Cache' && t.right === '键值缓存' && t.status === 'confirmed'));
+});
+
+test('409 冲突或未同步本地编辑时，pull 不覆盖本地术语文本', async () => {
+  const local = upsertConfirmedTerm({ left: 'local-term', right: '本地译法' }, DEVICE_UUID)!;
+  const conflict = await syncConfirmedTermToServer(local, {
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      createMemoryFn: async () => {
+        throw new Error('409 conflict');
+      },
+    },
+  });
+  assert.equal(conflict.conflict, true);
+  assert.equal(listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID })[0]?.hasConflict, true);
+
+  const result = await pullConfirmedTermsFromServer({
+    deviceUuid: DEVICE_UUID,
+    deps: {
+      listMemoriesFn: async () => [{
+        id: 'remote-conflict',
+        device_uuid: DEVICE_UUID,
+        memory_type: 'confirmed_term',
+        source_origin: 'user_note',
+        source_unarchived: true,
+        source_provenance: {},
+        content: '',
+        term_left: 'remote-term',
+        term_right: '远端译法',
+        status: 'confirmed',
+        allow_rag_index: false,
+        client_local_id: `term:${local.id}`,
+        updated_at: '2099-01-01T00:00:00Z',
+      }],
+    },
+  });
+
+  assert.equal(result.skippedConflicts, 1);
+  const preserved = listConfirmedTerms({ status: 'all', deviceUuid: DEVICE_UUID })[0];
+  assert.equal(preserved?.left, 'local-term');
+  assert.equal(preserved?.right, '本地译法');
 });
 
 test('P1-07/08/09 & P2-10: 批量同步保留 allowRagIndex、离线删除墓碑防复活、忽略远端 draft、数值时间比较', async () => {

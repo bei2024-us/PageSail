@@ -155,3 +155,48 @@ test('resolvePreferredAudioSource uses cached blob first and still tries remote 
     restoreNavigatorForTest(originalNavigator);
   }
 });
+
+test('cacheAudioFile aborts a stalled download after timeout', async () => {
+  installStorage();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = ((_url, init) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('timeout', 'AbortError')));
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cacheAudioFile({
+        kind: 'document',
+        ownerId: 'audio-timeout',
+        remoteUrl: 'https://example.com/timeout.wav',
+        title: 'timeout',
+        timeoutMs: 15,
+      }),
+      (error: unknown) => error instanceof Error && error.name === 'AbortError',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('cacheAudioFile follows an external cancellation signal', async () => {
+  installStorage();
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  globalThis.fetch = ((_url, init) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')));
+  })) as typeof fetch;
+  try {
+    const pending = cacheAudioFile({
+      kind: 'document',
+      ownerId: 'audio-abort',
+      remoteUrl: 'https://example.com/abort.wav',
+      title: 'abort',
+      signal: controller.signal,
+      timeoutMs: 1_000,
+    });
+    controller.abort();
+    await assert.rejects(pending, (error: unknown) => error instanceof Error && error.name === 'AbortError');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

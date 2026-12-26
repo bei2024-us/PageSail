@@ -135,3 +135,11 @@ test('splitTranslationBlockSegments handles 7999/8000/8001/17000 chars without t
     });
   }
 });
+
+test('句号位于 8000 边界时仍严格限制分段长度并保留全文', () => {
+  const raw = `${'A'.repeat(7999)}。${'B'.repeat(7999)}. ${'C'.repeat(20)}`;
+  const segments = splitTranslationBlockSegments({ id: 'boundary', markdown: raw });
+  assert.ok(segments.length >= 2);
+  assert.ok(segments.every((segment) => segment.text.length <= 8000));
+  assert.equal(segments.map((segment) => segment.text).join(''), raw);
+});

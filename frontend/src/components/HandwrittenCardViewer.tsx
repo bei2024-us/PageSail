@@ -66,6 +66,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
 
   useEffect(() => {
     imageRetryCountRef.current = 0;
+    draftSessionRef.current += 1;
   }, [document.id]);
 
   const [cards, setCards] = useState<HandwrittenCardItem[]>([]);
@@ -78,6 +79,8 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
   const [drafting, setDrafting] = useState(false);
   const [hint, setHint] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const draftSessionRef = useRef(0);
+  const draftRequestSeqRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -147,6 +150,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
   }, [loadCards]);
 
   const openCreateForm = () => {
+    draftSessionRef.current += 1;
     setForm({
       ...EMPTY_FORM,
       title: document.title || '',
@@ -156,6 +160,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
   };
 
   const openEditForm = (card: HandwrittenCardItem) => {
+    draftSessionRef.current += 1;
     setForm({
       editingId: card.id,
       title: card.title,
@@ -170,10 +175,14 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
   };
 
   const handleGenerateDraft = async (useAi: boolean) => {
+    const docIdAtStart = document.id;
+    const sessionAtStart = draftSessionRef.current;
+    const seq = ++draftRequestSeqRef.current;
     setDrafting(true);
     setFormError(null);
     try {
-      const draft = await draftHandwrittenCard(document.id, { hint, useAi });
+      const draft = await draftHandwrittenCard(docIdAtStart, { hint, useAi });
+      if (document.id !== docIdAtStart || draftSessionRef.current !== sessionAtStart || draftRequestSeqRef.current !== seq) return;
       setForm((prev) => ({
         ...prev,
         title: draft.title || prev.title || document.title || '',
@@ -185,9 +194,11 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
       }));
       setFormOpen(true);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : '提取草稿失败，请稍后重试');
+      if (document.id === docIdAtStart && draftSessionRef.current === sessionAtStart && draftRequestSeqRef.current === seq) {
+        setFormError(err instanceof Error ? err.message : '提取草稿失败，请稍后重试');
+      }
     } finally {
-      setDrafting(false);
+      if (draftRequestSeqRef.current === seq) setDrafting(false);
     }
   };
 
@@ -220,6 +231,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
       } else {
         await createHandwrittenCard(document.id, payload);
       }
+      draftSessionRef.current += 1;
       setFormOpen(false);
       setForm(EMPTY_FORM);
       await loadCards();
@@ -393,7 +405,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
               <input
                 type="text"
                 value={form.title}
-                onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                onChange={(e) => { draftSessionRef.current += 1; setForm((prev) => ({ ...prev, title: e.target.value })); }}
                 placeholder="例如：第 3 章 梯度下降草稿"
                 className="w-full rounded-lg border bg-white/80 px-2.5 py-1.5 text-xs text-gray-900 dark:bg-black/40 dark:text-gray-100"
               />
@@ -403,7 +415,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
               <input
                 type="text"
                 value={form.keywordsInput}
-                onChange={(e) => setForm((prev) => ({ ...prev, keywordsInput: e.target.value }))}
+                onChange={(e) => { draftSessionRef.current += 1; setForm((prev) => ({ ...prev, keywordsInput: e.target.value })); }}
                 placeholder="梯度下降, 学习率, 动量"
                 className="w-full rounded-lg border bg-white/80 px-2.5 py-1.5 text-xs text-gray-900 dark:bg-black/40 dark:text-gray-100"
               />
@@ -413,7 +425,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
               <textarea
                 rows={2}
                 value={form.summary}
-                onChange={(e) => setForm((prev) => ({ ...prev, summary: e.target.value }))}
+                onChange={(e) => { draftSessionRef.current += 1; setForm((prev) => ({ ...prev, summary: e.target.value })); }}
                 placeholder="这页手写笔记的核心结论或想回看的原因"
                 className="w-full rounded-lg border bg-white/80 px-2.5 py-1.5 text-xs text-gray-900 dark:bg-black/40 dark:text-gray-100"
               />

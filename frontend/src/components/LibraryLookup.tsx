@@ -83,7 +83,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
   const [folderId, setFolderId] = useState<string>(initialFolderId || 'inbox');
   const [allowCloud, setAllowCloud] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
-  const [semanticResult, setSemanticResult] = useState<ShelfSemanticSearchResult | null>(null);
+  const [semanticResult, setSemanticResult] = useState<{ result: ShelfSemanticSearchResult; key: string } | null>(null);
   const [expandedDocIds, setExpandedDocIds] = useState<Set<string>>(() => new Set());
   const [expandedBilingualKeys, setExpandedBilingualKeys] = useState<Set<string>>(() => new Set());
   const [checking, setChecking] = useState('');
@@ -108,6 +108,10 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
     () => resolveFolderScope(visible, filing, scopeMode, folderId),
     [visible, filing, scopeMode, folderId],
   );
+  const buildSearchKey = useCallback((value: string, searchMode = mode, searchTab = tab, searchScopeMode = scopeMode, searchFolderId = folderId, searchAllowCloud = allowCloud) =>
+    JSON.stringify([value.trim(), searchMode, searchTab, searchScopeMode, searchFolderId, searchAllowCloud]),
+  [allowCloud, folderId, mode, scopeMode, tab]);
+  const currentSearchKey = buildSearchKey(query);
 
   const records = useMemo(() => {
     // M2: apply folder scope strictly to the reading memories panel too.
@@ -133,9 +137,10 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
   const usingSemanticResult =
     Boolean(submittedQuery.trim()) &&
     submittedQuery.trim() === query.trim() &&
-    semanticResult !== null;
+    semanticResult !== null &&
+    semanticResult.key === currentSearchKey;
 
-  const displayedGroups = usingSemanticResult ? semanticResult.groups : instantGroups;
+  const displayedGroups = usingSemanticResult ? semanticResult.result.groups : instantGroups;
   const count = tab === '联想记录' ? 0 : displayedGroups.length;
   const showMemory = tab === '全部' || tab === '联想记录';
 
@@ -182,7 +187,13 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
           signal: controller.signal,
         });
         if (requestSeqRef.current !== seq) return;
-        setSemanticResult(result);
+        setSemanticResult({ result, key: buildSearchKey(trimmed) });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (error instanceof Error && error.name === 'AbortError') return;
+        if (requestSeqRef.current === seq) {
+          setFeedback(error instanceof Error ? error.message : '检索失败，请稍后重试。');
+        }
       } finally {
         if (requestSeqRef.current === seq) {
           setIsSearching(false);
@@ -290,9 +301,9 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
   };
 
   const channelLabel = usingSemanticResult
-    ? semanticResult.cloudQueried
+    ? semanticResult.result.cloudQueried
       ? '已查云端'
-      : semanticResult.localVectorUsed
+      : semanticResult.result.localVectorUsed
         ? '含本机向量'
         : '仅本机'
     : '仅本机';
@@ -465,9 +476,9 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
               {feedback}
             </p>
           )}
-          {usingSemanticResult && semanticResult.notice && (
+          {usingSemanticResult && semanticResult.result.notice && (
             <p role="status" className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-              {semanticResult.notice}
+              {semanticResult.result.notice}
             </p>
           )}
 

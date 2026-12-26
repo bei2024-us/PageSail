@@ -44,13 +44,13 @@ function chooseSplitPoint(text: string, start: number, maxChars: number): number
   const candidates = [
     text.lastIndexOf('\n\n', hardEnd),
     text.lastIndexOf('\n', hardEnd),
-    text.lastIndexOf('。', hardEnd),
-    text.lastIndexOf('. ', hardEnd),
+    text.lastIndexOf('。', hardEnd - 1),
+    text.lastIndexOf('. ', hardEnd - 1),
     text.lastIndexOf(' ', hardEnd),
   ];
   for (const idx of candidates) {
     if (idx >= minSoft) {
-      return text[idx] === '。' || text[idx] === '.' ? idx + 1 : idx;
+      return Math.min(hardEnd, text[idx] === '。' || text[idx] === '.' ? idx + 1 : idx);
     }
   }
   return hardEnd;
@@ -76,12 +76,8 @@ export function splitTranslationBlockSegments(
   let cursor = 0;
   let partIdx = 0;
   while (cursor < text.length) {
-    while (cursor < text.length && /\s/.test(text[cursor])) {
-      cursor += 1;
-    }
-    if (cursor >= text.length) break;
     const end = chooseSplitPoint(text, cursor, safeMax);
-    const slice = text.slice(cursor, end).trim();
+    const slice = text.slice(cursor, end);
     if (slice) {
       segments.push({
         anchor_id: `${block.id.slice(0, 112)}::part-${partIdx}`,
