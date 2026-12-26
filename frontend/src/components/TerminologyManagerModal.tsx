@@ -280,21 +280,21 @@ export function TerminologyManagerModal({
             value={newLeft}
             onChange={(e) => setNewLeft(e.target.value)}
             placeholder="左词（如 PEFT）"
-            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
           />
           <input
             type="text"
             value={newRight}
             onChange={(e) => setNewRight(e.target.value)}
             placeholder="右词（如 参数高效微调）"
-            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
           />
           <input
             type="text"
             value={newDomain}
             onChange={(e) => setNewDomain(e.target.value)}
             placeholder="领域（可选，如 ML）"
-            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -328,7 +328,7 @@ export function TerminologyManagerModal({
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
           placeholder="筛选词条…"
-          className="min-w-[140px] flex-1 rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 outline-none"
+          className="min-w-[140px] flex-1 rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
         />
         <select
           aria-label="词条状态筛选"
@@ -374,18 +374,18 @@ export function TerminologyManagerModal({
                       <input
                         value={editLeft}
                         onChange={(e) => setEditLeft(e.target.value)}
-                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 outline-none"
+                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 text-base sm:text-xs outline-none"
                       />
                       <input
                         value={editRight}
                         onChange={(e) => setEditRight(e.target.value)}
-                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 outline-none"
+                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 text-base sm:text-xs outline-none"
                       />
                       <input
                         value={editDomain}
                         onChange={(e) => setEditDomain(e.target.value)}
                         placeholder="领域"
-                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 outline-none"
+                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 text-base sm:text-xs outline-none"
                       />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">

@@ -595,16 +595,14 @@ const ReaderMarkdownImage = memo(function ReaderMarkdownImage({
   isDarkMode,
 }: ReaderMarkdownImageProps) {
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [intrinsicRatio, setIntrinsicRatio] = useState<{ src: string; value: number } | null>(null);
   const resolved = useMemo(
     () => resolveReaderImageSource(src, imageAssets, documentSourceUrl),
     [src, imageAssets, documentSourceUrl],
   );
   const previousSrcRef = useRef<string | null>(resolved.src);
   const imageDescription = alt || title || resolved.asset?.caption || '文档图片';
-  const aspectRatio = intrinsicRatio?.src === resolved.src
-    ? intrinsicRatio.value
-    : resolveReaderImageAspectRatio(width, height, resolved.asset?.bbox);
+  // Keep the reserved frame stable even when the decoded image has a different ratio.
+  const aspectRatio = resolveReaderImageAspectRatio(width, height, resolved.asset?.bbox);
   const aspectRatioStyle = `${Math.min(6, Math.max(0.45, aspectRatio))}`;
 
   useEffect(() => {
@@ -634,13 +632,7 @@ const ReaderMarkdownImage = memo(function ReaderMarkdownImage({
             decoding="async"
             draggable={false}
             referrerPolicy="no-referrer"
-            onLoad={(event) => {
-              const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (resolved.src && naturalWidth > 0 && naturalHeight > 0) {
-                setIntrinsicRatio({ src: resolved.src, value: naturalWidth / naturalHeight });
-              }
-              setLoadState('loaded');
-            }}
+            onLoad={() => setLoadState('loaded')}
             onError={() => setLoadState((current) => (current === 'error' ? current : 'error'))}
             className={cn(
               'reader-markdown-image absolute inset-0 h-full w-full object-contain',
@@ -3458,7 +3450,7 @@ export default function Reader({
       block.kind === 'paragraph' &&
       !shouldUseRichMarkdown(block.markdown, normalizedMarkdown)
     ) {
-      return <p>{content}</p>;
+      return <p className="[text-wrap:pretty]">{content}</p>;
     }
 
     return (
@@ -3471,17 +3463,17 @@ export default function Reader({
         ]}
         components={{
           h1: ({ children }) => (
-            <h2 className={cn("font-sans font-semibold tracking-tight text-[1.2em] leading-[1.4]", isDarkMode ? "text-gray-100" : "text-gray-900")}>
+            <h2 className={cn("mt-7 mb-2 [text-wrap:balance] font-sans font-semibold tracking-tight text-[1.2em] leading-[1.4]", isDarkMode ? "text-gray-100" : "text-gray-900")}>
               {children}
             </h2>
           ),
           h2: ({ children }) => (
-            <h3 className={cn("font-sans font-semibold tracking-tight text-[1.08em] leading-[1.45]", isDarkMode ? "text-gray-100" : "text-gray-900")}>
+            <h3 className={cn("mt-5 mb-1.5 [text-wrap:balance] font-sans font-semibold tracking-tight text-[1.08em] leading-[1.45]", isDarkMode ? "text-gray-100" : "text-gray-900")}>
               {children}
             </h3>
           ),
           h3: ({ children }) => (
-            <h4 className={cn("font-sans font-semibold tracking-tight text-[1em] leading-[1.55]", isDarkMode ? "text-gray-100" : "text-gray-900")}>
+            <h4 className={cn("mt-4 mb-1 [text-wrap:balance] font-sans font-semibold tracking-tight text-[1em] leading-[1.55]", isDarkMode ? "text-gray-100" : "text-gray-900")}>
               {children}
             </h4>
           ),
@@ -3543,7 +3535,7 @@ export default function Reader({
           table: ({ children }) => (
             <div
               className={cn(
-                "overflow-x-auto rounded-2xl border",
+                "reader-table-scroll overflow-x-auto rounded-2xl border",
                 isDarkMode ? "border-white/8 bg-white/4" : "border-black/6 bg-black/[0.02]",
               )}
             >
@@ -3566,12 +3558,12 @@ export default function Reader({
           tbody: ({ children }) => <tbody>{children}</tbody>,
           tr: ({ children }) => <tr className={isDarkMode ? "border-b border-white/6" : "border-b border-black/6"}>{children}</tr>,
           th: ({ children }) => (
-            <th className={cn("px-3 py-2 text-left font-medium", isDarkMode ? "text-gray-100" : "text-gray-900")}>
+            <th className={cn("min-w-[4.5rem] whitespace-nowrap px-3 py-2 text-left font-medium", isDarkMode ? "text-gray-100" : "text-gray-900")}>
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className={cn("px-3 py-2 align-top", isDarkMode ? "text-gray-300" : "text-gray-700")}>
+            <td className={cn("min-w-[5.5rem] max-w-[16rem] break-words px-3 py-2 align-top", isDarkMode ? "text-gray-300" : "text-gray-700")}>
               {children}
             </td>
           ),
@@ -4368,7 +4360,7 @@ export default function Reader({
         initial={{ y: 0 }}
         animate={{ y: 0 }}
         transition={{ duration: 0 }}
-        className={`reader-bar fixed top-0 left-0 right-0 max-w-[480px] mx-auto h-16 backdrop-blur-lg flex min-w-0 items-center justify-between gap-1 px-4 z-40 font-sans border-b transition-colors duration-700 ${isDarkMode ? 'bg-[#151518]/80 border-gray-800/50' : 'bg-[#F9F8F6]/80 border-gray-200/30'}`}
+        className={`reader-bar fixed top-0 left-0 right-0 max-w-[480px] mx-auto h-16 backdrop-blur-lg flex min-w-0 items-center justify-between gap-1 px-4 z-40 font-sans border-b transition-colors duration-200 ${isDarkMode ? 'bg-[#151518]/80 border-gray-800/50' : 'bg-[#F9F8F6]/80 border-gray-200/30'}`}
       >
         <button onClick={onBack} className={`p-2 -ml-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}>
           <ChevronLeft className={`w-6 h-6 ${isDarkMode ? 'text-gray-300' : 'text-gray-800'}`} />
@@ -4514,7 +4506,7 @@ export default function Reader({
                 <div className="space-y-3">
                   <div className="flex justify-between items-center">
                     <span className={`text-sm font-medium ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`}>字号</span>
-                    <span className={`text-xs ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>{fontSize}px</span>
+                    <span className={`text-xs tabular-nums ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>{fontSize}px</span>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className={`text-sm ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>A</span>
@@ -4630,7 +4622,7 @@ export default function Reader({
             />
           </div>
         )}
-        <h1 className={`text-[1.65em] font-bold ${webSourceUrl ? 'mb-5' : 'mb-10'} leading-[1.3] font-sans tracking-tight transition-colors duration-700 ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>
+        <h1 className={`text-[1.65em] font-bold ${webSourceUrl ? 'mb-5' : 'mb-10'} leading-[1.3] font-sans tracking-tight transition-colors duration-200 ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>
           <MathRichText text={readingTitle} inline compact />
         </h1>
 
@@ -4703,7 +4695,7 @@ export default function Reader({
                     }
                   }}
                   className={cn(
-                    'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60',
+                    'min-h-9 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-60',
                     active
                       ? isDarkMode
                         ? 'border-[#A78BFA]/50 bg-[#6B46C1]/25 text-[#DDD6FE]'
@@ -4994,7 +4986,7 @@ export default function Reader({
                   }}
                   placeholder="一句话笔记（仅保存在本机）"
                   className={cn(
-                    'h-9 min-w-0 flex-1 rounded-xl border px-3 text-xs outline-none',
+                    'h-9 min-w-0 flex-1 rounded-xl border px-3 text-base sm:text-sm outline-none',
                     isDarkMode
                       ? 'border-white/10 bg-black/20 text-gray-200 placeholder:text-gray-600'
                       : 'border-[#C7D2E2] bg-white text-gray-800 placeholder:text-gray-400',
@@ -5279,7 +5271,7 @@ export default function Reader({
                   placeholder="问当前段落：例如‘这段方法在移动端落地时的关键约束是什么？’"
                   rows={2}
                   className={cn(
-                    "w-full resize-none rounded-2xl border px-3 py-2 text-sm leading-6 outline-none transition-colors",
+                    "w-full resize-none rounded-2xl border px-3 py-2 text-base sm:text-sm leading-6 outline-none transition-colors",
                     isDarkMode
                       ? "bg-black/20 border-white/12 text-gray-100 placeholder:text-gray-500 focus:border-[#7F93C1]"
                       : "bg-white/80 border-[#C7D2E2] text-gray-900 placeholder:text-gray-400 focus:border-[#7A90BC]",

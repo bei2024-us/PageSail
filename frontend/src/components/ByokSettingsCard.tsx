@@ -46,7 +46,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
   }, []);
 
   const inputClass = cn(
-    'w-full rounded-xl border px-3 py-2 text-sm outline-none transition-colors',
+    'w-full rounded-xl border px-3 py-2 text-base sm:text-sm outline-none transition-colors',
     isDarkMode
       ? 'border-white/10 bg-[#151518] text-gray-100 placeholder:text-gray-500 focus:border-[#9F7AEA]'
       : 'border-black/10 bg-[#FAFAFA] text-gray-900 placeholder:text-gray-400 focus:border-[#6B46C1]',
