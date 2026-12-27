@@ -1,30 +1,26 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   BookOpen,
   Compass,
-  FileText,
-  Files,
   HardDrive,
   Headphones,
   Inbox,
   Info,
-  Link2,
   Moon,
-  PanelLeft,
+  PanelLeftClose,
   PanelLeftOpen,
   Pause,
   Play,
   Plus,
   Search,
-  SlidersHorizontal,
+  Settings,
   Sun,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { getArtworkPath } from '../lib/aestheticPreferences';
 import { cn } from '../lib/utils';
 import type { AppView } from '../lib/navigation';
-import { filterDocumentsByActiveCategory } from '../lib/document-category';
-import { readHiddenDocumentIds } from '../offline/hiddenDocuments';
 import { useAppStore } from '../store/useAppStore';
 
 interface AppShellProps {
@@ -37,16 +33,16 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-const CATEGORIES = [
-  { key: '全部', label: '全部文档', icon: BookOpen },
-  { key: '文本类', label: '文本笔记', icon: FileText },
-  { key: '链接类', label: '网页链接', icon: Link2 },
-  { key: '文件类', label: '文件资料', icon: Files },
-] as const;
-
 const isExploreView = (view: AppView) => view === 'tree' || view === 'archive';
 const isResourceView = (view: AppView) =>
   view === 'resources' || view === 'restore' || view === 'audio-resources';
+
+const formatTime = (s: number) => {
+  if (!Number.isFinite(s) || s < 0) return '0:00';
+  const mins = Math.floor(s / 60);
+  const secs = Math.floor(s % 60);
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+};
 
 export function AppShell({
   currentView,
@@ -60,28 +56,28 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
 
   const {
-    documents,
-    activeCategory,
-    setCategory,
+    aesthetic,
     theme,
     toggleTheme,
     audioUrl,
     isPlaying,
     togglePlay,
+    currentTime,
+    duration,
     currentAudioKind,
     currentReadingDocument,
     currentMindSyncTheme,
     pendingUploadCount,
   } = useAppStore(
     useShallow((state) => ({
-      documents: state.documents,
-      activeCategory: state.activeCategory,
-      setCategory: state.setCategory,
+      aesthetic: state.aesthetic,
       theme: state.theme,
       toggleTheme: state.toggleTheme,
       audioUrl: state.audioUrl,
       isPlaying: state.isPlaying,
       togglePlay: state.togglePlay,
+      currentTime: state.currentTime,
+      duration: state.duration,
       currentAudioKind: state.currentAudioKind,
       currentReadingDocument: state.currentReadingDocument,
       currentMindSyncTheme: state.currentMindSyncTheme,
@@ -89,115 +85,139 @@ export function AppShell({
     })),
   );
 
-  const categoryCounts = useMemo(() => {
-    const hidden = new Set(readHiddenDocumentIds());
-    const visible = documents.filter((doc) => !hidden.has(doc.id));
-    const map: Record<string, number> = {};
-    for (const cat of CATEGORIES) {
-      map[cat.key] = filterDocumentsByActiveCategory(visible, cat.key).length;
-    }
-    return map;
-  }, [documents]);
-
-  // Fullscreen distraction-free views omit navigation chrome.
-  if (currentView === 'reader' || currentView === 'player') {
+  // Only Reader enters distraction-free fullscreen; Player stays inside AppShell per prototype.
+  const isReaderImmersive = currentView === 'reader';
+  if (isReaderImmersive) {
     return <>{children}</>;
   }
 
-  const showMiniPlayer = Boolean(audioUrl);
+  const showMiniPlayer = Boolean(audioUrl) && currentView !== 'player';
   const miniTitle =
     currentAudioKind === 'mind_sync'
       ? currentMindSyncTheme || '思想织锦音频'
       : currentReadingDocument?.title || '伴读播客';
+  const miniCover = getArtworkPath(
+    aesthetic,
+    currentAudioKind === 'mind_sync' ? 'mindsyncCover' : 'audioCover',
+  );
 
-  const navItems: {
+  const desktopNav: {
     id: string;
     label: string;
-    shortLabel: string;
-    target: AppView;
-    active: boolean;
     icon: typeof BookOpen;
+    active: boolean;
+    onClick: () => void;
+    badge?: number;
   }[] = [
     {
       id: 'home',
-      label: '书架',
-      shortLabel: '书架',
-      target: 'home',
-      active: currentView === 'home',
+      label: '书架与资料库',
       icon: BookOpen,
+      active: currentView === 'home',
+      onClick: () => onNavigate('home'),
+    },
+    {
+      id: 'inbox',
+      label: '收件箱与临时阅览',
+      icon: Inbox,
+      active: false,
+      onClick: onOpenReadLater,
+      badge: pendingUploadCount > 0 ? pendingUploadCount : undefined,
     },
     {
       id: 'explore',
       label: '知识探索',
-      shortLabel: '探索',
-      target: isExploreView(currentView) ? currentView : 'tree',
-      active: isExploreView(currentView),
       icon: Compass,
+      active: isExploreView(currentView),
+      onClick: () => onNavigate(isExploreView(currentView) ? currentView : 'tree'),
+    },
+    {
+      id: 'player',
+      label: '伴读与织锦音频',
+      icon: Headphones,
+      active: currentView === 'player',
+      onClick: () => onNavigate('player'),
     },
     {
       id: 'resources',
-      label: '资源与模型',
-      shortLabel: '资源',
-      target: isResourceView(currentView) ? currentView : 'resources',
-      active: isResourceView(currentView),
+      label: '设备与资源',
       icon: HardDrive,
+      active: isResourceView(currentView),
+      onClick: () => onNavigate(isResourceView(currentView) ? currentView : 'resources'),
     },
     {
       id: 'settings',
       label: '偏好设置',
-      shortLabel: '设置',
-      target: 'settings',
+      icon: Settings,
       active: currentView === 'settings',
-      icon: SlidersHorizontal,
+      onClick: () => onNavigate('settings'),
+    },
+  ];
+
+  const mobileTabs: {
+    id: string;
+    label: string;
+    icon: typeof BookOpen;
+    active: boolean;
+    target: AppView;
+  }[] = [
+    {
+      id: 'home',
+      label: '书架',
+      icon: BookOpen,
+      active: currentView === 'home',
+      target: 'home',
+    },
+    {
+      id: 'explore',
+      label: '探索',
+      icon: Compass,
+      active: isExploreView(currentView),
+      target: isExploreView(currentView) ? currentView : 'tree',
+    },
+    {
+      id: 'player',
+      label: '音频',
+      icon: Headphones,
+      active: currentView === 'player',
+      target: 'player',
+    },
+    {
+      id: 'resources',
+      label: '管理',
+      icon: HardDrive,
+      active: isResourceView(currentView) || currentView === 'settings',
+      target: isResourceView(currentView) ? currentView : 'resources',
     },
   ];
 
   return (
-    <div
-      className="flex min-h-dvh w-full"
-      style={{ backgroundColor: 'var(--ps-bg)', color: 'var(--ps-ink)' }}
-    >
-      {/* Desktop / Tablet Landscape Collapsible Rail */}
+    <div className="min-h-dvh flex flex-col lg:flex-row bg-[var(--ps-bg)] text-[var(--ps-ink)]">
+      {/* Desktop / Landscape Tablet Unified Left Rail */}
       <aside
         aria-label="主导航"
         className={cn(
-          'hidden md:flex md:flex-col md:sticky md:top-0 md:h-dvh md:shrink-0 border-r transition-[width] duration-200 ease-out z-30',
-          collapsed ? 'w-[68px]' : 'w-[244px]',
+          'hidden lg:flex flex-col shrink-0 sticky top-0 h-dvh border-r border-[var(--ps-border)] bg-[var(--ps-bg-subtle)] transition-[width] duration-200 ease-out select-none z-30',
+          collapsed ? 'w-[72px] px-2.5 py-4' : 'w-[244px] px-3.5 py-4',
         )}
-        style={{
-          backgroundColor: 'var(--ps-surface)',
-          borderColor: 'var(--ps-border)',
-        }}
       >
-        {/* Brand Row */}
+        {/* Brand row */}
         <div
           className={cn(
-            'flex items-center h-14 border-b shrink-0',
-            collapsed ? 'justify-center px-2' : 'justify-between px-4',
+            'flex items-center mb-4',
+            collapsed ? 'justify-center' : 'justify-between px-1.5',
           )}
-          style={{ borderColor: 'var(--ps-border)' }}
         >
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="flex items-center gap-2.5 min-w-0 text-left"
-            title="返回书架首页"
+            className="flex items-center gap-2.5 rounded-lg py-1 text-left"
+            aria-label="返回页航书架首页"
           >
-            <BrandMark size={26} />
+            <BrandMark size={24} />
             {!collapsed && (
-              <span className="min-w-0">
-                <span
-                  className="font-display block text-[15px] font-semibold leading-tight tracking-tight"
-                  style={{ color: 'var(--ps-ink)' }}
-                >
-                  页航
-                </span>
-                <span
-                  className="block text-[10px] tracking-[0.16em] uppercase leading-tight"
-                  style={{ color: 'var(--ps-ink-muted)' }}
-                >
-                  PageSail
-                </span>
+              <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--ps-ink)]">
+                页航
               </span>
             )}
           </button>
@@ -205,325 +225,230 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setCollapsed(true)}
-              aria-label="收起侧边栏"
-              className="ps-btn-ghost p-1.5"
-              title="收起侧边栏"
+              aria-label="收起侧栏"
+              className="grid place-items-center w-8 h-8 rounded-lg text-[var(--ps-ink-muted)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)] transition-colors"
             >
-              <PanelLeft size={16} />
+              <PanelLeftClose className="w-4 h-4" />
             </button>
           )}
         </div>
 
-        {/* Scrollable Rail Content */}
-        <div className={cn('flex-1 overflow-y-auto py-3 space-y-4', collapsed ? 'px-2' : 'px-3')}>
-          {collapsed && (
-            <button
-              type="button"
-              onClick={() => setCollapsed(false)}
-              aria-label="展开侧边栏"
-              className="ps-btn-ghost w-full h-9"
-              title="展开侧边栏"
-            >
-              <PanelLeftOpen size={17} />
-            </button>
-          )}
+        {collapsed && (
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            aria-label="展开侧栏"
+            className="mx-auto mb-3 grid place-items-center w-9 h-9 rounded-lg text-[var(--ps-ink-muted)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)]"
+          >
+            <PanelLeftOpen className="w-4 h-4" />
+          </button>
+        )}
 
-          {/* Primary Actions: Search + Capture (secondary so main hero owns primary accent) */}
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={onOpenCapture}
-              className={cn(
-                'ps-btn-secondary w-full text-[13px]',
-                collapsed ? 'h-9 px-0' : 'h-9 px-3 justify-start',
-              )}
-              title="采集资料"
-              aria-label="采集资料"
-            >
-              <Plus size={15} />
-              {!collapsed && <span>采集资料</span>}
-              {!collapsed && pendingUploadCount > 0 && (
-                <span
-                  className="ps-tag ml-auto tabular-nums"
-                  style={{ backgroundColor: 'var(--ps-warn-soft)', color: 'var(--ps-warn)' }}
-                >
-                  {pendingUploadCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenSearch}
-              className={cn(
-                'w-full flex items-center gap-2 rounded-lg border text-[13px] transition-colors',
-                collapsed ? 'h-9 justify-center px-0' : 'h-9 px-3',
-              )}
-              style={{
-                backgroundColor: 'var(--ps-bg-subtle)',
-                borderColor: 'var(--ps-border)',
-                color: 'var(--ps-ink-muted)',
-              }}
-              title="搜索资料与联想记录"
-              aria-label="搜索资料与联想记录"
-            >
-              <Search size={14} className="shrink-0" />
-              {!collapsed && <span className="truncate">搜索资料</span>}
-            </button>
-          </div>
-
-          {/* Primary Navigation */}
-          <nav aria-label="核心视图" className="space-y-0.5">
-            {!collapsed && (
-              <p
-                className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.14em]"
-                style={{ color: 'var(--ps-ink-muted)' }}
-              >
-                工作台
-              </p>
+        {/* Primary Search & Capture */}
+        <div className="space-y-2 mb-5">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className={cn(
+              'w-full flex items-center gap-2 rounded-[var(--ps-radius-control)] border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-ink-muted)] hover:border-[var(--ps-border-strong)] hover:text-[var(--ps-ink)] transition-colors',
+              collapsed ? 'justify-center h-9' : 'h-9 px-3 text-[13px]',
             )}
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={item.active ? 'page' : undefined}
-                  onClick={() => onNavigate(item.target)}
-                  title={item.label}
-                  className={cn(
-                    'relative w-full flex items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors',
-                    collapsed ? 'h-9 justify-center px-0' : 'h-9 px-2.5',
-                  )}
-                  style={{
-                    backgroundColor: item.active ? 'var(--ps-accent-soft)' : 'transparent',
-                    color: item.active ? 'var(--ps-accent)' : 'var(--ps-ink-secondary)',
-                  }}
-                >
-                  <Icon size={16} className="shrink-0" />
-                  {!collapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              );
-            })}
-          </nav>
+            title="搜索资料与联想记录"
+            aria-label="搜索资料与联想记录"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            {!collapsed && <span className="truncate">搜索资料</span>}
+          </button>
 
-          {/* Library Category Filter */}
-          {!collapsed && (
-            <div className="space-y-0.5 pt-2 border-t" style={{ borderColor: 'var(--ps-border)' }}>
-              <p
-                className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.14em]"
-                style={{ color: 'var(--ps-ink-muted)' }}
-              >
-                资料分类
-              </p>
-              {CATEGORIES.map(({ key, label, icon: Icon }) => {
-                const active = currentView === 'home' && activeCategory === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setCategory(key);
-                      if (currentView !== 'home') onNavigate('home');
-                    }}
-                    className="w-full flex items-center gap-2.5 h-8 px-2.5 rounded-lg text-[13px] transition-colors"
-                    style={{
-                      backgroundColor: active ? 'var(--ps-surface-tint)' : 'transparent',
-                      color: active ? 'var(--ps-ink)' : 'var(--ps-ink-secondary)',
-                      fontWeight: active ? 500 : 400,
-                    }}
-                  >
-                    <Icon size={14} className="shrink-0 opacity-80" />
-                    <span className="truncate">{label}</span>
-                    <span
-                      className="ml-auto text-[11px] tabular-nums"
-                      style={{ color: 'var(--ps-ink-muted)' }}
-                    >
-                      {categoryCounts[key] ?? 0}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Quick Inbox Utility */}
-          <div className={cn('space-y-0.5 pt-2 border-t')} style={{ borderColor: 'var(--ps-border)' }}>
-            <button
-              type="button"
-              onClick={onOpenReadLater}
-              title="本机收件箱"
-              className={cn(
-                'ps-btn-ghost w-full text-[13px]',
-                collapsed ? 'h-9 px-0' : 'h-8 px-2.5 justify-start',
-              )}
-            >
-              <Inbox size={15} className="shrink-0" />
-              {!collapsed && <span className="truncate">本机收件箱</span>}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAbout}
-              title="关于页航"
-              className={cn(
-                'ps-btn-ghost w-full text-[13px]',
-                collapsed ? 'h-9 px-0' : 'h-8 px-2.5 justify-start',
-              )}
-            >
-              <Info size={15} className="shrink-0" />
-              {!collapsed && <span className="truncate">关于页航</span>}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenCapture}
+            className={cn(
+              'ps-btn-primary w-full h-9 text-[13.5px]',
+              collapsed ? 'px-0' : 'px-3',
+            )}
+            title="采集资料"
+            aria-label="采集资料"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>采集资料</span>}
+          </button>
         </div>
 
-        {/* Footer Theme Toggle */}
-        <div
-          className={cn('border-t p-2.5 shrink-0', collapsed ? 'flex justify-center' : '')}
-          style={{ borderColor: 'var(--ps-border)' }}
-        >
+        {/* Clean 6-item primary nav */}
+        <nav aria-label="核心视图" className="flex-1 space-y-1 overflow-y-auto">
+          {desktopNav.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={item.onClick}
+                aria-current={item.active ? 'page' : undefined}
+                title={collapsed ? item.label : undefined}
+                className={cn(
+                  'w-full flex items-center rounded-[10px] text-[13.5px] font-medium transition-colors',
+                  collapsed ? 'justify-center h-10 px-0' : 'gap-2.5 h-10 px-3',
+                  item.active
+                    ? 'bg-[var(--ps-surface)] text-[var(--ps-ink)] shadow-[var(--ps-shadow-sm)] border border-[var(--ps-border)]'
+                    : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)] border border-transparent',
+                )}
+              >
+                <Icon
+                  className={cn(
+                    'w-[17px] h-[17px] shrink-0',
+                    item.active ? 'text-[var(--ps-accent)]' : 'text-[var(--ps-ink-muted)]',
+                  )}
+                />
+                {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                {!collapsed && item.badge !== undefined && (
+                  <span className="ps-tag bg-[var(--ps-warn-soft)] text-[var(--ps-warn)] tabular-nums">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Footer controls */}
+        <div className="pt-3 mt-3 border-t border-[var(--ps-border)] space-y-1">
+          <button
+            type="button"
+            onClick={onOpenAbout}
+            title={collapsed ? '关于页航' : undefined}
+            className={cn(
+              'w-full flex items-center rounded-[9px] text-[13px] text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)] transition-colors',
+              collapsed ? 'justify-center h-9 px-0' : 'gap-2.5 h-9 px-3',
+            )}
+          >
+            <Info className="w-4 h-4 shrink-0 text-[var(--ps-ink-muted)]" />
+            {!collapsed && <span>关于页航</span>}
+          </button>
+
           <button
             type="button"
             onClick={toggleTheme}
-            aria-pressed={theme === 'dark'}
-            aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
             title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
             className={cn(
-              'ps-btn-ghost text-[13px]',
-              collapsed ? 'h-9 w-9 p-0' : 'h-9 w-full px-2.5 justify-between',
+              'w-full flex items-center rounded-[9px] text-[13px] text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)] transition-colors',
+              collapsed ? 'justify-center h-9 px-0' : 'justify-between h-9 px-3',
             )}
           >
-            <span className="flex items-center gap-2">
-              {theme === 'dark' ? <Moon size={15} /> : <Sun size={15} />}
+            <span className="flex items-center gap-2.5 min-w-0">
+              {theme === 'dark' ? (
+                <Moon className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
+              ) : (
+                <Sun className="w-4 h-4 shrink-0 text-[var(--ps-warm)]" />
+              )}
               {!collapsed && <span>{theme === 'dark' ? '深色模式' : '浅色模式'}</span>}
             </span>
             {!collapsed && (
-              <span
-                className="text-[11px]"
-                style={{ color: 'var(--ps-ink-muted)' }}
-              >
-                切换
-              </span>
+              <span className="text-[11.5px] text-[var(--ps-ink-muted)]">切换</span>
             )}
           </button>
         </div>
       </aside>
 
-      {/* Main Content Region */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Mobile Compact Top Header */}
-        <header
-          className="md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-4 h-13 border-b"
-          style={{
-            backgroundColor: 'var(--ps-surface)',
-            borderColor: 'var(--ps-border)',
-            paddingTop: 'env(safe-area-inset-top)',
-          }}
-        >
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Mobile / Portrait Tablet Sticky Header */}
+        <header className="lg:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between gap-2 bg-[var(--ps-surface)]/95 backdrop-blur-sm border-b border-[var(--ps-border)] pt-[env(safe-area-inset-top)]">
           <button
             type="button"
             onClick={() => onNavigate('home')}
             className="flex items-center gap-2 min-w-0"
-            aria-label="页航首页"
+            aria-label="返回页航书架首页"
           >
-            <BrandMark size={24} />
-            <span
-              className="font-display text-[15px] font-semibold tracking-tight"
-              style={{ color: 'var(--ps-ink)' }}
-            >
+            <BrandMark size={22} />
+            <span className="font-display text-[17px] font-semibold tracking-tight truncate">
               页航
             </span>
           </button>
-          <div className="flex items-center gap-1">
+
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={onOpenSearch}
               aria-label="搜索资料"
-              className="ps-btn-ghost h-9 w-9 p-0"
+              className="grid place-items-center w-9 h-9 rounded-full text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]"
             >
-              <Search size={17} />
+              <Search className="w-[18px] h-[18px]" />
             </button>
             <button
               type="button"
               onClick={onOpenReadLater}
-              aria-label="本机收件箱"
-              className="ps-btn-ghost h-9 w-9 p-0"
+              aria-label="收件箱与临时阅览"
+              className="relative grid place-items-center w-9 h-9 rounded-full text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]"
             >
-              <Inbox size={17} />
+              <Inbox className="w-[18px] h-[18px]" />
+              {pendingUploadCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--ps-warn)]" />
+              )}
             </button>
             <button
               type="button"
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
-              className="ps-btn-ghost h-9 w-9 p-0"
+              onClick={() => onNavigate('settings')}
+              aria-label="偏好设置"
+              className={cn(
+                'grid place-items-center w-9 h-9 rounded-full',
+                currentView === 'settings'
+                  ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
+                  : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]',
+              )}
             >
-              {theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
+              <Settings className="w-[18px] h-[18px]" />
             </button>
             <button
               type="button"
               onClick={onOpenCapture}
               aria-label="采集资料"
-              className="ps-btn-secondary h-8 px-2.5 text-xs ml-0.5"
+              className="ps-btn-primary h-8.5 px-3 text-[13px] ml-0.5"
             >
-              <Plus size={14} />
+              <Plus className="w-4 h-4" />
               <span>采集</span>
             </button>
           </div>
         </header>
 
-        {/* Scrollable Route Content */}
         <main
           className={cn(
-            'flex-1 min-w-0',
-            showMiniPlayer ? 'pb-32 md:pb-16' : 'pb-20 md:pb-0',
+            'flex-1 min-w-0 pb-24 lg:pb-8',
+            showMiniPlayer && 'pb-36 lg:pb-20',
           )}
         >
           {children}
         </main>
 
-        {/* Global Mini Audio Bar */}
+        {/* Active Mini Audio Bar */}
         {showMiniPlayer && (
-          <div
-            className="fixed left-0 right-0 bottom-[calc(56px+env(safe-area-inset-bottom))] md:bottom-0 md:left-auto z-30 border-t px-4 py-2.5 flex items-center gap-3 md:right-4 md:bottom-4 md:max-w-sm md:rounded-xl md:border md:shadow-md"
-            style={{
-              backgroundColor: 'var(--ps-surface-raised)',
-              borderColor: 'var(--ps-border-strong)',
-            }}
-          >
+          <div className="fixed bottom-16 lg:bottom-5 left-3 right-3 lg:left-auto lg:right-6 lg:w-[340px] z-30 flex items-center gap-3 p-2.5 rounded-[14px] bg-[var(--ps-surface-raised)] border border-[var(--ps-border)] shadow-[var(--ps-shadow-md)]">
             <button
               type="button"
               onClick={() => onNavigate('player')}
               className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-              aria-label="打开伴读播放器"
             >
-              <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                style={{ backgroundColor: 'var(--ps-accent-soft)', color: 'var(--ps-accent)' }}
-              >
-                <Headphones size={15} />
-              </span>
-              <span className="min-w-0">
-                <span
-                  className="block truncate text-[13px] font-medium"
-                  style={{ color: 'var(--ps-ink)' }}
-                >
+              <img
+                src={miniCover}
+                alt=""
+                className="w-10 h-10 rounded-lg object-cover shrink-0 ps-artwork-adaptive"
+              />
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium truncate text-[var(--ps-ink)]">
                   {miniTitle}
-                </span>
-                <span
-                  className="block text-[11px]"
-                  style={{ color: 'var(--ps-ink-muted)' }}
-                >
-                  {isPlaying ? '正在播放 · 点击打开播放器' : '已暂停 · 点击继续'}
-                </span>
-              </span>
+                </p>
+                <p className="text-[11.5px] text-[var(--ps-ink-muted)] tabular-nums">
+                  {formatTime(currentTime)} / {formatTime(duration)}
+                </p>
+              </div>
             </button>
             <button
               type="button"
               onClick={togglePlay}
               aria-label={isPlaying ? '暂停播放' : '继续播放'}
-              className="ps-btn-secondary h-8 w-8 p-0 shrink-0"
+              className="grid place-items-center w-9 h-9 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] shrink-0"
             >
-              {isPlaying ? <Pause size={14} /> : <Play size={14} className="ml-0.5" />}
+              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
             </button>
           </div>
         )}
@@ -531,28 +456,23 @@ export function AppShell({
         {/* Mobile Bottom 4-Tab Bar */}
         <nav
           aria-label="底部导航"
-          className="md:hidden fixed bottom-0 inset-x-0 z-30 grid grid-cols-4 border-t"
-          style={{
-            backgroundColor: 'var(--ps-surface)',
-            borderColor: 'var(--ps-border)',
-            paddingBottom: 'env(safe-area-inset-bottom)',
-          }}
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 flex items-stretch justify-around bg-[var(--ps-surface)] border-t border-[var(--ps-border)] pb-[env(safe-area-inset-bottom)]"
         >
-          {navItems.map((item) => {
-            const Icon = item.icon;
+          {mobileTabs.map((tab) => {
+            const Icon = tab.icon;
             return (
               <button
-                key={item.id}
+                key={tab.id}
                 type="button"
-                aria-current={item.active ? 'page' : undefined}
-                onClick={() => onNavigate(item.target)}
-                className="flex flex-col items-center justify-center gap-0.5 h-14 text-[11px] font-medium transition-colors"
-                style={{
-                  color: item.active ? 'var(--ps-accent)' : 'var(--ps-ink-muted)',
-                }}
+                onClick={() => onNavigate(tab.target)}
+                aria-current={tab.active ? 'page' : undefined}
+                className={cn(
+                  'flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-medium transition-colors',
+                  tab.active ? 'text-[var(--ps-accent)]' : 'text-[var(--ps-ink-muted)]',
+                )}
               >
-                <Icon size={18} strokeWidth={item.active ? 2.2 : 1.75} />
-                <span>{item.shortLabel}</span>
+                <Icon className="w-5 h-5" strokeWidth={tab.active ? 2.1 : 1.7} />
+                <span>{tab.label}</span>
               </button>
             );
           })}

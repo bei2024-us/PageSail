@@ -60,6 +60,9 @@ import {
   type ReaderLayoutMode,
 } from '../lib/dualPaneMapping';
 import { SkyModeWhisperCard } from '../components/SkyModeWhisperCard';
+import { ReaderTopBar } from '../components/reader/ReaderTopBar';
+import { ReaderStructureRail } from '../components/reader/ReaderStructureRail';
+import { ReaderStudyInspector, type InspectorTab } from '../components/reader/ReaderStudyInspector';
 import { ReaderQaControls, ReaderQaMetaBadges } from '../components/ReaderQaControls';
 import { loadFiling, type Filing } from '../lib/folders';
 import {
@@ -495,6 +498,23 @@ export default function Reader({
   const isDarkMode = theme === 'dark';
   const moreTools = useRef<HTMLDialogElement>(null);
   const [isTypographyOpen, setIsTypographyOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('qa');
+  const openInspector = useCallback((tab: InspectorTab) => {
+    setInspectorTab(tab);
+    setInspectorOpen(true);
+    setReaderQaOpen(tab === 'qa');
+  }, [setReaderQaOpen]);
+  const closeInspector = useCallback(() => {
+    setInspectorOpen(false);
+    setReaderQaOpen(false);
+  }, [setReaderQaOpen]);
+  useEffect(() => {
+    if (isReaderQaOpen) {
+      setInspectorOpen(true);
+      setInspectorTab('qa');
+    }
+  }, [isReaderQaOpen]);
   const insightTriggerRef = useRef<HTMLElement | null>(null);
   const [insightAnchor, setInsightAnchor] = useState<DOMRect | null>(null);
   useEffect(() => {
@@ -504,7 +524,9 @@ export default function Reader({
     return () => window.removeEventListener('resize', update);
   }, [isInsightOpen]);
 
-  const [isOutlineOpen, setIsOutlineOpen] = useState(() => classic && window.matchMedia('(min-width: 1000px) and (orientation: landscape)').matches);
+  const [isOutlineOpen, setIsOutlineOpen] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 1200,
+  );
   const [sourceJumpNotice, setSourceJumpNotice] = useState<string | null>(null);
   const sourceJumpNoticeTimerRef = useRef<number | null>(null);
   const [annotations, setAnnotations] = useState<ReaderAnnotation[]>([]);
@@ -859,12 +881,16 @@ export default function Reader({
   const columnPanel = isReaderQaOpen ? 'qa' : isOutlineOpen ? 'outline' : 'none';
   const changeLayoutMode = useCallback((mode: ReaderLayoutMode) => {
     if (mode === 'split') {
-      setIsOutlineOpen(false);
-      const container = readerColumn.current?.querySelector('.dual-pane-container');
-      if (isReaderQaOpen && container && container.clientWidth < 900) setReaderQaOpen(false);
+      if (typeof window !== 'undefined' && window.innerWidth < 1440) {
+        setIsOutlineOpen(false);
+      }
+      if (typeof window !== 'undefined' && window.innerWidth < 1280) {
+        setInspectorOpen(false);
+        setReaderQaOpen(false);
+      }
     }
     setLayoutMode(mode);
-  }, [isReaderQaOpen, setReaderQaOpen]);
+  }, [setReaderQaOpen]);
 
   // Track the line below the toolbar separately from the paragraph used for AI suggestions.
   useLayoutEffect(() => {
@@ -3455,9 +3481,19 @@ export default function Reader({
     );
   };
 
+  const effectiveLayoutMode: ReaderLayoutMode =
+    hasOriginalPdfSource(currentReadingDocument) && currentReadingDocument?.id
+      ? layoutMode
+      : 'markdown';
+  const estReadingMinutes = Math.max(
+    1,
+    Math.ceil((currentReadingDocument?.raw_content_length ?? readingSourceContent.length) / 400),
+  );
+  const wordCountDisplay = currentReadingDocument?.raw_content_length ?? readingSourceContent.length;
+
   return (
     <div
-      className="reader-page min-h-dvh transition-colors duration-200 font-serif relative"
+      className="reader-page min-h-dvh flex flex-col transition-colors duration-200 relative"
       style={{ backgroundColor: 'var(--ps-bg)', color: 'var(--ps-ink)' }}
     >
       <AnimatePresence>
@@ -3477,572 +3513,287 @@ export default function Reader({
           </motion.div>
         ) : null}
       </AnimatePresence>
-      {/* Top Nav — Single Flat Hairline-Separated Bar */}
-      <motion.header
-        initial={{ y: 0 }}
-        animate={{ y: 0 }}
-        transition={{ duration: 0 }}
-        className="reader-bar fixed top-0 left-0 right-0 z-40 flex min-w-0 items-center justify-between gap-2 px-3 sm:px-5 font-sans border-b"
-        style={{
-          backgroundColor: 'var(--ps-surface-raised)',
-          borderColor: 'var(--ps-border)',
-          color: 'var(--ps-ink)',
+
+      {/* Unified Prototype 56px Sticky Reader Top Bar */}
+      <ReaderTopBar
+        title={readingTitle}
+        onBack={onBack}
+        structureRailOpen={isOutlineOpen}
+        onToggleStructureRail={() => {
+          const next = !isOutlineOpen;
+          if (next && effectiveLayoutMode === 'split' && typeof window !== 'undefined' && window.innerWidth < 1280) {
+            setLayoutMode('markdown');
+          }
+          setIsOutlineOpen(next);
+          setIsTypographyOpen(false);
         }}
-      >
-        <button
-          onClick={onBack}
-          aria-label="返回"
-          className="ps-btn-ghost h-9 w-9 p-0 shrink-0"
-        >
-          <ChevronLeft className="w-5 h-5" />
-        </button>
-        <span
-          className="min-w-0 flex-1 truncate text-sm font-medium"
-          style={{ color: 'var(--ps-ink-secondary)' }}
-          title={readingTitle}
-        >
-          <MathRichText text={readingTitle} inline compact />
-        </span>
+        hasOutlineOrFold={Boolean(!readerReadBlockReason && (readingBlocks.length > 0 || currentReadingDocument))}
+        lowIndexable={currentReadingDocument?.indexability_level === 'caution' || currentReadingDocument?.indexability_level === 'blocked'}
+        readingMode={effectiveReadingMode}
+        lockedImmersive={effectiveOpenMode !== 'library'}
+        onChangeReadingMode={(nextMode) => {
+          setReadingModePref(nextMode);
+          saveReadingModePreference(nextMode, getOrCreateDeviceUUID());
+          if (nextMode === 'sky') {
+            setDismissedSkyKeys(new Set());
+            openInspector('clues');
+          }
+        }}
+        hasPdfDualPane={hasOriginalPdfSource(currentReadingDocument)}
+        layoutMode={effectiveLayoutMode}
+        onChangeLayoutMode={changeLayoutMode}
+        onOpenPodcast={() => void handleOpenPodcast()}
+        inspectorOpen={inspectorOpen}
+        onToggleInspector={() => {
+          if (inspectorOpen) {
+            closeInspector();
+          } else {
+            openInspector(inspectorTab);
+          }
+        }}
+      />
 
-        <div className="hidden shrink-0 items-center gap-2 lg:flex">
-          {hasOriginalPdfSource(currentReadingDocument) && (
-            <DualPaneModeToggle
-              layoutMode={layoutMode}
-              onLayoutModeChange={changeLayoutMode}
-              isDarkMode={isDarkMode}
-            />
-          )}
-          {!readerReadBlockReason && currentReadingDocument && (
-            <TextFoldToggle
-              level={textFoldLevel}
-              onChange={setTextFoldLevel}
-              isDarkMode={isDarkMode}
-            />
-          )}
-          <ReaderModeToolbar
-            mode={effectiveReadingMode}
-            lockedImmersive={effectiveOpenMode !== 'library'}
+      {/* Hidden legacy dialog ref retained safely */}
+      <dialog ref={moreTools} className="hidden" />
+
+      {/* Prototype 3-Pane Editorial Workbench */}
+      <div className="flex-1 flex min-w-0">
+        {/* Left Pane: Collapsible Structure Rail (L1/L2/L3 + Outline) */}
+        <ReaderStructureRail
+          open={isOutlineOpen}
+          onClose={() => setIsOutlineOpen(false)}
+          showFoldToggle={Boolean(!readerReadBlockReason && currentReadingDocument)}
+          textFoldLevel={textFoldLevel}
+          onChangeFoldLevel={setTextFoldLevel}
+          outlineContent={
+            readingBlocks.length > 0 ? (
+              <ReaderOutlineContents
+                key={renderDocumentKey}
+                items={outlineItems}
+                onJump={(id) => {
+                  jumpToOutlineParagraph(id);
+                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                    setIsOutlineOpen(false);
+                  }
+                }}
+                activeId={readingBlocks[outlineIndex]?.id ?? null}
+                blocks={readingBlocks}
+                currentIndex={outlineIndex}
+              />
+            ) : (
+              <p className="text-[12px] text-[var(--ps-ink-muted)]">暂无目录结构</p>
+            )
+          }
+          wordCount={wordCountDisplay}
+          estMinutes={estReadingMinutes}
+        />
+
+        {/* Center Pane: Pure Reading Paper or Dual-Pane PDF */}
+        <div ref={readerColumn} className="reader-column flex-1 min-w-0" data-panel="none">
+          <DualPaneReaderShell
+            docId={currentReadingDocument?.id || ''}
+            fileName={currentReadingDocument?.source_file_name || undefined}
+            layoutMode={effectiveLayoutMode}
+            onLayoutModeChange={changeLayoutMode}
+            targetPage={resolvePageNumberForParagraph(
+              activeParagraphText || '',
+              currentReadingDocument?.structured_blocks_meta,
+            )}
             isDarkMode={isDarkMode}
-            onChange={(nextMode) => {
-              setReadingModePref(nextMode);
-              saveReadingModePreference(nextMode, getOrCreateDeviceUUID());
-              if (nextMode === 'sky') {
-                setDismissedSkyKeys(new Set());
-              }
-            }}
-          />
-        </div>
-        <div className="relative flex shrink-0 items-center gap-1 pl-2 border-l" style={{ borderColor: 'var(--ps-border)' }}>
-          <button
-            type="button"
-            aria-label="AI 问答"
-            aria-expanded={isReaderQaOpen}
-            data-reader-tool
-            className="ps-btn-ghost h-8 px-2.5 text-xs font-medium shrink-0"
-            style={
-              isReaderQaOpen
-                ? { backgroundColor: 'var(--ps-accent-soft)', color: 'var(--ps-accent)' }
-                : undefined
-            }
-            onClick={() => {
-              setIsTypographyOpen(false);
-              setIsOutlineOpen(false);
-              setReaderQaOpen(!isReaderQaOpen);
-            }}
           >
-            <MessageCircle size={15} />
-            <span className="hidden sm:inline">问答</span>
-          </button>
-          {readingBlocks.length > 0 && (
-            <button
-              onClick={() => {
-                if (isReaderQaOpen) setReaderQaOpen(false);
-                const opening = isReaderQaOpen || !isOutlineOpen;
-                if (opening && layoutMode === 'split' && typeof window !== 'undefined' && window.innerWidth < 1280) {
-                  setLayoutMode('markdown');
-                }
-                setIsOutlineOpen(opening);
-                setIsTypographyOpen(false);
-              }}
-              aria-expanded={isOutlineOpen && !isReaderQaOpen}
-              data-reader-tool
-              aria-label="文章目录"
-              className="ps-btn-ghost h-8 w-8 p-0 shrink-0"
+            <main
+              className={`min-w-0 px-5 sm:px-8 lg:px-12 py-8 lg:py-12 ${effectiveLayoutMode === 'split' ? 'max-w-none' : resolveReadingWidthClass(readingPreferences.readingWidth)} mx-auto`}
+              style={{ fontSize: `${fontSize}px` }}
+              onPointerUp={handleReaderTextSelection}
             >
-              <List className="w-4 h-4" />
-            </button>
-          )}
-          <button
-            aria-label="阅读排版"
-            aria-expanded={isTypographyOpen}
-            data-reader-tool
-            onClick={() => {
-              setIsTypographyOpen(!isTypographyOpen);
-              setIsOutlineOpen(false);
-            }}
-            className="ps-btn-ghost h-8 w-8 p-0 shrink-0"
-          >
-            <Type className="w-4 h-4" />
-          </button>
-          <button
-            aria-label="听文章"
-            title="伴读播客"
-            onClick={() => void handleOpenPodcast()}
-            className="ps-btn-ghost h-8 w-8 p-0 shrink-0"
-          >
-            <Headphones className="w-4 h-4" />
-          </button>
-          <button
-            aria-label="更多阅读工具"
-            className="ps-btn-ghost h-8 w-8 p-0 shrink-0 lg:hidden"
-            onClick={() => moreTools.current?.showModal()}
-          >
-            <ReaderMore size={17} />
-          </button>
-          <dialog
-            ref={moreTools}
-            aria-label="阅读工具"
-            onClick={e => { if (e.target === e.currentTarget) moreTools.current?.close(); }}
-            className="ps-dialog m-auto w-[min(90vw,340px)] rounded-2xl border p-0 shadow-xl"
-            style={{
-              backgroundColor: 'var(--ps-surface-raised)',
-              borderColor: 'var(--ps-border-strong)',
-              color: 'var(--ps-ink)',
-            }}
-          >
-            <div className="space-y-2 p-4 text-sm">
-              <div className="flex items-center justify-between pb-1 border-b" style={{ borderColor: 'var(--ps-border)' }}>
-                <b className="font-display">阅读工具</b>
-                <button aria-label="关闭阅读工具" onClick={() => moreTools.current?.close()} className="ps-btn-ghost h-8 w-8 p-0">
-                  <X size={16} />
-                </button>
-              </div>
-              <button
-                className="ps-btn-ghost flex w-full justify-start gap-3 px-3 py-2.5 text-sm"
-                onClick={() => {
-                  moreTools.current?.close();
-                  setIsOutlineOpen(false);
-                  setIsTypographyOpen(false);
-                  setReaderQaOpen(true);
-                }}
-              >
-                <MessageCircle size={16} />AI 问答
-              </button>
-              <button
-                className="ps-btn-ghost flex w-full justify-start gap-3 px-3 py-2.5 text-sm"
-                onClick={() => {
-                  moreTools.current?.close();
-                  void handleOpenPodcast();
-                }}
-              >
-                <Headphones size={16} />伴读播客
-              </button>
-            </div>
-          </dialog>
-
-          {/* Outline Popover */}
-          <AnimatePresence>
-            {isOutlineOpen && !isReaderQaOpen && readingBlocks.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -10 }}
-                transition={{ duration: 0.18 }}
-                className="reader-outline ps-card-elevated absolute top-12 right-0 w-72 max-h-[65vh] overflow-y-auto p-3"
-                style={{
-                  backgroundColor: 'var(--ps-surface-raised)',
-                  borderColor: 'var(--ps-border)',
-                  color: 'var(--ps-ink)',
-                }}
-              >
-                <ReaderOutlineContents key={renderDocumentKey} items={outlineItems} onJump={jumpToOutlineParagraph}
-                  activeId={readingBlocks[outlineIndex]?.id ?? null} blocks={readingBlocks} currentIndex={outlineIndex} />
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Typography Popover */}
-          <AnimatePresence>
-            {isTypographyOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: 8, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.97 }}
-                className="ps-card-elevated absolute top-12 right-0 w-68 p-4 space-y-5"
-                style={{
-                  backgroundColor: 'var(--ps-surface-raised)',
-                  borderColor: 'var(--ps-border-strong)',
-                  color: 'var(--ps-ink)',
-                }}
-              >
-                {/* Theme Toggle */}
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium" style={{ color: 'var(--ps-ink-secondary)' }}>外观</span>
-                  <button
-                    type="button"
-                    onClick={toggleTheme}
-                    className="ps-btn-secondary h-7 px-2.5 text-xs"
-                  >
-                    {isDarkMode ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-                    <span>{isDarkMode ? '深色' : '浅色'}</span>
-                  </button>
-                </div>
-
-                {/* Font Size Slider */}
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-medium" style={{ color: 'var(--ps-ink-secondary)' }}>字号</span>
-                    <span className="text-xs tabular-nums" style={{ color: 'var(--ps-ink-muted)' }}>{fontSize}px</span>
+              <div className={effectiveLayoutMode === 'split' ? 'space-y-6' : 'ps-reader-measure space-y-6'}>
+                {/* Mobile TextFold & Dual-Pane quick row */}
+                {!readerReadBlockReason && (
+                  <div className="flex md:hidden flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--ps-border)] font-sans">
+                    {currentReadingDocument && (
+                      <TextFoldToggle
+                        level={textFoldLevel}
+                        onChange={setTextFoldLevel}
+                        isDarkMode={isDarkMode}
+                      />
+                    )}
+                    {hasOriginalPdfSource(currentReadingDocument) && (
+                      <DualPaneModeToggle
+                        layoutMode={layoutMode}
+                        onLayoutModeChange={changeLayoutMode}
+                        isDarkMode={isDarkMode}
+                      />
+                    )}
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs" style={{ color: 'var(--ps-ink-muted)' }}>A</span>
-                    <input
-                      type="range"
-                      min={FONT_SIZE_MIN}
-                      max={FONT_SIZE_MAX}
-                      value={fontSize}
-                      onChange={(e) => setFontSize(Number(e.target.value))}
-                      className="flex-1 h-1.5 rounded-lg appearance-none cursor-pointer accent-[var(--ps-accent)]"
-                      style={{ backgroundColor: 'var(--ps-border-strong)' }}
+                )}
+
+                {/* Pure Prototype Editorial Document Header (no stacked toolbar noise!) */}
+                <header className="space-y-3 pb-6 border-b border-[var(--ps-border)]">
+                  <h1 className="font-display text-[26px] sm:text-[32px] font-semibold leading-[1.24] tracking-[-0.02em] text-[var(--ps-ink)]">
+                    <MathRichText text={readingTitle} inline compact />
+                  </h1>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] font-sans text-[var(--ps-ink-muted)] tabular-nums">
+                    <span>{currentReadingDocument?.document_type === 'voice_note' ? '语音速记' : webSourceUrl ? '网页链接' : hasOriginalPdfSource(currentReadingDocument) ? 'PDF 文档' : '个人笔记'}</span>
+                    <span>·</span>
+                    <span>{(currentReadingDocument?.document_purpose || 'study') === 'study' ? '学习主材料' : '参考记录'}</span>
+                    <span>·</span>
+                    <span>约 {wordCountDisplay} 字 · {estReadingMinutes} 分钟</span>
+                    {translationViewMode !== 'original' && (
+                      <>
+                        <span>·</span>
+                        <button
+                          type="button"
+                          onClick={() => openInspector('tools')}
+                          className="font-medium text-[var(--ps-accent)] hover:underline"
+                        >
+                          {translationViewMode === 'bilingual' ? '双语视图中' : '译文视图中'} · 切换
+                        </button>
+                      </>
+                    )}
+                    {bookmarkUrl && (
+                      <>
+                        <span>·</span>
+                        <a
+                          href={bookmarkUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-[var(--ps-accent)] underline underline-offset-4"
+                        >
+                          打开原链接 ↗
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </header>
+
+                {degradedNotice ? (
+                  <DegradedNoticeCard notice={degradedNotice} sourceUrl={webSourceUrl} isDarkMode={isDarkMode} />
+                ) : null}
+
+                {webSourceUrl ? (
+                  <>
+                    <WebSourceCard
+                      sourceUrl={webSourceUrl}
+                      parseStatus={degradedNotice ? 'degraded' : currentReadingDocument?.parse_status}
+                      isDarkMode={isDarkMode}
                     />
-                    <span className="text-base" style={{ color: 'var(--ps-ink-muted)' }}>A</span>
-                  </div>
-                </div>
+                    <WebImportFeedback
+                      selected={webImportFeedback}
+                      onFeedback={handleRecordWebImportFeedback}
+                      isDarkMode={isDarkMode}
+                    />
+                  </>
+                ) : null}
 
-                {/* Line Height */}
-                <div className="space-y-2">
-                  <span className="text-xs font-medium" style={{ color: 'var(--ps-ink-secondary)' }}>行距</span>
-                  <div
-                    className="grid grid-cols-3 gap-0.5 rounded-lg border p-0.5"
-                    style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-bg-subtle)' }}
-                  >
-                    {LINE_HEIGHT_OPTIONS.map((option, index) => {
-                      const active = readingPreferences.lineHeight === option;
-                      return (
-                        <button
-                          key={option}
-                          onClick={() => updateReadingPreferences({ lineHeight: option })}
-                          className="rounded-[6px] py-1.5 text-xs font-medium transition-colors"
-                          style={
-                            active
-                              ? { backgroundColor: 'var(--ps-accent-soft)', color: 'var(--ps-accent)' }
-                              : { color: 'var(--ps-ink-muted)' }
-                          }
-                        >
-                          {['紧凑', '标准', '宽松'][index]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                {currentReadingDocument?.document_type === 'voice_note' && parsedVoiceNote?.audioUrl ? (
+                  <VoiceNoteCard
+                    title={readingTitle}
+                    audioUrl={parsedVoiceNote.audioUrl}
+                    durationSec={parsedVoiceNote.durationSec}
+                    note={parsedVoiceNote.note}
+                    isDarkMode={isDarkMode}
+                    preload={effectiveReadingMode === 'immersive' || effectiveOpenMode !== 'library' ? 'none' : 'metadata'}
+                  />
+                ) : null}
 
-                {/* Paragraph Spacing */}
-                <div className="space-y-2">
-                  <span className="text-xs font-medium" style={{ color: 'var(--ps-ink-secondary)' }}>段落密度</span>
-                  <div
-                    className="grid grid-cols-3 gap-0.5 rounded-lg border p-0.5"
-                    style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-bg-subtle)' }}
-                  >
-                    {(['compact', 'standard', 'relaxed'] as ParagraphSpacing[]).map((option, index) => {
-                      const active = readingPreferences.paragraphSpacing === option;
-                      return (
-                        <button
-                          key={option}
-                          onClick={() => updateReadingPreferences({ paragraphSpacing: option })}
-                          className="rounded-[6px] py-1.5 text-xs font-medium transition-colors"
-                          style={
-                            active
-                              ? { backgroundColor: 'var(--ps-accent-soft)', color: 'var(--ps-accent)' }
-                              : { color: 'var(--ps-ink-muted)' }
-                          }
-                        >
-                          {['紧凑', '标准', '宽松'][index]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </motion.header>
-
-      {/* Content */}
-      <div ref={readerColumn} className="reader-column" data-panel={columnPanel}>
-      <DualPaneReaderShell
-        docId={currentReadingDocument?.id || ''}
-        fileName={currentReadingDocument?.source_file_name || undefined}
-        layoutMode={hasOriginalPdfSource(currentReadingDocument) && currentReadingDocument?.id ? layoutMode : 'markdown'}
-        onLayoutModeChange={changeLayoutMode}
-        targetPage={resolvePageNumberForParagraph(
-          activeParagraphText || '',
-          currentReadingDocument?.structured_blocks_meta,
-        )}
-        isDarkMode={isDarkMode}
-      >
-      <main
-        className={`min-w-0 pt-24 pb-32 px-6 ${resolveReadingWidthClass(readingPreferences.readingWidth)} mx-auto`}
-        style={{ fontSize: `${fontSize}px` }}
-        onPointerUp={handleReaderTextSelection}
-      >
-        {!readerReadBlockReason && (
-          <div className="flex flex-wrap items-center gap-2 pb-4 font-sans lg:hidden">
-            {hasOriginalPdfSource(currentReadingDocument) && (
-              <DualPaneModeToggle
-                layoutMode={layoutMode}
-                onLayoutModeChange={changeLayoutMode}
-                isDarkMode={isDarkMode}
-              />
-            )}
-            {currentReadingDocument && (
-              <TextFoldToggle
-                level={textFoldLevel}
-                onChange={setTextFoldLevel}
-                isDarkMode={isDarkMode}
-              />
-            )}
-            <ReaderModeToolbar
-              mode={effectiveReadingMode}
-              lockedImmersive={effectiveOpenMode !== 'library'}
-              isDarkMode={isDarkMode}
-              onChange={(nextMode) => {
-                setReadingModePref(nextMode);
-                saveReadingModePreference(nextMode, getOrCreateDeviceUUID());
-                if (nextMode === 'sky') setDismissedSkyKeys(new Set());
-              }}
-            />
-          </div>
-        )}
-        <h1 className={`text-[1.65em] font-bold ${webSourceUrl ? 'mb-5' : 'mb-10'} leading-[1.3] font-sans tracking-tight transition-colors duration-200 ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>
-          <MathRichText text={readingTitle} inline compact />
-        </h1>
-
-        {bookmarkUrl && (
-          <a href={bookmarkUrl} target="_blank" rel="noopener noreferrer"
-            className="inline-block text-sm font-medium underline underline-offset-4">
-            打开文中链接 · {new URL(bookmarkUrl).hostname} ↗
-          </a>
-        )}
-        {currentReadingDocumentId && !degradedNotice && readingSourceContent && readingBlocks.length > 0 && (
-          <ReaderIdeas key={currentReadingDocumentId} id={currentReadingDocumentId}>
-          <Exploration nearby={nearby} onConnect={(question, hit) => saveConnection(readingBlocks[0].id, question, hit)}
-            key={currentReadingDocumentId} docId={currentReadingDocumentId}
-            context={readingSourceContent}
-            onSave={(idea,intent) => saveIdea(readingBlocks[0].id, intent, idea)} />
-          </ReaderIdeas>
-        )}
-        {degradedNotice ? (
-          <DegradedNoticeCard notice={degradedNotice} sourceUrl={webSourceUrl} isDarkMode={isDarkMode} />
-        ) : null}
-
-        {webSourceUrl ? (
-          <>
-            <WebSourceCard
-              sourceUrl={webSourceUrl}
-              parseStatus={degradedNotice ? 'degraded' : currentReadingDocument?.parse_status}
-              isDarkMode={isDarkMode}
-            />
-            <WebImportFeedback
-              selected={webImportFeedback}
-              onFeedback={handleRecordWebImportFeedback}
-              isDarkMode={isDarkMode}
-            />
-          </>
-        ) : null}
-
-        {currentReadingDocument?.document_type === 'voice_note' && parsedVoiceNote?.audioUrl ? (
-          <VoiceNoteCard
-            title={readingTitle}
-            audioUrl={parsedVoiceNote.audioUrl}
-            durationSec={parsedVoiceNote.durationSec}
-            note={parsedVoiceNote.note}
-            isDarkMode={isDarkMode}
-            preload={effectiveReadingMode === 'immersive' || effectiveOpenMode !== 'library' ? 'none' : 'metadata'}
-          />
-        ) : null}
-
-        {currentReadingDocument && !degradedNotice ? (
-          <div className="mb-3 flex flex-wrap items-center gap-2 font-sans text-xs">
-            <span className="opacity-60">资料用途：</span>
-            {(['study', 'record'] as const).map((purpose) => {
-              const active = (currentReadingDocument.document_purpose || 'study') === purpose;
-              return (
-                <button
-                  key={purpose}
-                  type="button"
-                  disabled={purposeSaving}
-                  aria-pressed={active}
-                  onClick={async () => {
-                    if (active) return;
-                    setPurposeSaving(true);
-                    try {
-                      await updateDocumentPurpose(currentReadingDocument.id, purpose);
+                {currentReadingDocument && !degradedNotice ? (
+                  <IndexabilityGateBanner
+                    document={currentReadingDocument}
+                    openMode="library"
+                    isDarkMode={isDarkMode}
+                    onOverrideSuccess={(next) => {
                       setCurrentReadingDocument({
                         ...currentReadingDocument,
-                        document_purpose: purpose,
+                        indexability_level: next.indexability_level as 'recommended' | 'caution' | 'blocked',
+                        indexability_override: next.indexability_override,
+                        rag_status: next.rag_status,
                       });
-                    } finally {
-                      setPurposeSaving(false);
-                    }
-                  }}
-                  className="ps-tag border transition-colors disabled:opacity-60"
-                  style={
-                    active
-                      ? {
-                          borderColor: 'var(--ps-accent)',
-                          backgroundColor: 'var(--ps-accent-soft)',
-                          color: 'var(--ps-accent)',
+                    }}
+                  />
+                ) : null}
+
+                {currentReadingDocument && isImageOrHandwrittenDocument(currentReadingDocument) ? (
+                  <HandwrittenCardViewer
+                    document={currentReadingDocument}
+                    isDarkMode={isDarkMode}
+                    allowRemoteFetch={!isPassiveCloudBlocked() && effectiveOpenMode === 'library'}
+                  />
+                ) : null}
+
+                {readerReadBlockReason ? (
+                  <section
+                    className={cn(
+                      'mb-8 rounded-[16px] border px-5 py-5 font-sans',
+                      isDarkMode ? 'border-amber-300/20 bg-amber-500/10 text-amber-100' : 'border-amber-200 bg-amber-50 text-amber-900',
+                    )}
+                  >
+                    <div className="flex items-start gap-3">
+                      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+                      <div>
+                        <h2 className="text-base font-semibold">暂不可阅读</h2>
+                        <p className="mt-2 text-sm leading-6 opacity-85">{readerReadBlockReason}</p>
+                      </div>
+                    </div>
+                  </section>
+                ) : null}
+
+                {currentReadingDocument?.document_type === 'voice_note' && parsedVoiceNote?.aiSummary ? (
+                  <section className="ps-card px-5 py-4 bg-[var(--ps-surface)]">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--ps-accent)]">
+                      <Compass className="h-3.5 w-3.5" />
+                      AI 总结
+                    </div>
+                    <button
+                      onClick={() => setIsVoiceSummaryExpanded((prev) => !prev)}
+                      className="mt-2.5 w-full text-left"
+                    >
+                      <p className={cn('text-[15px] leading-7 transition-all text-[var(--ps-ink-secondary)]', !isVoiceSummaryExpanded && 'line-clamp-3')}>
+                        {parsedVoiceNote.aiSummary}
+                      </p>
+                      <span className="mt-2 inline-flex text-xs font-medium text-[var(--ps-accent)]">
+                        {isVoiceSummaryExpanded ? '收起总结' : '展开查看全文'}
+                      </span>
+                    </button>
+                  </section>
+                ) : null}
+
+                {currentReadingDocument?.document_type === 'voice_note' && !readerReadBlockReason ? (
+                  <div className="flex items-center gap-2 font-sans text-[var(--ps-accent)]">
+                    <FileText className="h-4 w-4" />
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">ASR 转写</span>
+                  </div>
+                ) : null}
+
+                {!readerReadBlockReason && textFoldLevel !== 'l3_full' && currentReadingDocument ? (
+                  <TextFoldView
+                    docId={currentReadingDocument.id}
+                    title={readingTitle}
+                    level={textFoldLevel}
+                    blocks={readingBlocks}
+                    documentPurpose={currentReadingDocument.document_purpose}
+                    isDarkMode={isDarkMode}
+                    allowRemoteFetch={!isPassiveCloudBlocked() && effectiveOpenMode === 'library'}
+                    onJumpToAnchor={(anchorId) => {
+                      setTextFoldLevel('l3_full');
+                      if (!anchorId) return;
+                      const targetIndex = resolveParagraphRenderIndex(anchorId);
+                      if (targetIndex >= 0) {
+                        ensureReaderBlockIndexRendered(targetIndex);
+                      }
+                      window.requestAnimationFrame(() => {
+                        if (!scrollReaderParagraphNodeIntoView(anchorId, 'center')) {
+                          window.requestAnimationFrame(() => {
+                            scrollReaderParagraphNodeIntoView(anchorId, 'center');
+                          });
                         }
-                      : {
-                          borderColor: 'var(--ps-border-strong)',
-                          backgroundColor: 'transparent',
-                          color: 'var(--ps-ink-secondary)',
-                        }
-                  }
-                >
-                  {purpose === 'study' ? '学习主材料' : '参考记录'}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-
-        {currentReadingDocument && !degradedNotice ? (
-          <IndexabilityGateBanner
-            document={currentReadingDocument}
-            openMode="library"
-            isDarkMode={isDarkMode}
-            onOverrideSuccess={(next) => {
-              setCurrentReadingDocument({
-                ...currentReadingDocument,
-                indexability_level: next.indexability_level as 'recommended' | 'caution' | 'blocked',
-                indexability_override: next.indexability_override,
-                rag_status: next.rag_status,
-              });
-            }}
-          />
-        ) : null}
-
-        {currentReadingDocument && isImageOrHandwrittenDocument(currentReadingDocument) ? (
-          <HandwrittenCardViewer
-            document={currentReadingDocument}
-            isDarkMode={isDarkMode}
-            allowRemoteFetch={!isPassiveCloudBlocked() && effectiveOpenMode === 'library'}
-          />
-        ) : null}
-
-        {readerReadBlockReason ? (
-          <section
-            className={cn(
-              'mb-8 rounded-[28px] border px-5 py-5 font-sans shadow-[0_18px_48px_rgba(0,0,0,0.10)] backdrop-blur-2xl',
-              isDarkMode ? 'border-amber-300/20 bg-amber-500/10 text-amber-100' : 'border-amber-200 bg-amber-50 text-amber-900',
-            )}
-          >
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
-              <div>
-                <h2 className="text-base font-semibold">暂不可阅读</h2>
-                <p className="mt-2 text-sm leading-6 opacity-85">{readerReadBlockReason}</p>
-              </div>
-            </div>
-          </section>
-        ) : null}
-
-        {currentReadingDocument?.document_type === 'voice_note' && parsedVoiceNote?.aiSummary ? (
-          <section className="ps-card mb-8 px-5 py-4" style={{ backgroundColor: 'var(--ps-surface)' }}>
-            <div
-              className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em]"
-              style={{ color: 'var(--ps-accent)' }}
-            >
-              <Compass className="h-3.5 w-3.5" />
-              AI 总结
-            </div>
-            <button
-              onClick={() => setIsVoiceSummaryExpanded((prev) => !prev)}
-              className="mt-2.5 w-full text-left"
-            >
-              <p
-                className={cn('text-[15px] leading-7 transition-all', !isVoiceSummaryExpanded && 'line-clamp-3')}
-                style={{ color: 'var(--ps-ink-secondary)' }}
-              >
-                {parsedVoiceNote.aiSummary}
-              </p>
-              <span className="mt-2 inline-flex text-xs font-medium" style={{ color: 'var(--ps-accent)' }}>
-                {isVoiceSummaryExpanded ? '收起总结' : '展开查看全文'}
-              </span>
-            </button>
-          </section>
-        ) : null}
-
-        {currentReadingDocument?.document_type === 'voice_note' && !readerReadBlockReason ? (
-          <div className="mb-6 flex items-center gap-2 font-sans" style={{ color: 'var(--ps-accent)' }}>
-            <FileText className="h-4 w-4" />
-            <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">ASR 转写</span>
-          </div>
-        ) : null}
-
-        {!readerReadBlockReason && textFoldLevel === 'l3_full' && currentReadingDocument && effectiveOpenMode === 'library' && readingBlocks.length > 0 ? (
-          <ReaderTranslationBar
-            viewMode={translationViewMode}
-            targetLang={translationTargetLang}
-            status={translationStatus}
-            translatedCount={translationProgress.translatedCount}
-            totalTranslatable={translationProgress.totalTranslatable}
-            error={translationError}
-            isDarkMode={isDarkMode}
-            onViewModeChange={(nextMode) => {
-              setTranslationError(null);
-              if (nextMode !== 'original' && translationStatus === 'paused') {
-                setTranslationStatus('idle');
-              }
-              setTranslationViewMode(nextMode);
-            }}
-            onTargetLangChange={(nextLang) => {
-              setTranslationError(null);
-              setTranslationStatus('idle');
-              setTranslationTargetLang(nextLang);
-            }}
-            onTogglePause={handleToggleTranslationPause}
-            onRetry={() => {
-              setTranslationError(null);
-              setTranslationStatus('idle');
-              setTranslationRetryNonce((n) => n + 1);
-            }}
-            onClearTranslations={handleClearCurrentTranslations}
-          />
-        ) : null}
-
-        {!readerReadBlockReason && textFoldLevel !== 'l3_full' && currentReadingDocument ? (
-          <TextFoldView
-            docId={currentReadingDocument.id}
-            title={readingTitle}
-            level={textFoldLevel}
-            blocks={readingBlocks}
-            documentPurpose={currentReadingDocument.document_purpose}
-            isDarkMode={isDarkMode}
-            allowRemoteFetch={!isPassiveCloudBlocked() && effectiveOpenMode === 'library'}
-            onJumpToAnchor={(anchorId) => {
-              setTextFoldLevel('l3_full');
-              if (!anchorId) return;
-              // P2-07: ensure progressively rendered long documents expand to the target block first.
-              const targetIndex = resolveParagraphRenderIndex(anchorId);
-              if (targetIndex >= 0) {
-                ensureReaderBlockIndexRendered(targetIndex);
-              }
-              window.requestAnimationFrame(() => {
-                if (!scrollReaderParagraphNodeIntoView(anchorId, 'center')) {
-                  window.requestAnimationFrame(() => {
-                    scrollReaderParagraphNodeIntoView(anchorId, 'center');
-                  });
-                }
-              });
-            }}
-          />
-        ) : !readerReadBlockReason ? <div
-          className={`${resolveParagraphSpacingClass(readingPreferences.paragraphSpacing)} tracking-[0.02em] transition-colors duration-700 ${isDarkMode ? 'text-[#D0D0D0]' : 'text-[#2C2C2C]'}`}
-          style={{ lineHeight: readingPreferences.lineHeight }}
-        >
+                      });
+                    }}
+                  />
+                ) : !readerReadBlockReason ? (
+                  <div
+                    className={`ps-reader-body ${resolveParagraphSpacingClass(readingPreferences.paragraphSpacing)} tracking-[0.015em] transition-colors duration-200 text-[var(--ps-ink)]`}
+                    style={{ lineHeight: readingPreferences.lineHeight }}
+                  >
           {renderedReadingBlocks.map((block, blockIndex) => {
             const isWormholeHit = wormholeParagraphId === block.id;
             const shouldShowRagVisibility = activeParagraphId === block.id;
@@ -4094,9 +3845,298 @@ export default function Reader({
               正在继续载入正文 {Math.min(renderedBlockLimit, readingBlocks.length)} / {readingBlocks.length}
             </div>
           ) : null}
-        </div> : null}
-      </main>
+          </div>
+        ) : null}
+              </div>
+        </main>
       </DualPaneReaderShell>
+      </div>
+
+      {/* Right Pane: Unified Prototype Study Inspector (思跃联想 / AI 问答 / 译文与工具) */}
+      <ReaderStudyInspector
+        open={inspectorOpen}
+        onClose={closeInspector}
+        activeTab={inspectorTab}
+        onTabChange={(tab) => {
+          setInspectorTab(tab);
+          setReaderQaOpen(tab === 'qa');
+        }}
+        readingMode={effectiveReadingMode}
+        lockedImmersive={effectiveOpenMode !== 'library'}
+        onChangeReadingMode={(nextMode) => {
+          setReadingModePref(nextMode);
+          saveReadingModePreference(nextMode, getOrCreateDeviceUUID());
+          if (nextMode === 'sky') {
+            setDismissedSkyKeys(new Set());
+          }
+        }}
+        cluesContent={(() => {
+          const crossHits = selectSkyWhisperHits(ragHits, dismissedSkyKeys, 6, currentReadingDocument?.id);
+          if (crossHits.length === 0) {
+            return (
+              <div className="rounded-[12px] border border-[var(--ps-border)] bg-[var(--ps-bg-subtle)]/50 p-4 text-[12.5px] text-[var(--ps-ink-muted)] leading-relaxed">
+                {effectiveReadingMode === 'sky'
+                  ? '暂无跨文档关联线索。滚动阅读或切换到其他段落后将按需检索个人库。'
+                  : '当前处于沉浸模式，开启思跃模式后可按需联想其他资料中的相关段落。'}
+              </div>
+            );
+          }
+          return (
+            <div className="space-y-3">
+              {crossHits.map((hit) => {
+                const title = readerTitleByDocId.get(hit.doc_id) ?? '关联资料';
+                const sourceLabel =
+                  hit.rag_hit_source === 'cloud'
+                    ? '云端增强'
+                    : hit.rag_hit_source === 'on_device_vector'
+                      ? '端侧语义'
+                      : '本地联想';
+                return (
+                  <article
+                    key={hit.chunk_id || hit.doc_id}
+                    className="p-3.5 rounded-[12px] border border-[var(--ps-border)] bg-[var(--ps-surface-raised)] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
+                        {sourceLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenRagSourceDoc(hit.doc_id, hit.content)}
+                        className="text-[12px] font-medium text-[var(--ps-accent)] hover:underline"
+                      >
+                        跳转查看 ↗
+                      </button>
+                    </div>
+                    <h3 className="font-display text-[14px] font-semibold text-[var(--ps-ink)] line-clamp-1">
+                      <MathRichText text={title} inline compact />
+                    </h3>
+                    <p className="text-[12.5px] text-[var(--ps-ink-secondary)] leading-[1.5] line-clamp-3">
+                      <MathRichText text={hit.content} inline compact />
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          );
+        })()}
+        explorationContent={
+          currentReadingDocumentId && !degradedNotice && readingSourceContent && readingBlocks.length > 0 ? (
+            <div className="pt-3 border-t border-[var(--ps-border)]">
+              <Exploration
+                nearby={nearby}
+                onConnect={(question, hit) => saveConnection(readingBlocks[0].id, question, hit)}
+                key={currentReadingDocumentId}
+                docId={currentReadingDocumentId}
+                context={readingSourceContent}
+                onSave={(idea, intent) => saveIdea(readingBlocks[0].id, intent, idea)}
+              />
+            </div>
+          ) : null
+        }
+        qaContent={
+          <>
+            <div
+              className="flex-1 min-h-[140px] overflow-y-auto rounded-[12px] border px-3 py-2.5"
+              style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-bg-subtle)' }}
+            >
+              {currentReaderQaHistory.length === 0 && !qaStreamingItem ? (
+                <p className="text-[12.5px] leading-6 text-[var(--ps-ink-muted)]">
+                  可基于“当前段 + 邻近段 + 联想片段”提问。回答会附来源标记，点击可回跳原文。
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  {qaStreamingItem && (
+                    <div className="space-y-1.5">
+                      <p className="text-[12.5px] font-medium text-[var(--ps-ink)]">
+                        Q: <MathRichText text={qaStreamingItem.question} inline compact />
+                      </p>
+                      <div className="text-[12.5px] leading-6 text-[var(--ps-ink-secondary)]">
+                        {sanitizeReaderQaDisplayAnswer(qaStreamingItem.answer)
+                          ? <MathRichText text={sanitizeReaderQaDisplayAnswer(qaStreamingItem.answer)} compact />
+                          : '正在组织回答...'}
+                      </div>
+                      {renderReaderQaSources(qaStreamingItem.id, qaStreamingItem.sources, qaStreamingItem.ragContext)}
+                      <ReaderQaMetaBadges
+                        resolvedTier={qaStreamingItem.resolvedTier}
+                        resolvedScope={qaStreamingItem.resolvedScope}
+                        rcsScreenedCount={qaStreamingItem.rcsScreenedCount}
+                        isDarkMode={isDarkMode}
+                      />
+                      {qaStreamingItem.degradedNote && (
+                        <p className="text-[11px] text-[var(--ps-ink-muted)]">{qaStreamingItem.degradedNote}</p>
+                      )}
+                    </div>
+                  )}
+                  {currentReaderQaHistory.slice().reverse().map((item) => (
+                    <div key={item.id} className="space-y-1.5">
+                      <p className="text-[12.5px] font-medium text-[var(--ps-ink)]">
+                        Q: <MathRichText text={item.question} inline compact />
+                      </p>
+                      <div className="text-[12.5px] leading-6 text-[var(--ps-ink-secondary)]">
+                        <MathRichText text={sanitizeReaderQaDisplayAnswer(item.answer)} compact />
+                      </div>
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveQaExcerpt(item)}
+                          className="ps-btn-secondary h-7 px-2 text-[11px]"
+                        >
+                          <BookmarkPlus className="h-3 w-3" />
+                          存摘录
+                        </button>
+                        {renderFeedbackButtons({
+                          selected: qaFeedbackById[item.id],
+                          onFeedback: (feedback) => handleRecordReaderQaFeedback(item, feedback),
+                          compact: false,
+                        })}
+                      </div>
+                      {renderReaderQaSources(item.id, item.sources, item.ragContext)}
+                      <ReaderQaMetaBadges
+                        resolvedTier={item.resolvedTier}
+                        resolvedScope={item.resolvedScope}
+                        rcsScreenedCount={item.rcsScreenedCount}
+                        isDarkMode={isDarkMode}
+                      />
+                      {item.degradedNote && (
+                        <p className="text-[11px] text-[var(--ps-ink-muted)]">{item.degradedNote}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 shrink-0">
+              <ReaderQaControls
+                scope={qaScope}
+                onScopeChange={setQaScope}
+                tier={qaTier}
+                onTierChange={setQaTier}
+                question={qaQuestion}
+                folderName={resolveReaderFolderScope(
+                  currentReadingDocument?.id,
+                  documents.filter((doc) => doc.device_uuid === getOrCreateDeviceUUID()),
+                  readerFiling,
+                ).folderName}
+                folderDocCount={resolveReaderFolderScope(
+                  currentReadingDocument?.id,
+                  documents.filter((doc) => doc.device_uuid === getOrCreateDeviceUUID()),
+                  readerFiling,
+                ).docIds.length}
+                isDarkMode={isDarkMode}
+              />
+              <div className="grid grid-cols-3 gap-1.5">
+                {READER_QA_ACTIONS.map(({ mode, label, question, icon: Icon }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => void handleSubmitReaderQa({ actionMode: mode, questionOverride: question })}
+                    disabled={qaLoading}
+                    title={question}
+                    className="ps-btn-secondary h-8 px-2 text-[11.5px]"
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={qaQuestion}
+                onChange={(e) => setQaQuestion(e.target.value)}
+                placeholder="问当前段落：例如“这段方法的关键约束是什么？”"
+                rows={2}
+                className="w-full resize-none rounded-[10px] border border-[var(--ps-border-strong)] bg-[var(--ps-bg-subtle)] px-3 py-2 text-base sm:text-[13px] leading-5 text-[var(--ps-ink)] placeholder:text-[var(--ps-ink-muted)] outline-none focus:border-[var(--ps-accent)]"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--ps-ink-muted)]">
+                  当前段 + 邻近段 + Top-K 联想
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSubmitReaderQa()}
+                  disabled={qaLoading}
+                  className="ps-btn-primary h-8 px-3.5 text-[12px]"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {qaLoading ? '思考中...' : '提问'}
+                </button>
+              </div>
+              {qaError && (
+                <p className="text-[11.5px] text-[var(--ps-danger)]" role="alert">
+                  {qaError}
+                </p>
+              )}
+              {renderRagTraceSummary()}
+            </div>
+          </>
+        }
+        translationContent={
+          !readerReadBlockReason && currentReadingDocument && effectiveOpenMode === 'library' && readingBlocks.length > 0 ? (
+            <ReaderTranslationBar
+              viewMode={translationViewMode}
+              targetLang={translationTargetLang}
+              status={translationStatus}
+              translatedCount={translationProgress.translatedCount}
+              totalTranslatable={translationProgress.totalTranslatable}
+              error={translationError}
+              isDarkMode={isDarkMode}
+              onViewModeChange={(nextMode) => {
+                setTranslationError(null);
+                if (nextMode !== 'original' && translationStatus === 'paused') {
+                  setTranslationStatus('idle');
+                }
+                setTranslationViewMode(nextMode);
+              }}
+              onTargetLangChange={(nextLang) => {
+                setTranslationError(null);
+                setTranslationStatus('idle');
+                setTranslationTargetLang(nextLang);
+              }}
+              onTogglePause={handleToggleTranslationPause}
+              onRetry={() => {
+                setTranslationError(null);
+                setTranslationStatus('idle');
+                setTranslationRetryNonce((n) => n + 1);
+              }}
+              onClearTranslations={handleClearCurrentTranslations}
+            />
+          ) : (
+            <p className="text-[12px] text-[var(--ps-ink-muted)]">当前视图暂不可翻译。</p>
+          )
+        }
+        isDarkMode={isDarkMode}
+        onToggleTheme={toggleTheme}
+        fontSize={fontSize}
+        fontSizeMin={FONT_SIZE_MIN}
+        fontSizeMax={FONT_SIZE_MAX}
+        onFontSizeChange={setFontSize}
+        lineHeight={readingPreferences.lineHeight}
+        lineHeightOptions={LINE_HEIGHT_OPTIONS}
+        onLineHeightChange={(lh) => updateReadingPreferences({ lineHeight: lh })}
+        paragraphSpacing={readingPreferences.paragraphSpacing}
+        onParagraphSpacingChange={(spacing) => updateReadingPreferences({ paragraphSpacing: spacing })}
+        readingWidth={readingPreferences.readingWidth}
+        onReadingWidthChange={(width) => updateReadingPreferences({ readingWidth: width })}
+        documentPurpose={currentReadingDocument?.document_purpose === 'record' ? 'record' : 'study'}
+        purposeSaving={purposeSaving}
+        onChangeDocumentPurpose={
+          currentReadingDocument && !degradedNotice
+            ? async (purpose) => {
+                setPurposeSaving(true);
+                try {
+                  await updateDocumentPurpose(currentReadingDocument.id, purpose);
+                  setCurrentReadingDocument({
+                    ...currentReadingDocument,
+                    document_purpose: purpose,
+                  });
+                } finally {
+                  setPurposeSaving(false);
+                }
+              }
+            : undefined
+        }
+      />
       </div>
       <div aria-hidden="true" className="reader-bottom-fade" />
 
@@ -4305,200 +4345,10 @@ export default function Reader({
         )}
       </AnimatePresence>
 
-      <AnimatePresence initial={false}>
-        {isReaderQaOpen ? (
-          <motion.div
-            key="reader-qa-expanded"
-            initial={{ opacity: 0, x: window.innerWidth >= 1000 ? 18 : 0, y: window.innerWidth >= 1000 ? 0 : 16 }}
-            animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-            exit={{ opacity: 0, x: window.innerWidth >= 1000 ? 18 : 0, y: window.innerWidth >= 1000 ? 0 : 16 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="reader-qa fixed left-4 right-4 bottom-4 z-[56] w-auto max-w-[456px] rounded-2xl border shadow-xl overflow-hidden flex flex-col"
-            style={{
-              transformOrigin: 'left bottom',
-              backgroundColor: 'var(--ps-surface-raised)',
-              borderColor: 'var(--ps-border-strong)',
-              color: 'var(--ps-ink)',
-            }}
-          >
-            <button
-              onClick={() => setReaderQaOpen(false)}
-              className="w-full flex items-center justify-between px-4 py-3 text-left border-b transition-colors hover:bg-[var(--ps-surface-tint)]"
-              style={{ borderColor: 'var(--ps-border)' }}
-            >
-              <span className="flex items-center gap-2 text-sm font-semibold">
-                <MessageCircle className="h-4 w-4" style={{ color: 'var(--ps-accent)' }} />
-                Reader AI 问答
-              </span>
-              <span className="text-xs" style={{ color: 'var(--ps-ink-muted)' }}>
-                收起
-              </span>
-            </button>
-
-            <div className="px-4 py-3 flex flex-col gap-3 overflow-y-auto flex-1">
-              <div
-                className="flex-1 min-h-[120px] max-h-48 lg:max-h-none overflow-y-auto hide-scrollbar rounded-xl border px-3 py-2.5"
-                style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-bg-subtle)' }}
-              >
-                {currentReaderQaHistory.length === 0 && !qaStreamingItem ? (
-                  <p className={cn("text-xs leading-6", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-                    可基于“当前段 + 邻近段 + 联想片段”提问。回答会附来源标记。
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    {qaStreamingItem && (
-                      <div className="space-y-1.5">
-                        <p className={cn("text-xs font-medium", isDarkMode ? "text-[#D9E2F6]" : "text-[#2F3B4F]")}>
-                          Q: <MathRichText text={qaStreamingItem.question} inline compact />
-                        </p>
-                        <div className={cn("text-xs leading-5", isDarkMode ? "text-gray-300" : "text-gray-700")}>
-                          {sanitizeReaderQaDisplayAnswer(qaStreamingItem.answer)
-                            ? <MathRichText text={sanitizeReaderQaDisplayAnswer(qaStreamingItem.answer)} compact />
-                            : '正在组织回答...'}
-                        </div>
-                        {renderReaderQaSources(qaStreamingItem.id, qaStreamingItem.sources, qaStreamingItem.ragContext)}
-                        <ReaderQaMetaBadges
-                          resolvedTier={qaStreamingItem.resolvedTier}
-                          resolvedScope={qaStreamingItem.resolvedScope}
-                          rcsScreenedCount={qaStreamingItem.rcsScreenedCount}
-                          isDarkMode={isDarkMode}
-                        />
-                        {qaStreamingItem.degradedNote && (
-                          <p className={cn("text-[11px]", isDarkMode ? "text-[#AAB8D9]" : "text-[#5F7397]")}>
-                            {qaStreamingItem.degradedNote}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {currentReaderQaHistory.slice().reverse().map((item) => (
-                      <div key={item.id} className="space-y-1.5">
-                        <p className={cn("text-xs font-medium", isDarkMode ? "text-[#D9E2F6]" : "text-[#2F3B4F]")}>
-                          Q: <MathRichText text={item.question} inline compact />
-                        </p>
-                        <div className={cn("text-xs leading-5", isDarkMode ? "text-gray-300" : "text-gray-700")}>
-                          <MathRichText text={sanitizeReaderQaDisplayAnswer(item.answer)} compact />
-                        </div>
-                        <div className="flex items-center justify-end gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleSaveQaExcerpt(item)}
-                            className={cn(
-                              'flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-medium transition-colors',
-                              isDarkMode
-                                ? 'border-sky-300/30 text-sky-200 hover:bg-sky-500/10'
-                                : 'border-sky-200 text-sky-700 hover:bg-sky-50',
-                            )}
-                          >
-                            <BookmarkPlus className="h-3 w-3" />
-                            存摘录
-                          </button>
-                          {renderFeedbackButtons({
-                            selected: qaFeedbackById[item.id],
-                            onFeedback: (feedback) => handleRecordReaderQaFeedback(item, feedback),
-                            compact: false,
-                          })}
-                        </div>
-                        {renderReaderQaSources(item.id, item.sources, item.ragContext)}
-                        <ReaderQaMetaBadges
-                          resolvedTier={item.resolvedTier}
-                          resolvedScope={item.resolvedScope}
-                          rcsScreenedCount={item.rcsScreenedCount}
-                          isDarkMode={isDarkMode}
-                        />
-                        {item.degradedNote && (
-                          <p className={cn("text-[11px]", isDarkMode ? "text-[#AAB8D9]" : "text-[#5F7397]")}>
-                            {item.degradedNote}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <ReaderQaControls
-                  scope={qaScope}
-                  onScopeChange={setQaScope}
-                  tier={qaTier}
-                  onTierChange={setQaTier}
-                  question={qaQuestion}
-                  folderName={resolveReaderFolderScope(
-                    currentReadingDocument?.id,
-                    documents.filter((doc) => doc.device_uuid === getOrCreateDeviceUUID()),
-                    readerFiling,
-                  ).folderName}
-                  folderDocCount={resolveReaderFolderScope(
-                    currentReadingDocument?.id,
-                    documents.filter((doc) => doc.device_uuid === getOrCreateDeviceUUID()),
-                    readerFiling,
-                  ).docIds.length}
-                  isDarkMode={isDarkMode}
-                />
-                <div className="grid grid-cols-3 gap-1.5">
-                  {READER_QA_ACTIONS.map(({ mode, label, question, icon: Icon }) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => void handleSubmitReaderQa({ actionMode: mode, questionOverride: question })}
-                      disabled={qaLoading}
-                      title={question}
-                      className={cn(
-                        "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                        isDarkMode
-                          ? "border-white/10 bg-white/[0.04] text-[#D9E2F6] hover:bg-white/[0.08]"
-                          : "border-[#C7D2E2] bg-white/75 text-[#4D6184] hover:bg-[#F2F5FA]",
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{label}</span>
-                    </button>
-                  ))}
-                </div>
-                <textarea
-                  value={qaQuestion}
-                  onChange={(e) => setQaQuestion(e.target.value)}
-                  placeholder="问当前段落：例如‘这段方法在移动端落地时的关键约束是什么？’"
-                  rows={2}
-                  className={cn(
-                    "w-full resize-none rounded-2xl border px-3 py-2 text-base sm:text-sm leading-6 outline-none transition-colors",
-                    isDarkMode
-                      ? "bg-black/20 border-white/12 text-gray-100 placeholder:text-gray-500 focus:border-[#7F93C1]"
-                      : "bg-white/80 border-[#C7D2E2] text-gray-900 placeholder:text-gray-400 focus:border-[#7A90BC]",
-                  )}
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <span className={cn("text-[11px]", isDarkMode ? "text-gray-500" : "text-gray-500")}>
-                    上下文：当前段 + 邻近段 + Top-K 联想
-                  </span>
-                  <button
-                    onClick={() => void handleSubmitReaderQa()}
-                    disabled={qaLoading}
-                    className="ps-btn-primary h-8 px-3.5 text-xs"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    {qaLoading ? '思考中...' : '提问'}
-                  </button>
-                </div>
-                {qaError && (
-                  <p className={cn("text-[11px]", isDarkMode ? "text-[#D8A9AF]" : "text-[#A24F5A]")} role="alert">
-                    {qaError}
-                  </p>
-                )}
-                {renderRagTraceSummary()}
-              </div>
-            </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-
-      {/* Sky Mode Whisper Card */}
+      {/* Old floating Reader AI QA panel superseded by ReaderStudyInspector */}
+      {/* Sky Mode Whisper Card (only when Inspector closed & not in original_pdf view) */}
       {(() => {
-        const effectiveLayoutMode =
-          hasOriginalPdfSource(currentReadingDocument) && currentReadingDocument?.id
-            ? layoutMode
-            : 'markdown';
-        if (effectiveReadingMode !== 'sky' || isReaderQaOpen || effectiveLayoutMode === 'original_pdf') {
+        if (effectiveReadingMode !== 'sky' || inspectorOpen || effectiveLayoutMode === 'original_pdf') {
           return null;
         }
         return (

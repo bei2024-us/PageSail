@@ -641,138 +641,150 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
           </>
         )}
       />
-      <div className="relative min-h-[520px] bg-[var(--ps-bg-subtle)]">
-        <div className="absolute inset-0">
-          <ReactFlow
-            nodes={graph.nodes}
-            edges={graph.edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onNodeClick={onNodeClick}
-            nodeTypes={nodeTypes}
-            fitView
-            fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
-            minZoom={0.2}
-            maxZoom={2}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            elementsSelectable={false}
-            onlyRenderVisibleElements
-            proOptions={FLOW_PRO_OPTIONS}
-          >
-            <Background
-              color="var(--ps-border-strong)"
-              gap={24}
-              size={1.5}
-              variant={BackgroundVariant.Dots}
-            />
-            <ControlsPanel />
-          </ReactFlow>
-        </div>
-        {isLoading && (
-          <div className="absolute inset-0 z-20 grid place-items-center pointer-events-none">
-            <div className="ps-card px-4 py-3 text-sm text-[color:var(--ps-ink-secondary)]">
-              正在生成知识图谱...
+      <div className="mx-auto max-w-[1160px] px-4 sm:px-6 lg:px-10 py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <section className="lg:col-span-8 ps-card overflow-hidden">
+            <div className="flex items-center justify-between px-4 h-11 border-b border-[var(--ps-border)] text-[12.5px] text-[var(--ps-ink-muted)]">
+              <span>概念与文档关系图（点击节点查看原文证据）</span>
+              <span className="tabular-nums">
+                {graph.nodes.filter((n) => !n.hidden).length} 节点 · {graph.edges.length} 连线
+              </span>
             </div>
-          </div>
-        )}
-        {!isLoading && loadError && !isUsingSnapshot && (
-          <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
-            <div className="ps-card-elevated pointer-events-auto flex flex-col items-center gap-3 p-4 text-sm">
-              <div>图谱暂时不可用，请稍后重试</div>
-              <button
-                onClick={() => void loadTree()}
-                className="ps-btn-secondary px-3 py-2 text-xs"
-              >
-                重新生成
-              </button>
-            </div>
-          </div>
-        )}
-        {!isLoading && !loadError && nodes.length === 0 && (
-          <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
-            <div className="ps-card p-4 text-sm text-[color:var(--ps-ink-secondary)]">
-              文档数量不足，先上传并阅读至少 2 篇文档
-            </div>
-          </div>
-        )}
-        {selectedNodeDocs.length > 0 && (
-          <div className="graph-overlay absolute inset-0 z-30">
-            <div
-              onClick={closeInspector}
-              className="absolute inset-0 bg-[var(--ps-ink)] opacity-20"
-            />
-            <div className="ps-card-elevated absolute inset-x-2 bottom-2 mx-auto max-h-[min(90%,75dvh)] max-w-[480px] overflow-y-auto overscroll-contain p-5 md:inset-x-auto md:right-4 md:top-4 md:bottom-auto md:w-[380px]">
-              <button className="ps-btn-ghost absolute right-2 top-2 p-2.5" onClick={closeInspector} aria-label="关闭关联文档">
-                <X className="size-4" />
-              </button>
-              <div className="mb-2 text-xs tracking-widest text-[color:var(--ps-ink-muted)]">
-                关联文档
+            <div className="relative min-h-[500px] bg-[var(--ps-bg-subtle)]/60">
+              <div className="absolute inset-0">
+                <ReactFlow
+                  nodes={graph.nodes}
+                  edges={graph.edges}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onNodeClick={onNodeClick}
+                  nodeTypes={nodeTypes}
+                  fitView
+                  fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
+                  minZoom={0.2}
+                  maxZoom={2}
+                  nodesDraggable={false}
+                  nodesConnectable={false}
+                  elementsSelectable={false}
+                  onlyRenderVisibleElements
+                  proOptions={FLOW_PRO_OPTIONS}
+                >
+                  <Background
+                    color="var(--ps-border-strong)"
+                    gap={24}
+                    size={1.5}
+                    variant={BackgroundVariant.Dots}
+                  />
+                  <ControlsPanel />
+                </ReactFlow>
               </div>
-              <div className="font-display mb-3 text-lg font-semibold">
-                {selectedNodeLabel}
-              </div>
-              <div className="mb-3 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
-                <MathRichText text={selectedNodeInsight} compact />
-              </div>
-              {selectedNodeEvidenceLoading && (
-                <div className="ps-card-subtle mb-4 p-3 text-xs text-[color:var(--ps-ink-secondary)]">
-                  正在整理来源证据...
+              {isLoading && (
+                <div className="absolute inset-0 z-20 grid place-items-center pointer-events-none">
+                  <div className="ps-card px-4 py-3 text-sm text-[color:var(--ps-ink-secondary)]">
+                    正在生成知识图谱...
+                  </div>
                 </div>
               )}
-              {!selectedNodeEvidenceLoading && selectedNodeEvidence.length > 0 && (
-                <div className="mb-4">
-                  <div className="mb-2 text-xs text-[color:var(--ps-ink-muted)]">
-                    来源证据
+              {!isLoading && loadError && !isUsingSnapshot && (
+                <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
+                  <div className="ps-card-elevated pointer-events-auto flex flex-col items-center gap-3 p-4 text-sm">
+                    <div>图谱暂时不可用，请稍后重试</div>
+                    <button
+                      onClick={() => void loadTree()}
+                      className="ps-btn-secondary px-3 py-2 text-xs"
+                    >
+                      重新生成
+                    </button>
                   </div>
-                  <div className="space-y-2">
+                </div>
+              )}
+              {!isLoading && !loadError && nodes.length === 0 && (
+                <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
+                  <div className="ps-card p-4 text-sm text-[color:var(--ps-ink-secondary)]">
+                    文档数量不足，先上传并阅读至少 2 篇文档
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Persistent Prototype Right Evidence Inspector */}
+          <aside className="lg:col-span-4 ps-card p-5 space-y-4">
+            {selectedNodeDocs.length > 0 ? (
+              <>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
+                      关联文档
+                    </span>
+                    <h2 className="font-display text-[19px] font-semibold text-[var(--ps-ink)] pt-1">
+                      {selectedNodeLabel}
+                    </h2>
+                  </div>
+                  <button className="ps-btn-ghost w-8 h-8 p-0 shrink-0" onClick={closeInspector} aria-label="关闭关联文档">
+                    <X className="size-4" />
+                  </button>
+                </div>
+                {selectedNodeInsight && (
+                  <p className="text-[13px] leading-[1.6] text-[color:var(--ps-ink-secondary)]">
+                    <MathRichText text={selectedNodeInsight} compact />
+                  </p>
+                )}
+                {selectedNodeEvidenceLoading && (
+                  <div className="ps-card-subtle p-3 text-xs text-[color:var(--ps-ink-secondary)]">
+                    正在整理来源证据...
+                  </div>
+                )}
+                {!selectedNodeEvidenceLoading && selectedNodeEvidence.length > 0 && (
+                  <div className="pt-3 border-t border-[var(--ps-border)] space-y-2.5">
+                    <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">
+                      来源证据锚点（{selectedNodeEvidence.length}）
+                    </p>
                     {selectedNodeEvidence.map((item) => (
                       <button
                         type="button"
                         key={`${item.docId}-${item.relevance}`}
                         onClick={() => openEvidenceDocument(item)}
-                        className="ps-card w-full px-3 py-2.5 text-left transition-colors hover:border-[var(--ps-accent)]!"
+                        className="w-full p-3.5 rounded-[12px] bg-[var(--ps-bg-subtle)] hover:bg-[var(--ps-accent-soft)] text-left transition-colors space-y-1.5"
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="text-xs font-medium line-clamp-1">{item.title}</div>
-                          <span className="ps-tag shrink-0 bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
+                        <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-[var(--ps-ink)]">
+                          <span className="truncate">{item.title}</span>
+                          <span className="ps-tag shrink-0 bg-[var(--ps-surface)] text-[var(--ps-accent)]">
                             {item.relevance}
                           </span>
                         </div>
-                        <span className="mt-1 block text-xs leading-5 text-[color:var(--ps-ink-secondary)]">
+                        <p className="text-[12px] leading-[1.5] text-[color:var(--ps-ink-secondary)]">
                           <MathRichText text={item.snippet} inline compact />
-                        </span>
+                        </p>
                       </button>
                     ))}
                   </div>
-                </div>
-              )}
-              {!selectedNodeEvidenceLoading && selectedNodeEvidence.length === 0 && (
-                <div className="space-y-2">
-                  {selectedNodeDocs.map((doc) => (
-                    (() => {
+                )}
+                {!selectedNodeEvidenceLoading && selectedNodeEvidence.length === 0 && (
+                  <div className="pt-3 border-t border-[var(--ps-border)] space-y-2.5">
+                    {selectedNodeDocs.map((doc) => {
                       const imageEvidence = buildImageEvidence(doc);
                       return (
                         <button
                           key={doc.id}
                           onClick={() => {
-                              setSelectedNodeDocs([]);
-                              setSelectedNodeInsight('');
-                              setSelectedNodeEvidence([]);
-                              onOpenDocument?.(doc);
+                            setSelectedNodeDocs([]);
+                            setSelectedNodeInsight('');
+                            setSelectedNodeEvidence([]);
+                            onOpenDocument?.(doc);
                           }}
-                          className="ps-card w-full px-3 py-2.5 text-left transition-colors hover:border-[var(--ps-accent)]!"
+                          className="w-full p-3.5 rounded-[12px] bg-[var(--ps-bg-subtle)] hover:bg-[var(--ps-accent-soft)] text-left transition-colors space-y-1.5"
                         >
-                          <div className="text-sm font-medium line-clamp-1">{doc.title}</div>
-                          <span className="mt-1 line-clamp-2 text-xs text-[color:var(--ps-ink-secondary)]">
+                          <div className="text-[13px] font-medium line-clamp-1 text-[var(--ps-ink)]">{doc.title}</div>
+                          <span className="line-clamp-2 text-[12px] text-[color:var(--ps-ink-secondary)]">
                             <MathRichText text={summarizeDocument(doc.raw_content)} inline compact />
                           </span>
                           {imageEvidence.totalCount > 0 && (
-                            <div className="mt-2 rounded-xl border border-dashed border-[var(--ps-border)] px-2.5 py-2">
-                              <div className="mb-1 text-xs text-[color:var(--ps-ink-muted)]">
+                            <div className="mt-2 rounded-lg border border-dashed border-[var(--ps-border)] px-2.5 py-1.5">
+                              <div className="mb-1 text-[11px] text-[var(--ps-ink-muted)]">
                                 图像线索 · {imageEvidence.totalCount} 张
                               </div>
-                              <div className="space-y-1.5">
+                              <div className="space-y-1">
                                 {imageEvidence.items.map((item) => (
                                   <a
                                     key={`${doc.id}-${item.url}`}
@@ -780,7 +792,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
                                     target="_blank"
                                     rel="noreferrer"
                                     onClick={(event) => event.stopPropagation()}
-                                    className="block text-xs leading-5 text-[color:var(--ps-accent)] underline-offset-2 hover:underline"
+                                    className="block text-[11.5px] leading-5 text-[var(--ps-accent)] hover:underline"
                                   >
                                     {item.label}
                                   </a>
@@ -790,13 +802,22 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
                           )}
                         </button>
                       );
-                    })()
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="py-10 text-center space-y-2">
+                <h2 className="font-display text-[17px] font-semibold text-[var(--ps-ink)]">
+                  原文证据面板
+                </h2>
+                <p className="text-[13px] leading-[1.6] text-[var(--ps-ink-muted)]">
+                  点击左侧图谱中的任意主题节点，查看关联资料与来源证据锚点；点击叶子文档节点可直接跳转阅读。
+                </p>
+              </div>
+            )}
+          </aside>
+        </div>
       </div>
     </div>
   );

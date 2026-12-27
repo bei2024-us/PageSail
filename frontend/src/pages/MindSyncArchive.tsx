@@ -590,15 +590,15 @@ export default function MindSyncArchive({
               </h2>
             </div>
 
-            <div className="flex flex-col gap-3 sm:pl-7">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {group.items.map((item) => (
                 <motion.div
                   key={item.archive_id}
                   whileHover={{ y: -2 }}
-                  whileTap={{ scale: 0.98 }}
+                  whileTap={{ scale: 0.99 }}
                   onClick={() => void handlePlayArchive(item)}
                   className={cn(
-                    "ps-card flex items-start gap-3 p-3 transition-colors sm:items-center sm:gap-5 sm:p-5",
+                    "ps-card flex items-start gap-4 p-5 transition-colors",
                     item.status === 'ready' ? "cursor-pointer hover:border-[var(--ps-accent)]!" : "cursor-not-allowed",
                   )}
                 >
@@ -606,7 +606,7 @@ export default function MindSyncArchive({
                     type="button"
                     aria-label={`播放${item.theme}`}
                     disabled={item.status !== 'ready'}
-                    className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-[var(--ps-radius-panel)] sm:size-24"
+                    className="relative grid size-20 sm:size-24 shrink-0 place-items-center overflow-hidden rounded-[12px]"
                   >
                     <img className="ps-artwork-adaptive absolute inset-0 size-full object-cover" src={getArtworkPath(aesthetic, 'mindsyncCover')} alt="" loading="lazy" />
                     {item.status === 'ready' && (
@@ -615,12 +615,12 @@ export default function MindSyncArchive({
                       </span>
                     )}
                   </button>
-                  <div className="flex-1 min-w-0 py-1">
-                    <div className="font-mono-data mb-1.5 text-xs tabular-nums text-[color:var(--ps-ink-muted)]">
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="font-mono-data text-[12px] tabular-nums text-[color:var(--ps-ink-muted)]">
                       {getDateLabel(item.created_at)} · {getDurationLabel(item.duration_sec)}
                     </div>
 
-                    <h3 className="font-display mb-1.5 text-lg font-semibold leading-snug [overflow-wrap:anywhere]">
+                    <h3 className="font-display text-[17px] font-semibold leading-[1.35] [overflow-wrap:anywhere] line-clamp-2">
                       {item.theme}
                       {item.status === 'ready' && !isMindSyncArchiveRead(item.archive_id) ? (
                         <span className="ps-tag ml-2 bg-[var(--ps-warm-soft)] align-middle text-[color:var(--ps-warm-ink)]">
@@ -646,11 +646,11 @@ export default function MindSyncArchive({
                       </span>
                     </p>
                     {item.status === 'failed' && (
-                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[color:var(--ps-danger)]">
+                      <p className="line-clamp-2 text-xs leading-relaxed text-[color:var(--ps-danger)]">
                         失败原因：{getFriendlyErrorMessage(item.error_code)}
                       </p>
                     )}
-                    <div className="mt-2 flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-2 pt-1">
                       {(item.status === 'failed' || item.status === 'audio_removed') && (
                         <button
                           onClick={(event) => {
@@ -658,7 +658,7 @@ export default function MindSyncArchive({
                             handleRetryArchive(item.archive_id);
                           }}
                           disabled={retryingArchiveId === item.archive_id || Boolean(deletingArchiveId)}
-                          className="ps-btn-secondary px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+                          className="ps-btn-secondary h-8 px-3 text-xs disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <RotateCw className="size-3.5" />
                           {retryingArchiveId === item.archive_id ? '重试中...' : item.status === 'audio_removed' ? '重新生成' : '重试生成'}
@@ -670,7 +670,7 @@ export default function MindSyncArchive({
                           void handleDeleteArchive(item);
                         }}
                         disabled={deletingArchiveId === item.archive_id || item.status === 'pending'}
-                        className="ps-btn-ghost px-2 py-2 text-xs hover:text-[color:var(--ps-danger)]! disabled:cursor-not-allowed disabled:opacity-60"
+                        className="ps-btn-ghost h-8 px-2 text-xs hover:text-[color:var(--ps-danger)]! disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         {deletingArchiveId === item.archive_id

@@ -85,6 +85,7 @@ export default function Player({
   const displayCurrentTime = Math.min(currentTime, effectiveDuration || 0);
 
   const formatTime = (time: number) => {
+    if (!Number.isFinite(time) || time < 0) return '00:00';
     const mins = Math.floor(time / 60);
     const secs = Math.floor(time % 60);
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
@@ -546,8 +547,43 @@ export default function Player({
     }
   };
 
+  if (!audioUrl && transcript.length === 0) {
+    return (
+      <div className="mx-auto w-full max-w-[1160px] px-4 sm:px-6 lg:px-10 py-6 lg:py-9 space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--ps-border)] pb-3">
+          <h1 className="font-display text-[24px] font-semibold tracking-tight text-[var(--ps-ink)]">
+            伴读与织锦音频
+          </h1>
+        </div>
+        <div className="ps-card p-8 sm:p-12 flex flex-col items-center text-center gap-4 max-w-xl mx-auto">
+          <img
+            src={getArtworkPath(aesthetic, 'audioCover')}
+            alt=""
+            className="w-40 h-40 rounded-[18px] object-cover ps-artwork-adaptive shadow-[var(--ps-shadow-md)]"
+          />
+          <div className="space-y-1.5">
+            <h2 className="font-display text-[20px] font-semibold text-[var(--ps-ink)]">
+              尚未选择正在播放的音频
+            </h2>
+            <p className="text-[13.5px] text-[var(--ps-ink-secondary)] leading-[1.6] max-w-[40ch]">
+              可前往「思想织锦」收听多文档周期回顾，或在任意文章阅读页点击耳机图标生成单篇伴读播客。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            <button type="button" onClick={() => onNavigate('archive')} className="ps-btn-primary h-9.5 px-4 text-[13.5px]">
+              浏览思想织锦
+            </button>
+            <button type="button" onClick={() => onNavigate('home')} className="ps-btn-secondary h-9.5 px-4 text-[13.5px]">
+              返回书架
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div ref={playerRootRef} className="relative flex h-dvh flex-col overflow-hidden bg-[var(--ps-bg)] text-[color:var(--ps-ink)]">
+    <div ref={playerRootRef} className="relative flex min-h-0 flex-col bg-[var(--ps-bg)] text-[color:var(--ps-ink)]">
       <AnimatePresence>
         {isWormholeAnimating && (
           <motion.div
@@ -588,32 +624,43 @@ export default function Player({
           </motion.div>
         )}
       </AnimatePresence>
-      {/* Top Header (Fixed) */}
-      <header className="relative z-[60] flex shrink-0 items-center justify-between border-b border-[var(--ps-border)] px-4 py-2 sm:px-6">
-        <button onClick={onBack} aria-label="收起播放器" className="ps-btn-ghost p-2.5">
-          <ChevronDown className="size-5" />
-        </button>
-        <span className="text-[11px] font-medium tracking-[0.18em] text-[color:var(--ps-ink-muted)]">AUDIO DIGEST</span>
-        <div className="relative flex items-center gap-2" ref={menuContainerRef}>
-          <button
-            onClick={() => setIsMenuOpen((open) => !open)}
-            aria-label="音频缓存选项"
-            aria-expanded={isMenuOpen}
-            className="ps-btn-ghost p-2.5"
-          >
-            <MoreHorizontal className="size-5" />
-          </button>
+      {/* Prototype In-Shell Player Header */}
+      <div className="mx-auto w-full max-w-[1160px] px-4 sm:px-6 lg:px-10 pt-6 lg:pt-9">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--ps-border)] pb-3">
+          <div className="flex items-center gap-2.5">
+            <button onClick={onBack} aria-label="收起播放器" className="ps-btn-ghost w-8.5 h-8.5 p-0">
+              <ChevronDown className="size-5" />
+            </button>
+            <h1 className="font-display text-[24px] font-semibold tracking-tight text-[var(--ps-ink)]">
+              伴读与织锦音频
+            </h1>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="ps-tag bg-[var(--ps-warm-soft)] text-[color:var(--ps-warm-ink)]">
+              {currentAudioKind === 'mind_sync' ? '思想织锦双人回顾' : '单篇 AI 伴读'}
+            </span>
+            <div className="relative flex items-center" ref={menuContainerRef}>
+              <button
+                onClick={() => setIsMenuOpen((open) => !open)}
+                aria-label="音频缓存选项"
+                aria-expanded={isMenuOpen}
+                className="ps-btn-ghost w-8.5 h-8.5 p-0"
+              >
+                <MoreHorizontal className="size-5" />
+              </button>
+            </div>
+          </div>
         </div>
-      </header>
+      </div>
 
-      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-y-auto p-3 sm:p-6 md:grid md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-1 md:gap-6">
-        <section className="flex min-w-0 shrink-0 flex-col items-center gap-3 px-1 md:overflow-y-auto md:px-3">
+      <main className="mx-auto grid w-full max-w-[1160px] flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 items-start gap-6 px-4 sm:px-6 lg:px-10 py-6">
+        <section className="lg:col-span-5 ps-card p-6 sm:p-7 space-y-6">
           <img
-            className="ps-artwork-adaptive mt-auto h-[clamp(88px,18dvh,180px)] w-full max-w-md shrink-0 rounded-[var(--ps-radius-card)] object-cover md:h-[min(34dvh,360px)]"
+            className="ps-artwork-adaptive w-full max-w-[300px] mx-auto aspect-square rounded-[18px] object-cover shadow-[var(--ps-shadow-md)]"
             src={getArtworkPath(aesthetic, currentAudioKind === 'mind_sync' ? 'mindsyncCover' : 'audioCover')}
-            alt=""
+            alt={currentAudioTitle}
           />
-          <div aria-hidden="true" className="flex h-6 shrink-0 items-center justify-center gap-1">
+          <div aria-hidden="true" className="flex h-5 items-center justify-center gap-1">
             {waveformBars.map((bar, i) => (
               <div
                 key={i}
@@ -633,38 +680,30 @@ export default function Player({
             ))}
           </div>
 
-          <div className="w-full text-center">
-            <h1 className="font-display mb-2 line-clamp-2 text-xl font-semibold leading-tight [overflow-wrap:anywhere] sm:text-2xl">
+          <div className="text-center space-y-1.5">
+            <h2 className="font-display text-[20px] sm:text-[22px] font-semibold leading-[1.3] line-clamp-2 [overflow-wrap:anywhere] text-[var(--ps-ink)]">
               <MathRichText text={currentAudioTitle} inline compact />
-            </h1>
-            <div className="ps-tag bg-[var(--ps-warm-soft)] text-[color:var(--ps-warm-ink)]">
-              {currentMindSyncArchiveId ? '思想织锦双人回顾' : 'AI 伴读双人对谈'}
-            </div>
+            </h2>
+            {isAudioCachedLocally && (
+              <p className="inline-flex items-center gap-1 text-[11.5px] text-[var(--ps-success)] pt-0.5">
+                <Check className="w-3 h-3" /> 已缓存本机（离线可听）
+              </p>
+            )}
           </div>
-          <div className="mx-auto mb-auto w-full max-w-md">
+
+          <div className="space-y-4">
             {/* Progress Bar */}
-            <div className="mb-2 flex items-center gap-3">
-              <span className="font-mono-data tabular-nums text-xs text-[color:var(--ps-ink-secondary)]">
-                {formatTime(displayCurrentTime)}
-              </span>
-
-              <div className="relative h-9 flex-1 rounded-sm focus-within:outline">
-                {/* 底层背景 (Track) */}
-                <div className="absolute top-1/2 h-1 w-full -translate-y-1/2 rounded-full bg-[var(--ps-border-strong)]" />
-
-                {/* 已播放进度 (Fill) */}
+            <div className="space-y-1.5">
+              <div className="relative h-7 flex items-center rounded-sm focus-within:outline">
+                <div className="absolute top-1/2 h-1.5 w-full -translate-y-1/2 rounded-full bg-[var(--ps-border-strong)]" />
                 <div
-                  className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-[var(--ps-accent)]"
+                  className="absolute left-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-[var(--ps-accent)]"
                   style={{ width: `${Math.min(100, (displayCurrentTime / safeDuration) * 100)}%` }}
                 />
-
-                {/* 拖拽指示器 (Thumb) */}
                 <div
                   className="absolute top-1/2 -ml-1.5 size-3 -translate-y-1/2 rounded-full bg-[var(--ps-accent)]"
                   style={{ left: `${Math.min(100, (displayCurrentTime / safeDuration) * 100)}%` }}
                 />
-
-                {/* 原生触控层 (Invisible Input) */}
                 <input
                   type="range" aria-label="播放进度"
                   min="0"
@@ -679,40 +718,42 @@ export default function Player({
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                 />
               </div>
-
-              <span className="font-mono-data tabular-nums text-xs text-[color:var(--ps-ink-secondary)]">
-                {formatTime(effectiveDuration)}
-              </span>
+              <div className="flex justify-between font-mono-data tabular-nums text-[12px] text-[color:var(--ps-ink-muted)]">
+                <span>{formatTime(displayCurrentTime)}</span>
+                <span>{formatTime(effectiveDuration)}</span>
+              </div>
             </div>
 
-            {/* Buttons */}
             {audioError && (
-              <p role="alert" className="mb-3 text-center text-xs text-[color:var(--ps-danger)]">
+              <p role="alert" className="text-center text-xs text-[color:var(--ps-danger)]">
                 {audioError}
               </p>
             )}
-            <div className="flex flex-wrap items-center justify-evenly gap-1">
+
+            {/* Transport */}
+            <div className="flex items-center justify-center gap-4">
               <button
                 onClick={() => {
                   const newTime = Math.max(0, currentTime - 15);
                   seekTo(newTime);
                   syncTime(newTime);
                 }}
-                aria-label="后退 15 秒" className="ps-btn-ghost p-2.5"
+                aria-label="后退 15 秒"
+                className="grid place-items-center w-11 h-11 rounded-full border border-[var(--ps-border)] text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)] hover:border-[var(--ps-border-strong)] transition-colors"
               >
-                <RotateCcw className="w-6 h-6 stroke-[1.5]" />
+                <RotateCcw className="w-4 h-4" />
               </button>
 
               <motion.button
-                whileTap={{ scale: 0.9 }}
+                whileTap={{ scale: 0.92 }}
                 aria-label={isPlaying ? "暂停" : "播放"}
                 onClick={togglePlay}
-                className="ps-btn-primary size-14 rounded-full!"
+                className="grid place-items-center w-14 h-14 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] hover:bg-[var(--ps-accent-hover)] transition-colors shadow-[var(--ps-shadow-sm)]"
               >
                 {isPlaying ? (
-                  <Pause className="w-8 h-8 fill-current" />
+                  <Pause className="w-6 h-6 fill-current" />
                 ) : (
-                  <Play className="w-8 h-8 fill-current ml-1" />
+                  <Play className="w-6 h-6 fill-current ml-0.5" />
                 )}
               </motion.button>
 
@@ -722,19 +763,26 @@ export default function Player({
                   seekTo(newTime);
                   syncTime(newTime);
                 }}
-                aria-label="前进 15 秒" className="ps-btn-ghost p-2.5"
+                aria-label="前进 15 秒"
+                className="grid place-items-center w-11 h-11 rounded-full border border-[var(--ps-border)] text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)] hover:border-[var(--ps-border-strong)] transition-colors"
               >
-                <RotateCw className="w-6 h-6 stroke-[1.5]" />
+                <RotateCw className="w-4 h-4" />
               </button>
-              <div>
-                <PodcastPicker compact label="播放倍速" value={String(playbackRate)} options={speedOptions}
-                  onChange={value => updateTtsPreferences({ playbackRate: Number(value) })} />
-              </div>
+            </div>
+
+            <div className="flex items-center justify-center pt-2 border-t border-[var(--ps-border)]">
+              <PodcastPicker
+                compact
+                label="播放倍速"
+                value={String(playbackRate)}
+                options={speedOptions}
+                onChange={value => updateTtsPreferences({ playbackRate: Number(value) })}
+              />
             </div>
           </div>
         </section>
 
-        <section className="ps-card flex min-h-[260px] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
+        <section className="lg:col-span-7 ps-card flex min-h-[320px] max-h-[72dvh] min-w-0 flex-col overflow-hidden">
           <h2 className="font-display border-b border-[var(--ps-border)] px-5 py-3 font-semibold">同步文稿</h2>
           <div
             ref={transcriptContainerRef}

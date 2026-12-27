@@ -1,4 +1,5 @@
 import { SectionSubNav, RESOURCE_TABS } from '../components/SectionSubNav';
+import { FontPackManagerCard } from '../components/FontPackManagerCard';
 import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
@@ -300,20 +301,43 @@ export default function ResourceManagement({
         }
       />
 
-      <main className="mx-auto flex max-w-6xl flex-col gap-5 px-4 pb-16 pt-5 sm:px-6 lg:px-8">
-        <section className="ps-card min-w-0 p-4 sm:p-6">
-          <div className="flex items-start gap-4">
-            <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
-              <HardDrive className="h-5 w-5" />
+      <main className="mx-auto flex max-w-[1080px] flex-col gap-5 px-4 pb-16 pt-5 sm:px-6 lg:px-10">
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="资源关键指标">
+          <div className="ps-card p-5 space-y-2">
+            <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
+              <HardDrive className="w-4 h-4 text-[color:var(--ps-accent)]" />
+              本机缓存文档
             </div>
-            <div>
-              <h2 className="font-display text-lg font-semibold">
-                本地资源总览
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
-                在本机管理语义模型和已移除的文档。切换上方标签，可恢复向量或清理音频缓存。
-              </p>
+            <p className="text-[28px] font-semibold tabular-nums text-[color:var(--ps-ink)]">
+              {documents.length}
+            </p>
+            <p className="text-[12.5px] text-[color:var(--ps-ink-muted)]">
+              离线阅读可用
+            </p>
+          </div>
+          <div className="ps-card p-5 space-y-2">
+            <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
+              <Cpu className="w-4 h-4 text-[color:var(--ps-success)]" />
+              MiniLM 本地向量
             </div>
+            <p className="text-[28px] font-semibold tabular-nums text-[color:var(--ps-ink)]">
+              {vectorChunkCount} 块
+            </p>
+            <p className="text-[12.5px] text-[color:var(--ps-ink-muted)] tabular-nums">
+              {formatBytes(embeddingModelState.cacheBytes)} 模型缓存
+            </p>
+          </div>
+          <div className="ps-card p-5 space-y-2">
+            <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
+              <ArchiveRestore className="w-4 h-4 text-[color:var(--ps-warm)]" />
+              已移除可恢复
+            </div>
+            <p className="text-[28px] font-semibold tabular-nums text-[color:var(--ps-ink)]">
+              {hiddenDocumentRecords.length}
+            </p>
+            <p className="text-[12.5px] text-[color:var(--ps-ink-muted)]">
+              可随时同步回本机
+            </p>
           </div>
         </section>
 
@@ -414,6 +438,8 @@ export default function ResourceManagement({
             ) : null}
           </div>
         </section>
+
+        <FontPackManagerCard compact />
 
         <section className="grid gap-4 md:grid-cols-2">
           <button

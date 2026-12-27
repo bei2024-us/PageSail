@@ -5,6 +5,7 @@ import { AppShell } from './components/AppShell';
 import { AboutDialog } from './components/AboutDialog';
 import { ShareInbox } from './components/ShareInbox';
 import { applyAestheticToDocument } from './lib/aestheticPreferences';
+import { hydrateActiveFontPackOnStartup } from './lib/fontPacks';
 import { dispatchOpenAppCapture, dispatchOpenAppSearch } from './lib/appShellEvents';
 import {
   cleanupTempReadingSession,
@@ -218,6 +219,10 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    void hydrateActiveFontPackOnStartup();
   }, []);
 
   useEffect(() => {

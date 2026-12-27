@@ -91,7 +91,7 @@
 
 /* Typography & Utility Primitives */
 .font-display {
-  font-family: var(--ps-font-display);
+  font-family: var(--ps-font-display-override, var(--ps-font-display));
 }
 
 .font-mono-data {
@@ -267,8 +267,12 @@
 .ps-reader-measure h2,
 .ps-reader-measure h3 {
   text-wrap: balance;
-  font-family: var(--ps-font-display);
+  font-family: var(--ps-font-display-override, var(--ps-font-display));
   letter-spacing: -0.015em;
+}
+
+.ps-reader-body {
+  font-family: var(--ps-font-reading, var(--ps-font-display));
 }
 .ps-reader-measure p {
   text-wrap: pretty;
@@ -550,8 +554,7 @@ dialog[aria-label="关于页航"] {
     width: min(21vw, 256px);
     max-height: calc(100dvh - 120px - env(safe-area-inset-bottom));
   }
-  .reader-column[data-panel="outline"] { padding-left: calc(min(21vw, 256px) + 28px); }
-  .reader-column[data-panel="qa"] { padding-right: calc(min(34vw, 392px) + 28px); }
+/* Reader 3-pane workbench now uses native flex columns instead of fixed paddings. */
   .reader-qa {
     left: auto;
     right: 16px;

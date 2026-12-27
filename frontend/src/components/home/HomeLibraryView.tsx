@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   CheckSquare,
   Ellipsis,
+  FileText,
   FolderInput,
   FolderPlus,
   History,
+  LayoutGrid,
+  Link2,
+  List,
+  Mic,
   Pencil,
-  Plus,
   Trash2,
   X,
 } from 'lucide-react';
@@ -17,11 +20,14 @@ import type { AestheticId } from '../../lib/aestheticPreferences';
 import { getOrCreateDeviceUUID } from '../../utils/device';
 import { getReadingProgressEntries, type ReadingProgressEntry } from '../../offline/readingProgress';
 import { getDocumentReadBlockReason } from '../../lib/documentReadiness';
+import { formatReadableDocumentTitle } from '../../lib/documentTitle';
 import { fileItems, loadFiling, nameFolder, removeFolder, type Filing } from '../../lib/folders';
-import { filterDocumentsByActiveCategory } from '../../lib/document-category';
+import { filterDocumentsByActiveCategory, resolveDocumentCategory } from '../../lib/document-category';
+import { MathRichText } from '../MathRichText';
 import { HomeHeroCard } from './HomeHeroCard';
 import { HomeFolderShelf } from './HomeFolderShelf';
 import { HomeDocumentRow } from './HomeDocumentRow';
+import { cn } from '../../lib/utils';
 
 interface HomeLibraryViewProps {
   active: boolean;
@@ -76,6 +82,7 @@ export function HomeLibraryView({
   const storageKey = 'pagesail.folders.v1:' + getOrCreateDeviceUUID();
   const [revision, refresh] = useState(0);
   const [folderView, setFolderView] = useState<string>('all');
+  const [layout, setLayout] = useState<'list' | 'grid'>('list');
   const [dialogMode, setDialogMode] = useState<FolderDialogMode>(null);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
@@ -164,7 +171,7 @@ export function HomeLibraryView({
   }
 
   function handleSelectFolder(folderId: string) {
-    setFolderView((prev) => (prev === folderId ? 'all' : folderId));
+    setFolderView(folderId);
     setSelected(null);
     setLimit(40);
   }
@@ -172,34 +179,30 @@ export function HomeLibraryView({
   const categoryTabs = ['全部', '文本类', '链接类', '文件类'] as const;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:px-8 space-y-6">
-      {/* Page Header (Editorial, calm, zero duplicate search buttons on desktop) */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p
-            className="text-[11px] font-medium uppercase tracking-[0.18em]"
-            style={{ color: 'var(--ps-ink-muted)' }}
-          >
-            Library
+    <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-9 space-y-8">
+      {/* Compact Top Utility Row (Desktop matches prototype 1:1; mobile uses shell header) */}
+      <div className="flex items-end justify-between gap-4">
+        <div className="hidden lg:block">
+          <h1 className="font-display text-[26px] font-semibold tracking-tight leading-tight text-balance text-[var(--ps-ink)]">
+            书架与资料库
+          </h1>
+          <p className="text-[13.5px] text-[var(--ps-ink-muted)] mt-1 tabular-nums">
+            共 {docs.length} 份资料 · 待整理 {counts.get('inbox') ?? 0} 项
           </p>
-          <h1
-            className="font-display mt-1 text-2xl sm:text-[28px] font-semibold tracking-tight"
-            style={{ color: 'var(--ps-ink)' }}
-          >
-            我的书架
+        </div>
+        <div className="lg:hidden">
+          <h1 className="font-display text-[22px] font-semibold tracking-tight leading-tight text-[var(--ps-ink)]">
+            书架与资料库
           </h1>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onSearch(true, folderView !== 'all' ? folderView : undefined)}
-            className="ps-btn-ghost h-8 px-2.5 text-xs"
-          >
-            <History size={14} />
-            <span>联想记录</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onSearch(true, folderView !== 'all' ? folderView : undefined)}
+          className="ps-btn-ghost h-8 px-2.5 text-[12.5px]"
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>联想记录</span>
+        </button>
       </div>
 
       {/* Hero Continue-Reading Card */}
@@ -215,54 +218,36 @@ export function HomeLibraryView({
         onOpenExplore={() => onNavigate('tree')}
       />
 
-      {/* Folders Shelf */}
+      {/* 5-Column Compact Vertical Folder Shelf */}
       <HomeFolderShelf
         folders={folders}
         counts={counts}
+        totalDocs={docs.length}
         activeFolder={folderView}
         onSelectFolder={handleSelectFolder}
         onNewFolder={() => openDialog('新建文件夹')}
       />
 
-      {/* Document List Section */}
-      <section aria-label="资料列表" className="space-y-3">
+      {/* Document Collection */}
+      <section aria-label="资料列表" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            {folderView !== 'all' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFolderView('all');
-                  setSelected(null);
-                }}
-                className="ps-btn-ghost h-7 px-2 text-xs"
-              >
-                <ArrowLeft size={14} />
-                <span>全部</span>
-              </button>
-            )}
-            <h2
-              className="font-display text-lg font-semibold tracking-tight truncate"
-              style={{ color: 'var(--ps-ink)' }}
-            >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h2 className="text-[17px] font-semibold tracking-[-0.01em] truncate text-[var(--ps-ink)]">
               {hereName}
             </h2>
-            <span
-              className="text-xs tabular-nums"
-              style={{ color: 'var(--ps-ink-muted)' }}
-            >
+            <span className="text-[12.5px] text-[var(--ps-ink-muted)] tabular-nums">
               {displayedList.length} 份
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {displayedList.length > 0 && (
               <button
                 type="button"
                 onClick={() => setSelected(selected ? null : [])}
-                className="ps-btn-ghost h-8 px-2.5 text-xs"
+                className="ps-btn-ghost h-8 px-2.5 text-[12.5px]"
               >
-                <CheckSquare size={14} />
+                <CheckSquare className="w-3.5 h-3.5" />
                 <span>{selected ? '取消选择' : '批量整理'}</span>
               </button>
             )}
@@ -273,17 +258,43 @@ export function HomeLibraryView({
                 onClick={() => openDialog('整理文件夹')}
                 className="ps-btn-ghost h-8 w-8 p-0"
               >
-                <Ellipsis size={16} />
+                <Ellipsis className="w-4 h-4" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={onCreate}
-              className="ps-btn-secondary h-8 px-3 text-xs"
+            <div
+              role="group"
+              aria-label="视图切换"
+              className="hidden sm:inline-flex items-center rounded-[8px] border border-[var(--ps-border)] bg-[var(--ps-surface)] p-0.5 ml-1"
             >
-              <Plus size={14} />
-              <span>新增资料</span>
-            </button>
+              <button
+                type="button"
+                aria-label="列表视图"
+                aria-pressed={layout === 'list'}
+                onClick={() => setLayout('list')}
+                className={cn(
+                  'grid place-items-center w-7 h-7 rounded-[6px] transition-colors',
+                  layout === 'list'
+                    ? 'bg-[var(--ps-bg-subtle)] text-[var(--ps-ink)]'
+                    : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)]',
+                )}
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="网格视图"
+                aria-pressed={layout === 'grid'}
+                onClick={() => setLayout('grid')}
+                className={cn(
+                  'grid place-items-center w-7 h-7 rounded-[6px] transition-colors',
+                  layout === 'grid'
+                    ? 'bg-[var(--ps-bg-subtle)] text-[var(--ps-ink)]'
+                    : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)]',
+                )}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -299,7 +310,7 @@ export function HomeLibraryView({
                 onClick={() => onSelectCategory(cat)}
                 className="ps-tab"
               >
-                {cat === '全部' ? '全部类型' : cat}
+                {cat === '全部' ? '全部' : cat.replace('类', '')}
               </button>
             );
           })}
@@ -307,11 +318,8 @@ export function HomeLibraryView({
 
         {/* Batch Selection Action Bar */}
         {selected && (
-          <div
-            className="ps-card-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border"
-            style={{ borderColor: 'var(--ps-border-strong)' }}
-          >
-            <div className="flex items-center gap-3 text-xs">
+          <div className="ps-card-subtle flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border border-[var(--ps-border-strong)]">
+            <div className="flex items-center gap-3 text-[12.5px]">
               <button
                 type="button"
                 onClick={() =>
@@ -321,12 +329,11 @@ export function HomeLibraryView({
                       : displayedList.map((d) => d.id),
                   )
                 }
-                className="font-medium"
-                style={{ color: 'var(--ps-accent)' }}
+                className="font-medium text-[var(--ps-accent)]"
               >
                 {selected.length === displayedList.length ? '取消全选' : '全选当前列表'}
               </button>
-              <span className="tabular-nums" style={{ color: 'var(--ps-ink-muted)' }}>
+              <span className="tabular-nums text-[var(--ps-ink-muted)]">
                 已选 {selected.length} 项
               </span>
             </div>
@@ -334,52 +341,100 @@ export function HomeLibraryView({
               type="button"
               disabled={selected.length === 0}
               onClick={() => openDialog('移至文件夹')}
-              className="ps-btn-primary h-7 px-3 text-xs"
+              className="ps-btn-primary h-7.5 px-3 text-[12px]"
             >
-              <FolderInput size={13} />
+              <FolderInput className="w-3.5 h-3.5" />
               <span>移动至文件夹</span>
             </button>
           </div>
         )}
 
-        {/* Document Rows */}
+        {/* List or 3-Column Grid View */}
         {displayedList.length > 0 ? (
-          <div className="ps-card overflow-hidden">
-            {displayedList.slice(0, limit).map((doc) => (
-              <HomeDocumentRow
-                key={doc.id}
-                doc={doc}
-                folderName={folderLabel(doc.id)}
-                progress={progressByDoc.get(doc.id) ?? null}
-                selecting={Boolean(selected)}
-                selected={Boolean(selected?.includes(doc.id))}
-                onSelectToggle={(id) =>
-                  setSelected((curr) => {
-                    if (!curr) return [id];
-                    return curr.includes(id)
-                      ? curr.filter((x) => x !== id)
-                      : [...curr, id];
-                  })
-                }
-                onOpen={onOpen}
-                onMove={(id) => {
-                  setSelected([id]);
-                  openDialog('移至文件夹');
-                }}
-                onManage={onManage}
-              />
-            ))}
-          </div>
+          layout === 'list' || selected ? (
+            <div className="ps-card divide-y divide-[var(--ps-border)] overflow-hidden">
+              {displayedList.slice(0, limit).map((doc) => (
+                <HomeDocumentRow
+                  key={doc.id}
+                  doc={doc}
+                  folderName={folderLabel(doc.id)}
+                  progress={progressByDoc.get(doc.id) ?? null}
+                  selecting={Boolean(selected)}
+                  selected={Boolean(selected?.includes(doc.id))}
+                  onSelectToggle={(id) =>
+                    setSelected((curr) => {
+                      if (!curr) return [id];
+                      return curr.includes(id)
+                        ? curr.filter((x) => x !== id)
+                        : [...curr, id];
+                    })
+                  }
+                  onOpen={onOpen}
+                  onMove={(id) => {
+                    setSelected([id]);
+                    openDialog('移至文件夹');
+                  }}
+                  onManage={onManage}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {displayedList.slice(0, limit).map((doc) => {
+                const title = formatReadableDocumentTitle(doc.title, doc.source_url);
+                const category = resolveDocumentCategory(doc);
+                const Icon =
+                  doc.document_type === 'voice_note' ? Mic : doc.source_url ? Link2 : FileText;
+                const progress = progressByDoc.get(doc.id);
+                const percent =
+                  progress && progress.totalParagraphs > 0
+                    ? Math.max(4, Math.min(100, Math.round(((progress.paragraphIndex + 1) / progress.totalParagraphs) * 100)))
+                    : 0;
+                const snippet = doc.raw_content
+                  .replace(/^#{1,6}\s+/gm, '')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 72);
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => onOpen(doc.id)}
+                    className="ps-card p-5 text-left flex flex-col justify-between gap-5 hover:border-[var(--ps-accent)] transition-colors"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ps-ink-muted)]">
+                          <Icon className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
+                          {category}
+                        </span>
+                        <span className="ps-tag bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)]">
+                          {doc.document_purpose === 'record' ? '记录' : '学习'}
+                        </span>
+                      </div>
+                      <h3 className="font-display text-[17px] font-semibold leading-[1.35] text-[var(--ps-ink)] line-clamp-2">
+                        <MathRichText text={title} inline compact />
+                      </h3>
+                      <p className="text-[13px] text-[var(--ps-ink-secondary)] line-clamp-2 leading-[1.5]">
+                        {snippet || '点击打开正文精读。'}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between text-[12px] text-[var(--ps-ink-muted)] pt-3 border-t border-[var(--ps-border)] tabular-nums">
+                      <span className="truncate">{folderLabel(doc.id)}</span>
+                      <span>已读 {percent}%</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )
         ) : (
           !loading && (
-            <div
-              className="ps-card p-8 text-center space-y-2"
-              style={{ color: 'var(--ps-ink-muted)' }}
-            >
-              <p className="text-sm font-medium" style={{ color: 'var(--ps-ink-secondary)' }}>
+            <div className="ps-card p-10 text-center space-y-2 text-[var(--ps-ink-muted)]">
+              <p className="text-[14px] font-medium text-[var(--ps-ink-secondary)]">
                 {folderView === 'all' ? '当前筛选条件下暂无资料' : '这个文件夹还是空的'}
               </p>
-              <p className="text-xs">可新增资料，或切换其他文件夹查看。</p>
+              <p className="text-[12.5px]">可点击左侧「采集资料」，或切换其他文件夹查看。</p>
             </div>
           )
         )}
@@ -389,7 +444,7 @@ export function HomeLibraryView({
             <button
               type="button"
               onClick={() => setLimit((n) => n + 40)}
-              className="ps-btn-secondary h-8 px-4 text-xs"
+              className="ps-btn-secondary h-8.5 px-4 text-[12.5px]"
             >
               显示更多（已显示 {limit} / {displayedList.length}）
             </button>
@@ -401,12 +456,7 @@ export function HomeLibraryView({
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-lg border px-4 py-2 text-xs font-medium shadow-md"
-          style={{
-            backgroundColor: 'var(--ps-surface-raised)',
-            borderColor: 'var(--ps-border-strong)',
-            color: 'var(--ps-ink)',
-          }}
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-[10px] bg-[var(--ps-ink)] text-[var(--ps-bg)] px-4 py-2 text-[12.5px] font-medium shadow-[var(--ps-shadow-lg)]"
         >
           {toast}
         </div>
@@ -426,11 +476,10 @@ export function HomeLibraryView({
             aria-modal="true"
             aria-label={dialogMode}
             onClick={(e) => e.stopPropagation()}
-            className="ps-card-elevated w-full max-w-sm p-5 space-y-4"
-            style={{ backgroundColor: 'var(--ps-surface-raised)', color: 'var(--ps-ink)' }}
+            className="ps-card-elevated w-full max-w-sm p-5 space-y-4 border border-[var(--ps-border-strong)]"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-semibold">{dialogMode}</h3>
+              <h3 className="font-display text-[16px] font-semibold">{dialogMode}</h3>
               <button
                 type="button"
                 aria-label="关闭"
@@ -440,7 +489,7 @@ export function HomeLibraryView({
                 }}
                 className="ps-btn-ghost h-8 w-8 p-0"
               >
-                <X size={16} />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -449,18 +498,17 @@ export function HomeLibraryView({
                 <button
                   type="button"
                   onClick={() => openDialog('重命名')}
-                  className="ps-btn-secondary h-9 px-3 text-sm justify-start"
+                  className="ps-btn-secondary h-9 px-3 text-[13.5px] justify-start"
                 >
-                  <Pencil size={15} />
+                  <Pencil className="w-4 h-4" />
                   <span>重命名文件夹</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => openDialog('删除文件夹')}
-                  className="ps-btn-secondary h-9 px-3 text-sm justify-start"
-                  style={{ color: 'var(--ps-danger)' }}
+                  className="ps-btn-secondary h-9 px-3 text-[13.5px] justify-start text-[var(--ps-danger)]"
                 >
-                  <Trash2 size={15} />
+                  <Trash2 className="w-4 h-4" />
                   <span>删除文件夹</span>
                 </button>
               </div>
@@ -468,14 +516,14 @@ export function HomeLibraryView({
 
             {dialogMode === '删除文件夹' && (
               <div className="space-y-4">
-                <p className="text-xs leading-relaxed" style={{ color: 'var(--ps-ink-secondary)' }}>
+                <p className="text-[13px] leading-relaxed text-[var(--ps-ink-secondary)]">
                   删除「{hereName}」后，其中的全部资料将回到「待整理」，不会被删除。
                 </p>
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setDialogMode(null)}
-                    className="ps-btn-secondary h-8 px-3 text-xs"
+                    className="ps-btn-secondary h-8.5 px-3.5 text-[13px]"
                   >
                     取消
                   </button>
@@ -486,8 +534,7 @@ export function HomeLibraryView({
                         setFolderView('all');
                       }
                     }}
-                    className="ps-btn-primary h-8 px-3 text-xs"
-                    style={{ backgroundColor: 'var(--ps-danger)', color: '#fff' }}
+                    className="ps-btn-primary h-8.5 px-3.5 text-[13px] bg-[var(--ps-danger)] text-white"
                   >
                     确认删除
                   </button>
@@ -500,10 +547,9 @@ export function HomeLibraryView({
                 <button
                   type="button"
                   onClick={() => openDialog('新建文件夹', true)}
-                  className="ps-btn-ghost h-9 px-3 text-sm justify-start"
-                  style={{ color: 'var(--ps-accent)' }}
+                  className="ps-btn-ghost h-9 px-3 text-[13.5px] justify-start text-[var(--ps-accent)]"
                 >
-                  <FolderPlus size={15} />
+                  <FolderPlus className="w-4 h-4" />
                   <span>新建文件夹并移入</span>
                 </button>
                 {[{ id: '', name: '待整理' }, ...folders].map((f) => (
@@ -516,7 +562,7 @@ export function HomeLibraryView({
                         `已移至「${f.name}」`,
                       )
                     }
-                    className="ps-btn-secondary h-9 px-3 text-sm justify-start"
+                    className="ps-btn-secondary h-9 px-3 text-[13.5px] justify-start"
                   >
                     {f.name}
                   </button>
@@ -547,28 +593,23 @@ export function HomeLibraryView({
                   placeholder="例如：课程笔记、论文精读"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  className="w-full rounded-lg border px-3 py-2 text-base sm:text-sm outline-none"
-                  style={{
-                    backgroundColor: 'var(--ps-bg-subtle)',
-                    borderColor: 'var(--ps-border-strong)',
-                    color: 'var(--ps-ink)',
-                  }}
+                  className="w-full h-10 rounded-[10px] border border-[var(--ps-border-strong)] bg-[var(--ps-surface)] px-3 text-base sm:text-[14px] outline-none focus:border-[var(--ps-accent)]"
                 />
-                <p className="text-[11px]" style={{ color: 'var(--ps-ink-muted)' }}>
+                <p className="text-[11.5px] text-[var(--ps-ink-muted)]">
                   文件夹与分类信息仅保存在当前设备上。
                 </p>
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setDialogMode(null)}
-                    className="ps-btn-secondary h-8 px-3 text-xs"
+                    className="ps-btn-secondary h-8.5 px-3.5 text-[13px]"
                   >
                     取消
                   </button>
                   <button
                     type="submit"
                     disabled={!draft.trim()}
-                    className="ps-btn-primary h-8 px-3.5 text-xs"
+                    className="ps-btn-primary h-8.5 px-4 text-[13px]"
                   >
                     保存
                   </button>
@@ -577,7 +618,7 @@ export function HomeLibraryView({
             )}
 
             {error && (
-              <p role="alert" className="text-xs" style={{ color: 'var(--ps-danger)' }}>
+              <p role="alert" className="text-[12.5px] text-[var(--ps-danger)]">
                 {error}
               </p>
             )}

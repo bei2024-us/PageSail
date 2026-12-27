@@ -16,6 +16,7 @@ import {
 } from '../lib/readingPreferences';
 import { ANSWER_LENGTH_OPTIONS, EVIDENCE_DENSITY_OPTIONS } from '../lib/readerQaPreferences';
 import { PodcastPicker, VoiceLabel, speedOptions } from '../components/PodcastPicker';
+import { FontPackManagerCard } from '../components/FontPackManagerCard';
 import ByokSettingsCard from '../components/ByokSettingsCard';
 import { DEFAULT_TTS_PREFERENCES, podcastVoices } from '../lib/ttsPreferences';
 
@@ -109,17 +110,19 @@ export default function Settings({ onBack }: { onBack: () => void }) {
       transition={{ duration: 0.12 }}
       className="min-h-screen bg-[var(--ps-bg)] font-sans text-[color:var(--ps-ink)]"
     >
-      <header className="mx-auto flex max-w-4xl items-center gap-3 px-4 pt-6 sm:px-6">
-        <button type="button" onClick={onBack} aria-label="返回" className="ps-btn-ghost size-10">
+      <header className="mx-auto flex max-w-[920px] items-center gap-3 px-4 pt-6 sm:px-6 lg:pt-9">
+        <button type="button" onClick={onBack} aria-label="返回" className="ps-btn-ghost size-10 lg:hidden">
           <ArrowLeft size={20} />
         </button>
         <div>
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-[color:var(--ps-ink-muted)]">Preferences</p>
-          <h1 className="mt-1 font-display text-2xl font-semibold">偏好设置</h1>
+          <h1 className="font-display text-[26px] font-semibold tracking-tight">偏好设置</h1>
+          <p className="mt-1 text-[13.5px] text-[color:var(--ps-ink-muted)]">
+            定制视觉风格、阅读字体与模型接入。
+          </p>
         </div>
       </header>
 
-      <main className="settings-grid mx-auto flex max-w-4xl flex-col gap-5 px-4 pb-16 pt-5 sm:px-6">
+      <main className="settings-grid mx-auto flex max-w-[920px] flex-col gap-6 px-4 pb-16 pt-6 sm:px-6">
         <section className="ps-card p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -166,6 +169,8 @@ export default function Settings({ onBack }: { onBack: () => void }) {
             未来可在此添加「繁花」等新主题，也可接入自定义 DIY 模板。
           </p>
         </section>
+
+        <FontPackManagerCard />
 
         <section className="ps-card min-w-0 p-4 sm:p-6">
           <div className="flex items-start justify-between gap-3">
