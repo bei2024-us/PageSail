@@ -47,6 +47,27 @@ class PdfTextRepairServiceTest(unittest.TestCase):
         )
         self.assertEqual(repaired, markdown)
 
+    def test_repairs_single_and_paired_symbols_adjacent_to_sub_sup_tags(self) -> None:
+        pdf_text = (
+            "The agent 𝜋𝜃 operates under the following system prompt. "
+            "from the final consolidated patch 𝑝∗ produced after four levels. "
+            "The JSON patch 𝑝∗ produced by Stage 3 is translated."
+        )
+        markdown = (
+            "The agent \ufffd<sub>\ufffd</sub> operates under the following system prompt. "
+            "from the final consolidated patch \ufffd<sup>∗</sup> produced after four levels. "
+            "The JSON patch \ufffd<sup>∗</sup> produced by Stage 3 is translated."
+        )
+        repaired = repair_pdf_replacement_chars(
+            markdown,
+            Path("/nonexistent.pdf"),
+            extracted_pdf_text=pdf_text,
+        )
+        self.assertNotIn("\ufffd", repaired)
+        self.assertIn("The agent π<sub>θ</sub> operates under the following", repaired)
+        self.assertIn("patch p<sup>∗</sup> produced after four", repaired)
+        self.assertIn("patch p<sup>∗</sup> produced by Stage 3", repaired)
+
 
 if __name__ == "__main__":
     unittest.main()
