@@ -1,0 +1,227 @@
+@import "katex/dist/katex.min.css";
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@layer base {
+  html {
+    background-color: var(--ps-bg);
+    color: var(--ps-ink);
+    font-family: var(--ps-font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    color-scheme: light;
+    overscroll-behavior: none;
+  }
+
+  html[data-theme='dark'] {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--ps-bg);
+    color: var(--ps-ink);
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  button,
+  [role='button'],
+  select,
+  input[type='checkbox'],
+  input[type='radio'] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.48;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ps-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--ps-selection-bg);
+    color: var(--ps-selection-ink);
+  }
+
+  /* Subtle themed scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ps-scrollbar-thumb) var(--ps-scrollbar-track);
+  }
+}
+
+.font-display {
+  font-family: var(--ps-font-display);
+}
+
+.font-mono-data {
+  font-family: var(--ps-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.text-pretty {
+  text-wrap: pretty;
+}
+
+/* Reader typography */
+.ps-reader-measure {
+  max-width: 68ch;
+  margin-inline: auto;
+}
+
+.ps-reader-measure h1,
+.ps-reader-measure h2,
+.ps-reader-measure h3 {
+  text-wrap: balance;
+  font-family: var(--ps-font-display);
+  letter-spacing: -0.015em;
+}
+
+.ps-reader-measure p {
+  text-wrap: pretty;
+}
+
+.ps-reader-measure a {
+  text-underline-position: from-font;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+/* KaTeX overflow safety */
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding-block: 0.35rem;
+  margin-block: 0.75rem;
+}
+
+.katex-display > .katex {
+  max-width: none;
+}
+
+html[data-theme='dark'] .katex {
+  color: var(--ps-ink);
+}
+
+/* Soft artwork scrim for readable typography over hero banners */
+.ps-hero-scrim {
+  background: var(--ps-hero-scrim);
+}
+
+/* Subtle wormhole highlight when jumping from RAG/Player/Graph */
+@keyframes ps-wormhole-flash {
+  0% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+  18% {
+    background-color: var(--ps-wormhole-bg);
+    box-shadow: 0 0 0 1px var(--ps-wormhole-ring);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.ps-wormhole-hit {
+  border-radius: 10px;
+  animation: ps-wormhole-flash 2.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle animated audio bars */
+@keyframes ps-audio-wave {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.ps-wave-bar {
+  transform-origin: bottom center;
+  animation: ps-audio-wave 1.1s ease-in-out infinite;
+}
+
+/* Voice capture ripple */
+@keyframes ps-ripple-expand {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.ps-ripple-ring {
+  animation: ps-ripple-expand 2.2s cubic-bezier(0.2, 0.65, 0.35, 1) infinite;
+}
+
+/* Native dialog polish with Baseline-safe fallback */
+dialog.ps-dialog::backdrop {
+  background: rgba(14, 18, 22, 0.44);
+  backdrop-filter: blur(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  .ps-wormhole-hit,
+  .ps-wave-bar,
+  .ps-ripple-ring {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Ensure crisp dark-mode contrast on subtle artwork headers */
+html[data-theme='dark'] .ps-artwork-adaptive {
+  filter: brightness(0.76) contrast(1.06);
+}
+
+/* Surface helpers that declare elevation ONCE (border OR shadow) */
+.ps-card {
+  background-color: var(--ps-surface);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius-card);
+}
+
+.ps-card-elevated {
+  background-color: var(--ps-surface-raised);
+  box-shadow: var(--ps-shadow-md);
+  border-radius: var(--ps-radius-card);
+}
+
+.ps-card-subtle {
+  background-color: var(--ps-bg-subtle);
+  border-radius: var(--ps-radius-panel);
+}
+
+/* Subtle horizontal scrollbar hide utility */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
