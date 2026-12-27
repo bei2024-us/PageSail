@@ -184,8 +184,8 @@ export function UnifiedSearchModal() {
         </div>
 
         {/* Scope & Mode Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[var(--ps-bg-subtle)] border-b border-[var(--ps-border)] text-[12px]">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 border-b border-[var(--ps-border)] text-[12px]">
+          <div className="flex items-center gap-4 overflow-x-auto no-scrollbar">
             {(
               [
                 ['docs', '资料正文'],
@@ -198,25 +198,21 @@ export function UnifiedSearchModal() {
               <button
                 key={id}
                 type="button"
+                data-active={tab === id}
                 onClick={() => setTab(id)}
-                className={cn(
-                  'h-7 px-2.5 rounded-md font-medium whitespace-nowrap transition-colors',
-                  tab === id
-                    ? 'bg-[var(--ps-surface)] text-[var(--ps-accent)] shadow-[var(--ps-shadow-sm)]'
-                    : 'text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)]',
-                )}
+                className="ps-tab py-2.5 text-[12.5px]"
               >
                 {label}
               </button>
             ))}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 py-1.5">
             <select
               value={scopeFolderId}
               onChange={(e) => setScopeFolderId(e.target.value)}
               aria-label="检索范围"
-              className="h-7 px-2 rounded-md border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[12px]"
+              className="ps-select h-7 px-2 text-[12px]"
             >
               <option value="all">全部个人库</option>
               {folders.map((f) => (
@@ -283,7 +279,7 @@ export function UnifiedSearchModal() {
                   className="w-full p-3.5 rounded-[12px] border border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-accent)] text-left transition-colors space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={cn('text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap', badge.cls)}>
+                    <span className={cn('ps-tag', badge.cls)}>
                       {badge.label}
                     </span>
                     <span className="text-[11.5px] text-[var(--ps-ink-muted)] inline-flex items-center gap-1 truncate">

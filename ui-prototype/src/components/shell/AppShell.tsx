@@ -145,12 +145,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 setOverlay('captureOpen', true);
               }}
               className={cn(
-                'w-full flex items-center justify-center gap-1.5 rounded-[var(--ps-radius-control)] bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] hover:bg-[var(--ps-accent-hover)] font-medium transition-colors',
-                sidebarCollapsed ? 'h-9' : 'h-9 px-3 text-[13px]',
+                'ps-btn-secondary w-full text-[13px]',
+                sidebarCollapsed ? 'h-9 px-0' : 'h-9 px-3',
               )}
               title="采集新资料"
             >
-              <Plus className="w-4 h-4 shrink-0" />
+              <Plus className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
               {!sidebarCollapsed && <span>采集资料</span>}
             </button>
           </div>
@@ -174,26 +174,22 @@ export function AppShell({ children }: { children: ReactNode }) {
                   aria-current={active ? 'page' : undefined}
                   title={sidebarCollapsed ? item.label : undefined}
                   className={cn(
-                    'w-full flex items-center gap-2.5 rounded-[var(--ps-radius-control)] transition-colors text-[13.5px]',
-                    sidebarCollapsed ? 'justify-center h-10 px-0' : 'h-9.5 px-2.5',
+                    'w-full flex items-center gap-2.5 rounded-[8px] border transition-colors text-[13.5px]',
+                    sidebarCollapsed ? 'justify-center h-10 px-0' : 'h-9 px-2.5',
                     active
-                      ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)] font-medium'
-                      : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)]',
+                      ? 'bg-[var(--ps-surface)] border-[var(--ps-border)] text-[var(--ps-ink)] font-medium shadow-[var(--ps-shadow-sm)]'
+                      : 'border-transparent text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)]',
                   )}
                 >
-                  <Icon className="w-[17px] h-[17px] shrink-0" strokeWidth={active ? 2 : 1.75} />
+                  <Icon
+                    className={cn('w-[17px] h-[17px] shrink-0', active && 'text-[var(--ps-accent)]')}
+                    strokeWidth={active ? 2 : 1.75}
+                  />
                   {!sidebarCollapsed && (
                     <>
                       <span className="flex-1 text-left truncate">{item.label}</span>
                       {badgeCount > 0 && (
-                        <span
-                          className={cn(
-                            'tabular-nums text-[11px] font-medium min-w-[18px] h-[18px] px-1 rounded-full grid place-items-center',
-                            active
-                              ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]'
-                              : 'bg-[var(--ps-surface)] text-[var(--ps-ink-muted)]',
-                          )}
-                        >
+                        <span className="tabular-nums text-[12px] text-[var(--ps-ink-muted)]">
                           {badgeCount}
                         </span>
                       )}
@@ -277,7 +273,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   setOverlay('captureOpen', true);
                 }}
                 aria-label="采集资料"
-                className="flex items-center gap-1 h-9 px-3 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[13px] font-medium"
+                className="ps-btn-primary h-9 px-3 text-[13px]"
               >
                 <Plus className="w-4 h-4" />
                 <span>采集</span>
@@ -361,7 +357,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-[68px] left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--ps-ink)] text-[var(--ps-bg)] text-[13px] font-medium shadow-[var(--ps-shadow-lg)] max-w-[90vw] pointer-events-none"
+          className="fixed top-[68px] left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2 px-3.5 py-1.5 rounded-[8px] bg-[var(--ps-ink)] text-[var(--ps-bg)] text-[12.5px] font-medium shadow-[var(--ps-shadow-lg)] max-w-[90vw] pointer-events-none"
         >
           <span className="truncate">{toast}</span>
           <button

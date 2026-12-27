@@ -33,7 +33,7 @@ export function SettingsView() {
           <button
             type="button"
             onClick={toggleTheme}
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-[var(--ps-border)] text-[12.5px] font-medium"
+            className="ps-btn-secondary h-8 px-3 text-[12.5px]"
           >
             {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             {theme === 'dark' ? '浅色书页' : '深色墨夜'}
@@ -81,18 +81,14 @@ export function SettingsView() {
             默认「沉浸模式」仅运行本机 MiniLM 检索，不会在滚动时自动外发云端请求。
           </p>
         </div>
-        <div className="flex p-1 rounded-full bg-[var(--ps-bg-subtle)] border border-[var(--ps-border)]">
+        <div className="ps-tab-bar gap-5">
           {(['immersive', 'sky'] as const).map((m) => (
             <button
               key={m}
               type="button"
+              data-active={defaultReadingMode === m}
               onClick={() => setDefaultReadingMode(m)}
-              className={cn(
-                'h-8 px-4 rounded-full text-[13px] font-medium transition-colors',
-                defaultReadingMode === m
-                  ? 'bg-[var(--ps-surface)] text-[var(--ps-accent)] shadow-[var(--ps-shadow-sm)]'
-                  : 'text-[var(--ps-ink-secondary)]',
-              )}
+              className="ps-tab"
             >
               {m === 'immersive' ? '沉浸模式' : '思跃模式'}
             </button>

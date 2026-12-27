@@ -40,20 +40,16 @@ export function PlayerView() {
   return (
     <div className="max-w-[1160px] mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-9 space-y-6">
       {/* Track Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-[24px] font-semibold">伴读与织锦音频</h1>
-        <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--ps-border)]">
+        <h1 className="font-display text-[24px] font-semibold pb-2.5">伴读与织锦音频</h1>
+        <div className="flex gap-5">
           {tracks.map((t) => (
             <button
               key={t.id}
               type="button"
+              data-active={t.id === track.id}
               onClick={() => playTrack(t.id, false)}
-              className={cn(
-                'h-8 px-3.5 rounded-full text-[12.5px] font-medium border transition-colors',
-                t.id === track.id
-                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
-                  : 'border-[var(--ps-border)] text-[var(--ps-ink-secondary)] hover:border-[var(--ps-border-strong)]',
-              )}
+              className="ps-tab pb-2.5"
             >
               {t.kind === 'mind_sync' ? '思想织锦' : '单篇伴读'}
             </button>

@@ -1,8 +1,8 @@
 import {
   ArrowUpRight,
+  Cpu,
   Languages,
   Send,
-  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -98,20 +98,20 @@ export function ReaderStudyInspector() {
         aria-label="研读辅助抽屉"
         className="fixed inset-x-0 bottom-0 h-[76dvh] lg:static lg:h-[calc(100dvh-56px)] lg:w-[376px] lg:sticky lg:top-14 z-50 flex flex-col shrink-0 bg-[var(--ps-surface)] border-t lg:border-t-0 lg:border-l border-[var(--ps-border)] rounded-t-[20px] lg:rounded-none overflow-hidden"
       >
-        {/* Header & Unified 3 Tabs */}
-        <div className="px-4 pt-3 pb-2.5 border-b border-[var(--ps-border)] space-y-2.5">
+        {/* Header & Unified 3 Editorial Underline Tabs */}
+        <div className="px-4 pt-3 border-b border-[var(--ps-border)] space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="text-[14.5px] font-semibold">研读辅助</h2>
             <button
               type="button"
               onClick={() => setInspectorOpen(false)}
               aria-label="收起研读辅助"
-              className="grid place-items-center w-8 h-8 rounded-lg text-[var(--ps-ink-muted)] hover:bg-[var(--ps-bg-subtle)] hover:text-[var(--ps-ink)]"
+              className="ps-btn-ghost w-8 h-8"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-[var(--ps-bg-subtle)]">
+          <div className="flex items-center gap-5">
             {(
               [
                 ['clues', '思跃联想'],
@@ -122,13 +122,9 @@ export function ReaderStudyInspector() {
               <button
                 key={id}
                 type="button"
+                data-active={inspectorTab === id}
                 onClick={() => setInspectorTab(id)}
-                className={cn(
-                  'h-8 rounded-[7px] text-[12.5px] font-medium transition-colors whitespace-nowrap',
-                  inspectorTab === id
-                    ? 'bg-[var(--ps-surface)] text-[var(--ps-accent)] shadow-[var(--ps-shadow-sm)]'
-                    : 'text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)]',
-                )}
+                className="ps-tab"
               >
                 {label}
               </button>
@@ -162,7 +158,7 @@ export function ReaderStudyInspector() {
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className={cn(
-                          'text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap',
+                          'ps-tag',
                           clue.channel === 'local_minilm'
                             ? 'bg-[var(--ps-success-soft)] text-[var(--ps-success)]'
                             : 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]',
@@ -222,59 +218,49 @@ export function ReaderStudyInspector() {
 
           {inspectorTab === 'qa' && (
             <div className="flex flex-col h-full min-h-[380px] gap-3">
-              {/* 4-tier Scope & 3-tier Depth */}
-              <div className="space-y-2.5 pb-3 border-b border-[var(--ps-border)]">
-                <div className="space-y-1.5">
-                  <span className="text-[11.5px] font-medium text-[var(--ps-ink-muted)]">检索范围（4 档）</span>
-                  <div className="flex flex-wrap gap-1.5">
+              {/* Compact 2-column Scope & Depth Selects (replaces 7 pills) */}
+              <div className="grid grid-cols-2 gap-2.5 pb-3 border-b border-[var(--ps-border)] items-end">
+                <label className="block space-y-1.5">
+                  <span className="flex items-center h-4 text-[11.5px] font-medium text-[var(--ps-ink-muted)]">检索范围</span>
+                  <select
+                    value={qaScope}
+                    onChange={(e) => setQaScope(e.target.value as QaScope)}
+                    aria-label="检索范围"
+                    className="ps-select w-full h-8.5 px-2.5 text-[12.5px]"
+                  >
                     {SCOPE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setQaScope(opt.id)}
-                        className={cn(
-                          'h-7 px-2.5 rounded-full text-[11.5px] font-medium border transition-colors',
-                          qaScope === opt.id
-                            ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
-                            : 'border-[var(--ps-border)] text-[var(--ps-ink-secondary)] hover:border-[var(--ps-border-strong)]',
-                        )}
-                      >
+                      <option key={opt.id} value={opt.id}>
                         {opt.label}
-                      </button>
+                      </option>
                     ))}
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11.5px] font-medium text-[var(--ps-ink-muted)]">回答深度（3 档）</span>
+                  </select>
+                </label>
+                <label className="block space-y-1.5">
+                  <span className="flex items-center justify-between h-4">
+                    <span className="text-[11.5px] font-medium text-[var(--ps-ink-muted)]">回答深度</span>
                     {qaMessages.length > 0 && (
                       <button
                         type="button"
                         onClick={clearQaMessages}
-                        className="text-[11.5px] text-[var(--ps-ink-muted)] hover:text-[var(--ps-danger)]"
+                        className="text-[11px] text-[var(--ps-ink-muted)] hover:text-[var(--ps-danger)]"
                       >
                         清空
                       </button>
                     )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[var(--ps-bg-subtle)]">
+                  </span>
+                  <select
+                    value={qaDepth}
+                    onChange={(e) => setQaDepth(e.target.value as QaDepth)}
+                    aria-label="回答深度"
+                    className="ps-select w-full h-8.5 px-2.5 text-[12.5px]"
+                  >
                     {DEPTH_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setQaDepth(opt.id)}
-                        className={cn(
-                          'h-7 rounded-md text-[12px] font-medium transition-colors',
-                          qaDepth === opt.id
-                            ? 'bg-[var(--ps-surface)] text-[var(--ps-ink)] shadow-[var(--ps-shadow-sm)]'
-                            : 'text-[var(--ps-ink-muted)]',
-                        )}
-                      >
+                      <option key={opt.id} value={opt.id}>
                         {opt.label}
-                      </button>
+                      </option>
                     ))}
-                  </div>
-                </div>
+                  </select>
+                </label>
               </div>
 
               {/* Conversation list */}
@@ -309,7 +295,7 @@ export function ReaderStudyInspector() {
                     )}
                     {msg.providerLabel && (
                       <p className="text-[11px] text-[var(--ps-ink-muted)] flex items-center gap-1">
-                        <Sparkles className="w-3 h-3" />
+                        <Cpu className="w-3 h-3" />
                         {msg.providerLabel}
                       </p>
                     )}
@@ -351,7 +337,7 @@ export function ReaderStudyInspector() {
                   <Languages className="w-4 h-4 text-[var(--ps-accent)]" />
                   渐进多语翻译
                 </h3>
-                <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-[var(--ps-bg-subtle)]">
+                <div className="ps-tab-bar gap-4">
                   {(
                     [
                       ['source', '原文'],
@@ -362,13 +348,9 @@ export function ReaderStudyInspector() {
                     <button
                       key={id}
                       type="button"
+                      data-active={translationMode === id}
                       onClick={() => setTranslationMode(id)}
-                      className={cn(
-                        'h-7.5 rounded-[7px] text-[12px] font-medium',
-                        translationMode === id
-                          ? 'bg-[var(--ps-surface)] text-[var(--ps-accent)] shadow-[var(--ps-shadow-sm)]'
-                          : 'text-[var(--ps-ink-secondary)]',
-                      )}
+                      className="ps-tab text-[12.5px]"
                     >
                       {label}
                     </button>
@@ -411,7 +393,7 @@ export function ReaderStudyInspector() {
                     <button
                       type="button"
                       onClick={() => setReaderFontSize(Math.max(14, readerFontSize - 1))}
-                      className="w-8 h-8 rounded-lg border border-[var(--ps-border)]"
+                      className="ps-btn-secondary w-8 h-8 text-[12.5px]"
                     >
                       A-
                     </button>
@@ -419,7 +401,7 @@ export function ReaderStudyInspector() {
                     <button
                       type="button"
                       onClick={() => setReaderFontSize(Math.min(22, readerFontSize + 1))}
-                      className="w-8 h-8 rounded-lg border border-[var(--ps-border)]"
+                      className="ps-btn-secondary w-8 h-8 text-[12.5px]"
                     >
                       A+
                     </button>

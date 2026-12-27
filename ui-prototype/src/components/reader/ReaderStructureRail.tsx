@@ -23,27 +23,20 @@ export function ReaderStructureRail() {
       className="hidden md:flex flex-col w-[248px] shrink-0 border-r border-[var(--ps-border)] bg-[var(--ps-bg-subtle)] h-[calc(100dvh-56px)] sticky top-14 overflow-y-auto px-4 pt-5 pb-16 space-y-6"
     >
       {/* Semantic TextFold Selector */}
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">语义折叠层级</p>
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-[10px] bg-[var(--ps-surface)] border border-[var(--ps-border)]">
-          {FOLD_LEVELS.map((lvl) => {
-            const active = textFoldLevel === lvl.id;
-            return (
-              <button
-                key={lvl.id}
-                type="button"
-                onClick={() => setTextFoldLevel(lvl.id)}
-                className={cn(
-                  'py-1.5 rounded-[7px] text-[12px] font-medium transition-colors whitespace-nowrap',
-                  active
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]'
-                    : 'text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)]',
-                )}
-              >
-                {lvl.label}
-              </button>
-            );
-          })}
+        <div className="ps-tab-bar gap-3">
+          {FOLD_LEVELS.map((lvl) => (
+            <button
+              key={lvl.id}
+              type="button"
+              data-active={textFoldLevel === lvl.id}
+              onClick={() => setTextFoldLevel(lvl.id)}
+              className="ps-tab flex-1 text-[12px]"
+            >
+              {lvl.label}
+            </button>
+          ))}
         </div>
         <p className="text-[11.5px] text-[var(--ps-ink-muted)]">
           {FOLD_LEVELS.find((l) => l.id === textFoldLevel)?.desc}

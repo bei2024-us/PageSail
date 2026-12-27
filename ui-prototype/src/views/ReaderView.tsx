@@ -81,27 +81,25 @@ export function ReaderView() {
           <article className="flex-1 min-w-0 px-5 sm:px-8 lg:px-12 py-8 lg:py-12">
             <div className="ps-reader-measure space-y-7">
               {/* Mobile TextFold & View quick row */}
-              <div className="flex md:hidden flex-wrap items-center gap-2 pb-2">
-                {(['L1', 'L2', 'L3'] as const).map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setTextFoldLevel(lvl)}
-                    className={cn(
-                      'h-8 px-3 rounded-full text-[12px] font-medium border',
-                      textFoldLevel === lvl
-                        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
-                        : 'border-[var(--ps-border)] text-[var(--ps-ink-secondary)]',
-                    )}
-                  >
-                    {lvl === 'L1' ? 'L1 地图' : lvl === 'L2' ? 'L2 主干' : 'L3 原文'}
-                  </button>
-                ))}
+              <div className="flex md:hidden items-center justify-between gap-2 pb-1 border-b border-[var(--ps-border)]">
+                <div className="flex items-center gap-3.5">
+                  {(['L1', 'L2', 'L3'] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      data-active={textFoldLevel === lvl}
+                      onClick={() => setTextFoldLevel(lvl)}
+                      className="ps-tab text-[12.5px]"
+                    >
+                      {lvl === 'L1' ? 'L1 地图' : lvl === 'L2' ? 'L2 主干' : 'L3 原文'}
+                    </button>
+                  ))}
+                </div>
                 {activeDoc.hasPdfDualPane && (
                   <button
                     type="button"
                     onClick={() => setReaderViewMode('dual-pane')}
-                    className="h-8 px-3 rounded-full text-[12px] border border-[var(--ps-border)] text-[var(--ps-ink-secondary)]"
+                    className="ps-btn-secondary h-7.5 px-2.5 text-[12px] mb-1"
                   >
                     双栏原页
                   </button>
@@ -192,7 +190,7 @@ export function ReaderView() {
                       {activeDoc.studyMapSummary.keyConcepts.map((c) => (
                         <span
                           key={c}
-                          className="px-3 py-1 rounded-full text-[12.5px] font-medium bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]"
+                          className="ps-tag text-[12px] px-2.5 py-1 bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)] border border-[var(--ps-border)]"
                         >
                           {c}
                         </span>

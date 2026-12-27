@@ -26,14 +26,14 @@ export function ResourcesView() {
 
   return (
     <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-9 space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--ps-border)]">
+        <div className="space-y-1 pb-3">
           <h1 className="font-display text-[26px] font-semibold">设备与资源管理</h1>
           <p className="text-[13.5px] text-[var(--ps-ink-muted)]">
             管理本机离线文档缓存、MiniLM 向量索引副本与伴读音频存储占用。
           </p>
         </div>
-        <div className="flex items-center p-1 rounded-full bg-[var(--ps-bg-subtle)] border border-[var(--ps-border)]">
+        <div className="flex items-center gap-5">
           {(
             [
               ['overview', '存储概览'],
@@ -44,13 +44,9 @@ export function ResourcesView() {
             <button
               key={id}
               type="button"
+              data-active={resourceTab === id}
               onClick={() => setResourceTab(id)}
-              className={cn(
-                'h-8 px-3.5 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap',
-                resourceTab === id
-                  ? 'bg-[var(--ps-surface)] text-[var(--ps-accent)] shadow-[var(--ps-shadow-sm)]'
-                  : 'text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)]',
-              )}
+              className="ps-tab pb-3"
             >
               {label}
             </button>

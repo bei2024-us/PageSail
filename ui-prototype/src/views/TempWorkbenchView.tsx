@@ -90,8 +90,8 @@ export function TempWorkbenchView() {
               外部微信 / QQ 分享的文件在此独立存放，与正式书架严格隔离。对照查旧库默认零外发，仅查询本机已存资料。
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--ps-success-soft)] text-[var(--ps-success)] text-[12.5px] font-medium whitespace-nowrap">
-            <ShieldCheck className="w-4 h-4" />
+          <span className="ps-tag px-2.5 py-1 text-[12px] bg-[var(--ps-success-soft)] text-[var(--ps-success)]">
+            <ShieldCheck className="w-3.5 h-3.5" />
             零外发 · 仅查本机
           </span>
         </div>

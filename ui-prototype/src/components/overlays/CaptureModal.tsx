@@ -47,7 +47,7 @@ export function CaptureModal() {
         </div>
 
         {/* Channel tabs */}
-        <div className="flex gap-1 p-2.5 bg-[var(--ps-bg-subtle)] border-b border-[var(--ps-border)] overflow-x-auto no-scrollbar">
+        <div className="ps-tab-bar px-5 gap-5 overflow-x-auto no-scrollbar">
           {(
             [
               ['paste', '快速粘贴', ClipboardPaste],
@@ -60,13 +60,9 @@ export function CaptureModal() {
             <button
               key={id}
               type="button"
+              data-active={tab === id}
               onClick={() => setOverlay('captureTab', id)}
-              className={cn(
-                'inline-flex items-center gap-1.5 h-8 px-3 rounded-[8px] text-[12.5px] font-medium whitespace-nowrap transition-colors',
-                tab === id
-                  ? 'bg-[var(--ps-surface)] text-[var(--ps-accent)] shadow-[var(--ps-shadow-sm)]'
-                  : 'text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)]',
-              )}
+              className="ps-tab py-2.5"
             >
               <Icon className="w-3.5 h-3.5" />
               {label}
@@ -85,7 +81,7 @@ export function CaptureModal() {
               <button
                 type="button"
                 onClick={() => setOverlay('duplicateDialogOpen', true)}
-                className="inline-flex items-center h-8 px-3.5 rounded-full bg-[var(--ps-surface)] border border-[var(--ps-border-strong)] text-[12px] font-medium hover:border-[var(--ps-accent)]"
+                className="ps-btn-secondary h-8 px-3.5 text-[12px]"
               >
                 演示重复 PDF 拦截弹窗
               </button>
@@ -136,9 +132,9 @@ export function CaptureModal() {
                   type="button"
                   onClick={() => setPurpose(p)}
                   className={cn(
-                    'h-7 px-3 rounded-full text-[12px] font-medium border transition-colors',
+                    'h-7 px-3 rounded-[6px] text-[12px] font-medium border transition-colors',
                     purpose === p
-                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
+                      ? 'border-[var(--ps-ink)] bg-[var(--ps-surface)] text-[var(--ps-ink)] shadow-[0_1px_1px_rgba(28,33,36,0.05)]'
                       : 'border-[var(--ps-border)] text-[var(--ps-ink-secondary)]',
                   )}
                 >

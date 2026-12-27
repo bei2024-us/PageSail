@@ -1,4 +1,4 @@
-import { ArrowUpRight, Headphones, Plus, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Headphones, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { INITIAL_INSIGHT_EDGES, INITIAL_INSIGHT_NODES } from '../data/mockWorkspace';
 import { usePrototypeStore } from '../store/usePrototypeStore';
@@ -37,7 +37,7 @@ export function ExploreView() {
               将散落的精读笔记、公式推导与语音速记织成可溯源的概念图谱与周期回顾。
             </p>
           </div>
-          <div className="flex items-center p-1 rounded-full bg-[var(--ps-surface)] border border-[var(--ps-border)]">
+          <div className="flex items-center gap-5 px-4 rounded-[9px] bg-[var(--ps-surface)] border border-[var(--ps-border)]">
             {(
               [
                 ['tree', '知识图谱'],
@@ -47,13 +47,9 @@ export function ExploreView() {
               <button
                 key={id}
                 type="button"
+                data-active={exploreTab === id}
                 onClick={() => setExploreTab(id)}
-                className={cn(
-                  'h-8 px-4 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap',
-                  exploreTab === id
-                    ? 'bg-[var(--ps-accent)] text-[var(--ps-accent-ink)]'
-                    : 'text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)]',
-                )}
+                className="ps-tab py-2.5"
               >
                 {label}
               </button>
@@ -138,7 +134,7 @@ export function ExploreView() {
           {/* Evidence Inspector */}
           <aside className="lg:col-span-4 ps-card p-5 space-y-4">
             <div className="space-y-1.5">
-              <span className="text-[11.5px] font-medium px-2 py-0.5 rounded-full bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)]">
+              <span className="ps-tag bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)] border border-[var(--ps-border)]">
                 {selectedNode.kind === 'topic' ? '主题簇节点' : '关联文档节点'}
               </span>
               <h2 className="font-display text-[20px] font-semibold pt-1">{selectedNode.label}</h2>
@@ -181,7 +177,7 @@ export function ExploreView() {
             <button
               type="button"
               onClick={triggerNewArchive}
-              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-[var(--ps-radius-control)] bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[13px] font-medium hover:bg-[var(--ps-accent-hover)]"
+              className="ps-btn-primary h-9 px-4 text-[13px]"
             >
               <Plus className="w-4 h-4" />
               生成本期复盘
@@ -214,7 +210,7 @@ export function ExploreView() {
                       {arc.keywords.map((kw) => (
                         <span
                           key={kw}
-                          className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)]"
+                          className="ps-tag bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)]"
                         >
                           {kw}
                         </span>
@@ -227,9 +223,9 @@ export function ExploreView() {
                         playTrack(arc.trackId, true);
                         navigate('player');
                       }}
-                      className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[var(--ps-accent-soft)] text-[var(--ps-accent)] text-[12px] font-medium hover:opacity-90"
+                      className="ps-btn-secondary h-8 px-3 text-[12px]"
                     >
-                      <Headphones className="w-3.5 h-3.5" />
+                      <Headphones className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
                       收听复盘
                     </button>
                   </div>
@@ -239,7 +235,7 @@ export function ExploreView() {
           </div>
 
           <div className="ps-card-subtle p-4 flex items-center gap-2.5 text-[12.5px] text-[var(--ps-ink-secondary)]">
-            <Sparkles className="w-4 h-4 text-[var(--ps-warm)] shrink-0" />
+            <Headphones className="w-4 h-4 text-[var(--ps-accent)] shrink-0" />
             <span>双击播放器中的任意一句复盘台词，可直接跳转回对应资料段落核查出处。</span>
           </div>
         </div>

@@ -92,7 +92,7 @@ export function ReaderHandwrittenView() {
         <section className="lg:col-span-5 ps-card p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-[19px] font-semibold">手写索引卡审核</h2>
-            <span className="text-[11.5px] px-2 py-0.5 rounded-full bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)]">
+            <span className="ps-tag bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)] border border-[var(--ps-border)]">
               {card?.status === 'confirmed' ? '已确认' : '草稿待审'}
             </span>
           </div>

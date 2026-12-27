@@ -1,4 +1,4 @@
-import { Check, Copy, EyeOff, Image as ImageIcon, Moon, RotateCcw, Sparkles, Sun, Upload, X } from 'lucide-react';
+import { Check, Copy, EyeOff, Image as ImageIcon, Moon, RotateCcw, SlidersHorizontal, Sun, Upload, X } from 'lucide-react';
 import { useState } from 'react';
 import { AESTHETIC_PRESETS, ARTWORK_PATHS, ARTWORK_SETS, ARTWORK_SLOTS } from '../../data/artworks';
 import { usePrototypeStore } from '../../store/usePrototypeStore';
@@ -65,10 +65,10 @@ export function VisualReviewStudio() {
       <button
         type="button"
         onClick={() => setStudioOpen(true)}
-        className="fixed bottom-[68px] right-3 lg:bottom-5 lg:right-auto lg:left-4 z-40 flex items-center gap-1.5 h-8 lg:h-9 px-2.5 lg:px-3 rounded-full bg-[var(--ps-surface-raised)] border border-[var(--ps-border-strong)] text-[12px] lg:text-[12.5px] font-medium text-[var(--ps-ink)] shadow-[var(--ps-shadow-md)] hover:border-[var(--ps-accent)] hover:text-[var(--ps-accent)] transition-colors"
+        className="ps-btn-secondary fixed bottom-[68px] right-3 lg:bottom-5 lg:right-auto lg:left-4 z-40 h-8 px-2.5 text-[12px]"
         title="打开视觉验收面板（Shift+V 可完全隐藏）"
       >
-        <Sparkles className="w-3.5 h-3.5 text-[var(--ps-warm)]" />
+        <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--ps-ink-muted)]" />
         <span className="hidden sm:inline">视觉验收</span>
         <span className="sm:hidden">验收</span>
       </button>
@@ -83,7 +83,7 @@ export function VisualReviewStudio() {
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--ps-border)]">
         <div className="flex items-center gap-2 min-w-0">
-          <Sparkles className="w-4 h-4 text-[var(--ps-warm)] shrink-0" />
+          <SlidersHorizontal className="w-4 h-4 text-[var(--ps-ink-muted)] shrink-0" />
           <h2 className="text-[14px] font-semibold truncate">视觉验收台</h2>
         </div>
         <div className="flex items-center gap-1">
@@ -107,7 +107,7 @@ export function VisualReviewStudio() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 p-2 border-b border-[var(--ps-border)] bg-[var(--ps-bg-subtle)]">
+      <div className="ps-tab-bar px-4">
         {(
           [
             ['style', '配色与风格'],
@@ -118,13 +118,9 @@ export function VisualReviewStudio() {
           <button
             key={id}
             type="button"
+            data-active={activeTab === id}
             onClick={() => setActiveTab(id)}
-            className={cn(
-              'flex-1 h-8 rounded-[8px] text-[12.5px] font-medium transition-colors',
-              activeTab === id
-                ? 'bg-[var(--ps-surface)] text-[var(--ps-accent)] shadow-[var(--ps-shadow-sm)]'
-                : 'text-[var(--ps-ink-secondary)] hover:text-[var(--ps-ink)]',
-            )}
+            className="ps-tab flex-1"
           >
             {label}
           </button>
@@ -140,7 +136,7 @@ export function VisualReviewStudio() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="flex items-center gap-1.5 h-8 px-3 rounded-full border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[12.5px] font-medium"
+                className="ps-btn-secondary h-8 px-3 text-[12.5px]"
               >
                 {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{theme === 'dark' ? '切回浅色' : '切至深色'}</span>
@@ -318,7 +314,7 @@ export function VisualReviewStudio() {
         <button
           type="button"
           onClick={handleCopySummary}
-          className="flex items-center gap-1 h-7 px-2.5 rounded-full bg-[var(--ps-surface)] border border-[var(--ps-border)] text-[11.5px] font-medium shrink-0 hover:border-[var(--ps-accent)]"
+          className="ps-btn-secondary h-7 px-2.5 text-[11.5px] shrink-0"
         >
           {copied ? <Check className="w-3 h-3 text-[var(--ps-success)]" /> : <Copy className="w-3 h-3" />}
           <span>{copied ? '已复制' : '复制方案'}</span>

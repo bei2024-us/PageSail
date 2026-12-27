@@ -7,6 +7,7 @@ import {
   FolderInput,
   FolderPlus,
   Headphones,
+  Layers,
   LayoutGrid,
   Link2,
   List,
@@ -14,7 +15,6 @@ import {
   MoreHorizontal,
   PenTool,
   Plus,
-  Sparkles,
   Trash2,
   WifiOff,
 } from 'lucide-react';
@@ -147,13 +147,13 @@ export function HomeLibraryView() {
                 setExploreTab('archive');
                 navigate('explore');
               }}
-              className="flex items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-[var(--ps-accent-soft)] text-[var(--ps-accent)] text-[13px] text-left hover:opacity-90 transition-opacity"
+              className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-[10px] border border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-ink)] text-[13px] text-left hover:border-[var(--ps-border-strong)] transition-colors"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <Sparkles className="w-4 h-4 shrink-0" />
+                <Layers className="w-4 h-4 shrink-0 text-[var(--ps-accent)]" />
                 <span className="truncate font-medium">新思想织锦：{unreadArchive.title}</span>
               </div>
-              <ArrowRight className="w-4 h-4 shrink-0" />
+              <ArrowRight className="w-4 h-4 shrink-0 text-[var(--ps-ink-muted)]" />
             </button>
           )}
         </div>
@@ -184,7 +184,7 @@ export function HomeLibraryView() {
               <button
                 type="button"
                 onClick={() => openDocument(leadDoc.id, leadDoc.lastParagraphId)}
-                className="inline-flex items-center gap-2 h-10 px-5 rounded-[var(--ps-radius-control)] bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] text-[14px] font-medium hover:bg-[var(--ps-accent-hover)] transition-colors"
+                className="ps-btn-primary h-10 px-5 text-[14px]"
               >
                 <span>{leadDoc.readProgress > 0 ? '继续精读' : '开始阅读'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -251,9 +251,9 @@ export function HomeLibraryView() {
             type="button"
             onClick={() => setActiveFolderId('all')}
             className={cn(
-              'flex flex-col items-start gap-2 p-3.5 rounded-[var(--ps-radius-panel)] border text-left transition-colors',
+              'flex flex-col items-start gap-2 p-3.5 rounded-[10px] border text-left transition-colors',
               activeFolderId === 'all'
-                ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)]'
+                ? 'border-[var(--ps-ink)] bg-[var(--ps-surface)] shadow-[var(--ps-shadow-sm)]'
                 : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-border-strong)]',
             )}
           >
@@ -273,9 +273,9 @@ export function HomeLibraryView() {
               <div
                 key={folder.id}
                 className={cn(
-                  'group relative rounded-[var(--ps-radius-panel)] border transition-colors',
+                  'group relative rounded-[10px] border transition-colors',
                   active
-                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)]'
+                    ? 'border-[var(--ps-ink)] bg-[var(--ps-surface)] shadow-[var(--ps-shadow-sm)]'
                     : 'border-[var(--ps-border)] bg-[var(--ps-surface)] hover:border-[var(--ps-border-strong)]',
                 )}
               >
@@ -310,15 +310,15 @@ export function HomeLibraryView() {
 
       {/* Document Collection Section */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 flex-wrap">
-            <h2 className="text-[17px] font-semibold tracking-[-0.01em]">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--ps-border)]">
+          <div className="flex items-end gap-6 flex-wrap">
+            <h2 className="text-[17px] font-semibold tracking-[-0.01em] pb-2">
               {activeFolderId === 'all' ? '全部资料' : activeFolderObj?.name ?? '资料'}
               <span className="ml-2 text-[13px] font-normal text-[var(--ps-ink-muted)] tabular-nums">
                 {filteredDocs.length}
               </span>
             </h2>
-            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--ps-bg-subtle)]">
+            <div className="flex items-center gap-4">
               {(
                 [
                   ['all', '全部'],
@@ -329,13 +329,9 @@ export function HomeLibraryView() {
                 <button
                   key={id}
                   type="button"
+                  data-active={purposeFilter === id}
                   onClick={() => setPurposeFilter(id)}
-                  className={cn(
-                    'h-7 px-2.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap',
-                    purposeFilter === id
-                      ? 'bg-[var(--ps-surface)] text-[var(--ps-ink)] shadow-[var(--ps-shadow-sm)]'
-                      : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)]',
-                  )}
+                  className="ps-tab"
                 >
                   {label}
                 </button>
@@ -343,7 +339,7 @@ export function HomeLibraryView() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 pb-1.5">
             <button
               type="button"
               onClick={() => {
@@ -351,38 +347,37 @@ export function HomeLibraryView() {
                 setSelectedIds([]);
               }}
               className={cn(
-                'h-8 px-3 rounded-lg text-[12.5px] font-medium transition-colors',
+                'h-8 px-2.5 rounded-[7px] text-[12.5px] font-medium transition-colors',
                 batchMode
-                  ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
-                  : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-bg-subtle)]',
+                  ? 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink)] border border-[var(--ps-border-strong)]'
+                  : 'ps-btn-ghost',
               )}
             >
               {batchMode ? '退出批量' : '整理'}
             </button>
-            <div className="flex items-center p-0.5 rounded-lg bg-[var(--ps-bg-subtle)]">
-              <button
-                type="button"
-                onClick={() => setLayout('list')}
-                aria-label="列表视图"
-                className={cn(
-                  'grid place-items-center w-7 h-7 rounded-md',
-                  layout === 'list' ? 'bg-[var(--ps-surface)] text-[var(--ps-ink)]' : 'text-[var(--ps-ink-muted)]',
-                )}
-              >
-                <List className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setLayout('grid')}
-                aria-label="网格视图"
-                className={cn(
-                  'grid place-items-center w-7 h-7 rounded-md',
-                  layout === 'grid' ? 'bg-[var(--ps-surface)] text-[var(--ps-ink)]' : 'text-[var(--ps-ink-muted)]',
-                )}
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-            </div>
+            <div className="h-4 w-px bg-[var(--ps-border)] mx-0.5" />
+            <button
+              type="button"
+              onClick={() => setLayout('list')}
+              aria-label="列表视图"
+              className={cn(
+                'grid place-items-center w-7.5 h-7.5 rounded-[6px] transition-colors',
+                layout === 'list' ? 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink)]' : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)]',
+              )}
+            >
+              <List className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayout('grid')}
+              aria-label="网格视图"
+              className={cn(
+                'grid place-items-center w-7.5 h-7.5 rounded-[6px] transition-colors',
+                layout === 'grid' ? 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink)]' : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)]',
+              )}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
@@ -474,7 +469,7 @@ export function HomeLibraryView() {
                           <MathText text={doc.title} inline />
                         </span>
                         {doc.indexability !== 'green' && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--ps-warn-soft)] text-[var(--ps-warn)] whitespace-nowrap">
+                          <span className="ps-tag bg-[var(--ps-warn-soft)] text-[var(--ps-warn)]">
                             <AlertTriangle className="w-3 h-3" />
                             待人工核验
                           </span>
@@ -585,7 +580,7 @@ export function HomeLibraryView() {
                         <Icon className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
                         {doc.sourceLabel}
                       </span>
-                      <span className="text-[11.5px] px-2 py-0.5 rounded-full bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)]">
+                      <span className="ps-tag bg-[var(--ps-bg-subtle)] text-[var(--ps-ink-secondary)]">
                         {doc.purpose === 'study' ? '学习' : '记录'}
                       </span>
                     </div>
