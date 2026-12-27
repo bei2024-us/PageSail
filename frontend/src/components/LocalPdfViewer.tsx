@@ -424,7 +424,12 @@ export function LocalPdfViewer({
           <button
             type="submit"
             disabled={!searchQuery.trim() || isSearching}
-            className="font-medium text-[var(--ps-accent)] disabled:opacity-40"
+            className={
+              'shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold transition-colors ' +
+              (searchQuery.trim() && !isSearching
+                ? 'bg-[var(--ps-accent)] text-[color:var(--ps-accent-ink)] hover:opacity-90'
+                : 'border border-[var(--ps-border-strong)] bg-[var(--ps-bg-subtle)] text-[color:var(--ps-ink-secondary)] cursor-not-allowed')
+            }
           >
             {isSearching ? '…' : '找'}
           </button>

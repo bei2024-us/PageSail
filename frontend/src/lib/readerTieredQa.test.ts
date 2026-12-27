@@ -104,6 +104,10 @@ test('selectSkyWhisperHits enforces per-doc diversity and respects dismissals', 
     selectSkyWhisperHits(hits, new Set(['chunk:c1']), 2).map((item) => item.chunk_id),
     ['c2', 'c3'],
   );
+  assert.deepEqual(
+    selectSkyWhisperHits(hits, new Set(), 2, 'd1').map((item) => item.doc_id),
+    ['d2', 'd3'],
+  );
 });
 
 test('sanitizeReaderQaDisplayAnswer removes leaked internal anchor markers cleanly', () => {

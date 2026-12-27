@@ -20,6 +20,69 @@ function excerpt(text: string, fallback: string, limit: number) {
   return Array.from(!s || isUnsafePodcastText(s) ? fallback : s).slice(0, limit).join('');
 }
 
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/`([^`]+)`/g, '$1');
+}
+
+function normalizeComparable(text: string): string {
+  return text
+    .replace(/[\s，。！？；：、“”‘’（）《》【】,.!?;:()[\]\-—…·`*_~#>|]/g, '')
+    .toLowerCase();
+}
+
+function pickSummarySentence(rawContent: string, title = ''): string {
+  const fallback = '该文以问题拆解为主，值得后续复盘。';
+  if (!rawContent) return fallback;
+  const comparableTitle = normalizeComparable(title);
+  const headingCandidates: string[] = [];
+  const bodyCandidates: string[] = [];
+  for (const rawLine of rawContent.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const isHeading = /^#{1,6}\s+/.test(line);
+    const cleaned = stripInlineMarkdown(
+      line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^>\s*/, '')
+        .replace(/^[-*+]\s+/, '')
+        .replace(/^\d+\.\s+/, ''),
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleaned) continue;
+    if (isHeading) {
+      if (!comparableTitle || normalizeComparable(cleaned) !== comparableTitle) {
+        headingCandidates.push(cleaned);
+      }
+    } else {
+      bodyCandidates.push(cleaned);
+    }
+  }
+  const source = bodyCandidates.join(' ') || headingCandidates.join(' ');
+  if (!source) return fallback;
+  const first = source.split(/[。！？.!?]/).map((s) => s.trim()).find(Boolean) || source;
+  return excerpt(first, '该段包含疑似指令文本，建议回到原文核对。', 60);
+}
+
+/**
+ * Clean residual Markdown heading prefixes from historical MindSync transcript lines
+ * (e.g. "标题：# 标题 正文..." -> "标题：正文...").
+ */
+export function sanitizeTranscriptDisplayText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/([：:]\s*)#{1,6}\s+/g, '$1')
+    .replace(/(^|\n)\s*#{1,6}\s+/g, '$1')
+    .replace(/([；;]\s*)#{1,6}\s+/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 export function buildMindSyncScript(docs: DocumentItem[], manual: boolean) {
   if (!docs.length) return { theme: '阅读空窗期回顾（0篇）', lines: ['欢迎收听页航 PageSail 的思想织锦。','你最近还没有新增阅读记录。','建议先导入一篇长文，我们会在下一期生成真正的思想织锦。'] };
   const counts = new Map<string, number>();
@@ -35,11 +98,7 @@ export function buildMindSyncScript(docs: DocumentItem[], manual: boolean) {
   while (keywords.length < 3) keywords.push('思考');
   const title = (d: DocumentItem) => excerpt(d.title || '未命名文章','已隐藏疑似指令标题',80);
   const titles = docs.slice(0,3).map(title).join('；');
-  const highlights = docs.slice(0,2).map(d => {
-    const body = d.raw_content.trim();
-    const first = body.split(/[。！？.!?]/).map(s => s.trim()).find(Boolean) || body;
-    return title(d) + '：' + excerpt(first || '该文以问题拆解为主，值得后续复盘。','该段包含疑似指令文本，建议回到原文核对。',60);
-  }).join('；');
+  const highlights = docs.slice(0,2).map(d => `${title(d)}：${pickSummarySentence(d.raw_content, d.title || '')}`).join('；');
   const [a,b,c] = keywords;
   return { theme: (manual ? '强制重算' : '自动汇总') + '认知主题：' + keywords.join('、'), lines: [
     '欢迎收听页航 PageSail 的思想织锦。',

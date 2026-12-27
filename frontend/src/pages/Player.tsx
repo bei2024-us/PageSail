@@ -11,6 +11,7 @@ import { useAppStore } from '../store/useAppStore';
 import { triggerMediumHaptic } from '../lib/haptics';
 import { cn } from '../lib/utils';
 import { MathRichText } from '../components/MathRichText';
+import { sanitizeTranscriptDisplayText } from '../lib/mindSyncScript';
 import type { AppView } from '../lib/navigation';
 import { updateMindSyncProgress } from '../api/mindSync';
 import { updateDocumentPodcastProgress } from '../api/documentPodcast';
@@ -369,12 +370,17 @@ export default function Player({
     if (isUserScrolling || !container || !item) return;
 
     const center = () => {
+      if (!isPlaying && currentTime <= 0 && centeredId === transcript[0]?.id) {
+        container.scrollTo({ top: 0, behavior: 'instant' });
+        hasCentered.current = true;
+        return;
+      }
       const bounds = item.getBoundingClientRect();
       const pane = container.getBoundingClientRect();
-      const landscape = window.matchMedia('(min-width: 1000px) and (orientation: landscape)').matches;
-      const targetY = landscape ? window.innerHeight * 0.48 : pane.top + pane.height / 2;
+      const targetY = pane.top + Math.min(pane.height * 0.36, 220);
       const offset = bounds.top + bounds.height / 2 - targetY;
-      container.scrollTo({ top: container.scrollTop + offset, behavior: hasCentered.current ? 'smooth' : 'instant' });
+      const nextTop = Math.max(0, container.scrollTop + offset);
+      container.scrollTo({ top: nextTop, behavior: hasCentered.current ? 'smooth' : 'instant' });
       hasCentered.current = true;
     };
     const delay = suppressAutoCenterUntilRef.current - Date.now();
@@ -397,7 +403,7 @@ export default function Player({
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, [centeredId, isUserScrolling, transcript]);
+  }, [centeredId, currentTime, isPlaying, isUserScrolling, transcript]);
 
   const replayTranscriptItem = useCallback((item: typeof transcript[number]) => {
     suppressAutoCenterUntilRef.current = Date.now() + AUTO_CENTER_SUPPRESS_MS;
@@ -737,10 +743,7 @@ export default function Player({
             onTouchEnd={handleScroll}
             className="relative min-h-0 flex-1 overflow-y-auto px-2 sm:px-4"
           >
-            {/* Top Spacer */}
-            <div aria-hidden="true" className="h-1/2" />
-
-            <div className="transcript-list flex flex-col gap-2">
+            <div className="transcript-list flex flex-col gap-2 py-5">
               {showTranscriptDebugHints && currentAudioKind === 'document' && (
                 <div className="px-1">
                   <div
@@ -773,7 +776,11 @@ export default function Player({
                       {item.speaker}{item.voice ? ` · ${item.voice}` : ''}
                     </div>
                     <p className="font-display text-base leading-relaxed sm:text-lg">
-                      <MathRichText text={item.text} inline compact />
+                      <MathRichText
+                        text={currentAudioKind === 'mind_sync' ? sanitizeTranscriptDisplayText(item.text) : item.text}
+                        inline
+                        compact
+                      />
                     </p>
                     {showTranscriptDebugHints && isActive && (
                       <div className="mt-3">
@@ -805,7 +812,7 @@ export default function Player({
                 );
               })}
             </div>
-            <div aria-hidden="true" className="transcript-tail h-1/2" />
+            <div aria-hidden="true" className="transcript-tail h-24" />
           </div>
         </section>
       </main>

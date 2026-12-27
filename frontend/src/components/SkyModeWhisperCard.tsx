@@ -7,6 +7,7 @@ type Props = {
   hits: RagInlineHit[];
   titleByDocId: Map<string, string>;
   isDarkMode: boolean;
+  placement?: 'right' | 'left';
   onOpenHit: (hit: RagInlineHit) => void;
   onDismissHit: (key: string) => void;
 };
@@ -21,6 +22,7 @@ const SOURCE_LABELS: Record<string, string> = {
 export function SkyModeWhisperCard({
   hits,
   titleByDocId,
+  placement = 'right',
   onOpenHit,
   onDismissHit,
 }: Props) {
@@ -29,7 +31,10 @@ export function SkyModeWhisperCard({
   return (
     <aside
       aria-label="思跃模式轻提示"
-      className="ps-card-elevated fixed bottom-[max(5rem,calc(env(safe-area-inset-bottom)+4.5rem))] right-4 z-30 w-[min(90vw,320px)] p-3.5"
+      className={
+        'ps-card-elevated fixed bottom-[max(5rem,calc(env(safe-area-inset-bottom)+4.5rem))] z-30 w-[min(90vw,320px)] p-3.5 ' +
+        (placement === 'left' ? 'right-4 lg:right-auto lg:left-6 lg:bottom-6' : 'right-4')
+      }
       style={{
         backgroundColor: 'var(--ps-surface-raised)',
         borderColor: 'var(--ps-border-strong)',

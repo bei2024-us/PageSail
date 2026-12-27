@@ -4493,21 +4493,31 @@ export default function Reader({
       </AnimatePresence>
 
       {/* Sky Mode Whisper Card */}
-      {effectiveReadingMode === 'sky' && !isReaderQaOpen && (
-        <SkyModeWhisperCard
-          hits={selectSkyWhisperHits(ragHits, dismissedSkyKeys, 2)}
-          titleByDocId={readerTitleByDocId}
-          isDarkMode={isDarkMode}
-          onOpenHit={(hit) => void handleOpenRagSourceDoc(hit.doc_id, hit.content)}
-          onDismissHit={(key) =>
-            setDismissedSkyKeys((prev) => {
-              const next = new Set(prev);
-              next.add(key);
-              return next;
-            })
-          }
-        />
-      )}
+      {(() => {
+        const effectiveLayoutMode =
+          hasOriginalPdfSource(currentReadingDocument) && currentReadingDocument?.id
+            ? layoutMode
+            : 'markdown';
+        if (effectiveReadingMode !== 'sky' || isReaderQaOpen || effectiveLayoutMode === 'original_pdf') {
+          return null;
+        }
+        return (
+          <SkyModeWhisperCard
+            hits={selectSkyWhisperHits(ragHits, dismissedSkyKeys, 2, currentReadingDocument?.id)}
+            titleByDocId={readerTitleByDocId}
+            isDarkMode={isDarkMode}
+            placement={effectiveLayoutMode === 'split' ? 'left' : 'right'}
+            onOpenHit={(hit) => void handleOpenRagSourceDoc(hit.doc_id, hit.content)}
+            onDismissHit={(key) =>
+              setDismissedSkyKeys((prev) => {
+                const next = new Set(prev);
+                next.add(key);
+                return next;
+              })
+            }
+          />
+        );
+      })()}
 
       {/* Mini Player Pill */}
       <AnimatePresence>

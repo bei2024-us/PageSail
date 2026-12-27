@@ -264,25 +264,11 @@ export function AppShell({
                 borderColor: 'var(--ps-border)',
                 color: 'var(--ps-ink-muted)',
               }}
-              title="搜索资料与联想记录 (⌘K)"
+              title="搜索资料与联想记录"
               aria-label="搜索资料与联想记录"
             >
               <Search size={14} className="shrink-0" />
-              {!collapsed && (
-                <>
-                  <span className="truncate">搜索资料</span>
-                  <kbd
-                    className="ml-auto font-mono-data text-[10px] px-1.5 py-0.5 rounded border"
-                    style={{
-                      borderColor: 'var(--ps-border-strong)',
-                      backgroundColor: 'var(--ps-surface)',
-                      color: 'var(--ps-ink-muted)',
-                    }}
-                  >
-                    ⌘K
-                  </kbd>
-                </>
-              )}
+              {!collapsed && <span className="truncate">搜索资料</span>}
             </button>
           </div>
 
