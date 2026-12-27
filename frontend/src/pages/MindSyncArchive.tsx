@@ -1,6 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
 import { motion } from 'motion/react';
-import { AlertCircle, ArrowLeft, Play, Sparkles, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Headphones, Layers, Play, RotateCw, Trash2 } from 'lucide-react';
+import { EXPLORE_TABS, SectionSubNav } from '../components/SectionSubNav';
+import { getArtworkPath } from '../lib/aestheticPreferences';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { cn } from '../lib/utils';
@@ -151,6 +153,7 @@ export default function MindSyncArchive({
 }) {
   const {
     theme,
+    aesthetic,
     setAudioData,
     seekTo,
     ttsPreferences,
@@ -159,6 +162,7 @@ export default function MindSyncArchive({
     clearAudio,
   } = useAppStore(useShallow((state) => ({
     theme: state.theme,
+    aesthetic: state.aesthetic,
     setAudioData: state.setAudioData,
     seekTo: state.seekTo,
     ttsPreferences: state.ttsPreferences,
@@ -504,56 +508,44 @@ export default function MindSyncArchive({
   };
 
   return (
-    <motion.div 
+    <motion.div
       initial={{ opacity: 0.85 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.12 }}
-      className={cn(
-        "archive-view min-h-screen flex flex-col font-sans transition-colors duration-700 relative overflow-hidden",
-        isDarkMode ? "bg-[#151518] text-[#E0E0E0]" : "bg-[#F9F8F6] text-[#2C2C2C]"
-      )}
+      className="min-h-dvh bg-[var(--ps-bg)] text-[color:var(--ps-ink)]"
     >
-      <div
-        className={cn(
-          "pointer-events-none absolute -top-24 -left-20 w-72 h-72 rounded-full blur-3xl opacity-30",
-          isDarkMode ? "bg-[#6B46C1]/45" : "bg-[#6B46C1]/20",
+      <SectionSubNav
+        eyebrow="Explore"
+        title="知识探索"
+        description="从已阅读文档中提炼主题脉络与周期复盘。"
+        tabs={EXPLORE_TABS}
+        activeView="archive"
+        onNavigate={onNavigate}
+        actions={(
+          <button onClick={onBack} className="ps-btn-ghost p-2 text-sm md:hidden">
+            <ArrowLeft className="size-4" /> 返回
+          </button>
         )}
       />
-      <div
-        className={cn(
-          "pointer-events-none absolute top-40 -right-24 w-64 h-64 rounded-full blur-3xl opacity-30",
-          isDarkMode ? "bg-[#3B82F6]/35" : "bg-[#3B82F6]/15",
-        )}
-      />
-
-      {/* Header */}
-      <header className={cn(
-        "section-header sticky top-0 z-50 flex items-center justify-between p-6 backdrop-blur-2xl transition-colors duration-700 border-b",
-        isDarkMode ? "bg-[#151518]/72 border-white/5" : "bg-[#F9F8F6]/78 border-black/5"
-      )}>
-        <button onClick={onBack} className={cn("p-2 -ml-2 rounded-full transition-colors", isDarkMode ? "hover:bg-white/10" : "hover:bg-black/5")}>
-          <ArrowLeft className={cn("w-6 h-6", isDarkMode ? "text-gray-300" : "text-gray-600")} />
-        </button>
-        <div className="text-center"><div className={cn("text-[11px] font-medium tracking-[0.3em] uppercase", isDarkMode ? "text-gray-400" : "text-gray-500")}>Mind Sync Archive</div>
-          <h1 className="mt-2 text-lg font-semibold">思想织锦</h1>
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-5 sm:px-6 lg:px-8">
+        <div className="ps-card relative isolate overflow-hidden p-5 sm:p-7">
+          <img className="ps-artwork-adaptive absolute inset-0 -z-20 size-full object-cover" src={getArtworkPath(aesthetic, 'exploreHeader')} alt="" />
+          <div className="ps-hero-scrim absolute inset-0 -z-10" />
+          <p className="text-[11px] font-medium tracking-[0.18em] text-[color:var(--ps-ink-secondary)]">MIND SYNC</p>
+          <h2 className="font-display mt-1 text-2xl font-semibold">思想织锦</h2>
         </div>
-        <div className="w-10" />
-      </header>
-
-      {/* Content Area - Vertical Flow */}
-      <main className="relative z-10 flex-1 overflow-y-auto hide-scrollbar px-4 pt-4 pb-24 flex flex-col gap-10">
         {(isLoading || isGenerating) && (
-          <div className={cn("px-8 py-10 text-sm", isDarkMode ? "text-gray-400" : "text-gray-500")}>
+          <div className="ps-card-subtle p-5 text-sm text-[color:var(--ps-ink-secondary)]">
             {isGenerating ? '正在生成本期思想织锦...' : '正在加载归档...'}
           </div>
         )}
 
         {!isLoading && !isGenerating && archives.length === 0 && (
-          <div className="mx-8">
+          <div>
             <StatusCard
               isDarkMode={isDarkMode}
               tone="accent"
-              icon={<Sparkles className={cn("w-4 h-4", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />}
+              icon={<Headphones className="size-4 text-[color:var(--ps-accent)]" />}
               title="暂无可播放归档"
               description="还没有可播放的思想织锦归档，点击下方按钮立即生成一期。"
               actionLabel="立即生成一期"
@@ -563,7 +555,7 @@ export default function MindSyncArchive({
         )}
 
         {SHOW_MIND_SYNC_DEBUG_STATUS && !isLoading && archives.length > 0 && (
-          <div className={cn("px-8 text-xs", isDarkMode ? "text-gray-500" : "text-gray-500")}>
+          <div className="text-xs text-[color:var(--ps-ink-muted)]">
             {lastCheckedAt === '离线缓存'
               ? '当前显示离线已下载归档'
               : isPolling
@@ -575,11 +567,11 @@ export default function MindSyncArchive({
         )}
 
         {error && (
-          <div className="mx-8">
+          <div>
             <StatusCard
               isDarkMode={isDarkMode}
               tone="danger"
-              icon={<AlertCircle className={cn("w-4 h-4", isDarkMode ? "text-red-300" : "text-red-600")} />}
+              icon={<AlertCircle className="size-4 text-[color:var(--ps-danger)]" />}
               title="归档操作失败"
               description={explainArchiveRequestError(error)}
               actionLabel="重新拉取归档"
@@ -590,96 +582,75 @@ export default function MindSyncArchive({
 
         {monthGroups.map((group, groupIndex) => (
           <div key={groupIndex} className="relative">
-            {/* Timeline Line */}
-            <div className={cn(
-              "absolute left-[15px] top-10 bottom-[-40px] border-l border-dashed opacity-50",
-              isDarkMode ? "border-gray-700" : "border-gray-300"
-            )} />
-
-            {/* Month Header */}
-            <div className="flex items-center gap-4 mb-6 relative z-10">
-              <div className="w-[30px] flex justify-center">
-                <Sparkles className={cn(
-                  "w-3.5 h-3.5",
-                  isDarkMode ? "text-[#D6BCFA] drop-shadow-[0_0_8px_rgba(214,188,250,0.6)]" : "text-[#6B46C1] drop-shadow-[0_0_8px_rgba(107,70,193,0.6)]"
-                )} />
-              </div>
-              <h2 className={cn("text-lg font-bold tracking-wider uppercase", isDarkMode ? "text-gray-200" : "text-gray-800")}>
+            <div aria-hidden="true" className="absolute bottom-0 left-2 top-9 hidden border-l border-[var(--ps-border-strong)] sm:block" />
+            <div className="mb-3 flex items-center gap-3">
+              <Layers className="size-4 text-[color:var(--ps-accent)]" />
+              <h2 className="font-display text-lg font-semibold">
                 {group.month}
               </h2>
             </div>
 
-            {/* Memory Cards */}
-            <div className="archive-month flex flex-col gap-5 pl-12">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {group.items.map((item) => (
                 <motion.div
                   key={item.archive_id}
-                  whileHover={{ y: -4, scale: 1.01 }}
-                  whileTap={{ scale: 0.98 }}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.99 }}
                   onClick={() => void handlePlayArchive(item)}
                   className={cn(
-                    "p-4 rounded-3xl transition-all duration-700 border flex items-center gap-5 backdrop-blur-xl",
-                    item.status === 'ready' ? "cursor-pointer" : "cursor-not-allowed opacity-85",
-                    isDarkMode 
-                      ? "bg-[#1C1C1E]/85 border-white/6 shadow-[0_12px_30px_rgba(0,0,0,0.32)] hover:border-[#D6BCFA]/25 hover:shadow-[0_16px_40px_rgba(0,0,0,0.45)]" 
-                      : "bg-white/85 border-black/5 shadow-[0_12px_30px_rgba(0,0,0,0.06)] hover:border-[#6B46C1]/18 hover:shadow-[0_16px_40px_rgba(0,0,0,0.1)]"
+                    "ps-card flex items-start gap-4 p-5 transition-colors",
+                    item.status === 'ready' ? "cursor-pointer hover:border-[var(--ps-accent)]!" : "cursor-not-allowed",
                   )}
                 >
-                  {/* Left: Play Engine */}
-                  <div className="flex-shrink-0">
-                    <div className={cn(
-                      "w-14 h-14 rounded-full flex items-center justify-center transition-colors duration-700 border",
-                      isDarkMode ? "bg-[#2D1B4E]/36 border-[#D6BCFA]/15 text-[#D6BCFA]" : "bg-[#F4F0FF]/90 border-[#6B46C1]/12 text-[#6B46C1]"
-                    )}>
-                      <Play className="w-6 h-6 ml-1" fill="currentColor" />
-                    </div>
-                  </div>
-
-                  {/* Right: Content */}
-                  <div className="flex-1 min-w-0 py-1">
-                    <div className={cn(
-                      "font-mono text-[10px] tracking-widest uppercase mb-1.5",
-                      isDarkMode ? "text-gray-500" : "text-gray-400"
-                    )}>
+                  <button
+                    type="button"
+                    aria-label={`播放${item.theme}`}
+                    disabled={item.status !== 'ready'}
+                    className="relative grid size-20 sm:size-24 shrink-0 place-items-center overflow-hidden rounded-[12px]"
+                  >
+                    <img className="ps-artwork-adaptive absolute inset-0 size-full object-cover" src={getArtworkPath(aesthetic, 'mindsyncCover')} alt="" loading="lazy" />
+                    {item.status === 'ready' && (
+                      <span className="ps-btn-primary relative size-9 rounded-full!">
+                        <Play className="ml-0.5 size-4" fill="currentColor" />
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="font-mono-data text-[12px] tabular-nums text-[color:var(--ps-ink-muted)]">
                       {getDateLabel(item.created_at)} · {getDurationLabel(item.duration_sec)}
                     </div>
-                    
-                    <h3 className={cn(
-                      "font-serif text-[17px] leading-snug mb-1.5 truncate transition-colors duration-700",
-                      isDarkMode ? "text-gray-100" : "text-gray-900"
-                    )}>
+
+                    <h3 className="font-display text-[17px] font-semibold leading-[1.35] [overflow-wrap:anywhere] line-clamp-2">
                       {item.theme}
                       {item.status === 'ready' && !isMindSyncArchiveRead(item.archive_id) ? (
-                        <span className={cn(
-                          "ml-2 inline-flex align-middle rounded-full px-2 py-0.5 font-sans text-[10px] font-semibold",
-                          isDarkMode ? "bg-[#D6BCFA]/15 text-[#D6BCFA]" : "bg-[#EEE7FF] text-[#6B46C1]",
-                        )}>
+                        <span className="ps-tag ml-2 bg-[var(--ps-warm-soft)] align-middle text-[color:var(--ps-warm-ink)]">
                           新
                         </span>
                       ) : null}
                     </h3>
-                    
-                    <p className={cn(
-                      "text-[13px] leading-relaxed line-clamp-2 transition-colors duration-700",
-                      isDarkMode ? "text-gray-400" : "text-gray-500"
-                    )}>
-                      来源文档 {item.source_doc_ids.length} 篇 · {item.status === 'ready'
-                        ? cachedArchiveIds[item.archive_id]
-                          ? '已下载'
-                          : '已就绪，可播放'
-                        : item.status === 'pending'
-                          ? '生成中'
-                          : item.status === 'audio_removed' ? '本地音频已移除' : '生成失败'}
+
+                    <p className="flex flex-wrap items-center gap-2 text-xs text-[color:var(--ps-ink-secondary)]">
+                      来源文档 {item.source_doc_ids.length} 篇
+                      <span className={cn('ps-tag',
+                        item.status === 'ready' ? 'bg-[var(--ps-success-soft)] text-[color:var(--ps-success)]'
+                          : item.status === 'failed' ? 'bg-[var(--ps-danger-soft)] text-[color:var(--ps-danger)]'
+                          : 'bg-[var(--ps-warn-soft)] text-[color:var(--ps-warn)]',
+                      )}>
+                        {item.status === 'ready'
+                          ? cachedArchiveIds[item.archive_id]
+                            ? '已下载'
+                            : '已就绪，可播放'
+                          : item.status === 'pending'
+                            ? '生成中'
+                            : item.status === 'audio_removed' ? '本地音频已移除' : '生成失败'}
+                      </span>
                     </p>
                     {item.status === 'failed' && (
-                      <p className={cn(
-                        "mt-1 text-[12px] leading-relaxed line-clamp-2",
-                        isDarkMode ? "text-red-300" : "text-red-600"
-                      )}>
+                      <p className="line-clamp-2 text-xs leading-relaxed text-[color:var(--ps-danger)]">
                         失败原因：{getFriendlyErrorMessage(item.error_code)}
                       </p>
                     )}
-                    <div className="mt-2 flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-2 pt-1">
                       {(item.status === 'failed' || item.status === 'audio_removed') && (
                         <button
                           onClick={(event) => {
@@ -687,14 +658,9 @@ export default function MindSyncArchive({
                             handleRetryArchive(item.archive_id);
                           }}
                           disabled={retryingArchiveId === item.archive_id || Boolean(deletingArchiveId)}
-                          className={cn(
-                            "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
-                            retryingArchiveId === item.archive_id || deletingArchiveId ? "opacity-60 cursor-not-allowed" : "",
-                            isDarkMode
-                              ? "bg-[#3A1E1E]/45 border-red-400/30 text-red-200 hover:bg-[#4A2323]/55"
-                              : "bg-red-50 border-red-300/55 text-red-700 hover:bg-red-100"
-                          )}
+                          className="ps-btn-secondary h-8 px-3 text-xs disabled:cursor-not-allowed disabled:opacity-60"
                         >
+                          <RotateCw className="size-3.5" />
                           {retryingArchiveId === item.archive_id ? '重试中...' : item.status === 'audio_removed' ? '重新生成' : '重试生成'}
                         </button>
                       )}
@@ -704,13 +670,7 @@ export default function MindSyncArchive({
                           void handleDeleteArchive(item);
                         }}
                         disabled={deletingArchiveId === item.archive_id || item.status === 'pending'}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
-                          deletingArchiveId === item.archive_id || item.status === 'pending' ? "opacity-60 cursor-not-allowed" : "",
-                          isDarkMode
-                            ? "bg-white/[0.04] border-white/10 text-gray-300 hover:bg-red-500/10 hover:text-red-200 hover:border-red-400/25"
-                            : "bg-white/70 border-black/8 text-gray-600 hover:bg-red-50 hover:text-red-700 hover:border-red-200"
-                        )}
+                        className="ps-btn-ghost h-8 px-2 text-xs hover:text-[color:var(--ps-danger)]! disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         {deletingArchiveId === item.archive_id
@@ -728,39 +688,30 @@ export default function MindSyncArchive({
         ))}
 
         {!isLoading && archives.length > 0 && (
-          <div className="px-8 pb-4">
+          <div className="space-y-4 pb-4">
             {hasMore ? (
               <button
                 onClick={handleLoadMore}
                 disabled={isLoadingMore}
-                className={cn(
-                  "w-full py-2.5 rounded-xl text-sm font-medium transition-colors border backdrop-blur-md",
-                  isLoadingMore ? "opacity-60 cursor-not-allowed" : "",
-                  isDarkMode
-                    ? "bg-white/5 border-white/10 text-gray-300 hover:bg-white/10 hover:border-[#D6BCFA]/20"
-                    : "bg-white/75 border-black/8 text-gray-700 hover:bg-white hover:border-[#6B46C1]/20"
-                )}
+                className="ps-btn-secondary w-full py-2.5 text-sm disabled:opacity-60"
               >
                 {isLoadingMore ? '加载中...' : '加载更多归档'}
               </button>
             ) : null}
             <div className="flex flex-wrap items-center justify-center gap-x-2 text-xs">
-              {!hasMore && <span className="text-gray-500">已加载全部归档</span>}
+              {!hasMore && <span className="text-[color:var(--ps-ink-muted)]">已加载全部归档</span>}
               <button
                 type="button"
                 onClick={handleTrigger}
                 disabled={isGenerating || archives.some(item => item.status === 'pending')}
-                className={cn(
-                  "min-h-11 px-1 font-medium hover:underline disabled:opacity-50",
-                  isDarkMode ? "text-blue-300" : "text-blue-700",
-                )}
+                className="ps-btn-primary min-h-11 px-4 text-sm disabled:opacity-50"
               >
                 {isGenerating || archives.some(item => item.status === 'pending') ? '正在整理新一期…' : '把最近的阅读整理成新一期'}
               </button>
             </div>
           </div>
         )}
-      </main>
+      </div>
     </motion.div>
   );
 }

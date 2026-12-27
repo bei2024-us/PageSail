@@ -16,7 +16,6 @@ type StatusCardProps = {
 };
 
 export default function StatusCard({
-  isDarkMode,
   icon,
   title,
   description,
@@ -25,75 +24,90 @@ export default function StatusCard({
   onAction,
   tone = 'default',
 }: StatusCardProps) {
-  const containerClass =
-    tone === 'danger'
-      ? isDarkMode
-        ? 'bg-[#2A1C1C]/75 border-red-400/25'
-        : 'bg-red-50/85 border-red-300/40'
-      : isDarkMode
-        ? 'bg-[#1C1C1E]/85 border-white/8'
-        : 'bg-white/85 border-black/6';
-
-  const titleClass =
-    tone === 'danger'
-      ? isDarkMode
-        ? 'text-red-200'
-        : 'text-red-700'
-      : isDarkMode
-        ? 'text-gray-200'
-        : 'text-gray-700';
-
-  const descClass =
-    tone === 'danger'
-      ? isDarkMode
-        ? 'text-red-200/85'
-        : 'text-red-700/90'
-      : isDarkMode
-        ? 'text-gray-400'
-        : 'text-gray-500';
-
-  const buttonClass =
-    tone === 'danger'
-      ? isDarkMode
-        ? 'bg-red-900/25 border-red-400/30 text-red-100 hover:bg-red-900/40'
-        : 'bg-white border-red-300/60 text-red-700 hover:bg-red-100'
-      : isDarkMode
-        ? 'bg-[#2D1B4E]/30 border-[#D6BCFA]/20 text-[#D6BCFA] hover:bg-[#2D1B4E]/45'
-        : 'bg-[#F4F0FF]/85 border-[#6B46C1]/18 text-[#6B46C1] hover:bg-[#E9DEFF]';
+  const isDanger = tone === 'danger';
+  const isAccent = tone === 'accent';
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      className={cn('rounded-3xl border p-5 backdrop-blur-xl', containerClass)}
+      className="ps-card p-4 sm:p-5"
+      style={{
+        backgroundColor: isDanger
+          ? 'var(--ps-danger-soft)'
+          : isAccent
+            ? 'var(--ps-surface)'
+            : 'var(--ps-bg-subtle)',
+        borderColor: isDanger
+          ? 'color-mix(in srgb, var(--ps-danger) 28%, transparent)'
+          : 'var(--ps-border)',
+      }}
     >
-      <div className="mb-2 flex items-center justify-center gap-2 text-center">
-        {icon}
-        <span className={cn('text-sm font-medium', titleClass)}>{title}</span>
-      </div>
-      <p className={cn('text-sm leading-relaxed text-center', descClass)}>{description}</p>
-      {details && details.length > 0 ? (
-        <ul className={cn('mt-3 mb-4 space-y-2 text-left text-sm leading-relaxed', descClass)}>
-          {details.map((detail, index) => (
-            <li key={`${detail}-${index}`} className="flex gap-2">
-              <span className="mt-[2px]">•</span>
-              <span>{detail}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="mb-4" />
-      )}
-      {actionLabel && onAction && (
-        <div className="flex justify-center">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="flex items-start gap-2.5 flex-1 min-w-0">
+          <span
+            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+            style={{
+              backgroundColor: isDanger
+                ? 'color-mix(in srgb, var(--ps-danger) 14%, transparent)'
+                : isAccent
+                  ? 'var(--ps-accent-soft)'
+                  : 'var(--ps-surface-tint)',
+              color: isDanger
+                ? 'var(--ps-danger)'
+                : isAccent
+                  ? 'var(--ps-accent)'
+                  : 'var(--ps-ink-secondary)',
+            }}
+          >
+            {icon}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p
+              className="text-sm font-medium leading-snug"
+              style={{ color: isDanger ? 'var(--ps-danger)' : 'var(--ps-ink)' }}
+            >
+              {title}
+            </p>
+            <p
+              className="mt-1 text-xs leading-relaxed"
+              style={{ color: isDanger ? 'var(--ps-danger)' : 'var(--ps-ink-secondary)' }}
+            >
+              {description}
+            </p>
+            {details && details.length > 0 && (
+              <ul
+                className="mt-2 space-y-1 text-xs leading-relaxed"
+                style={{ color: 'var(--ps-ink-secondary)' }}
+              >
+                {details.map((detail, index) => (
+                  <li key={`${detail}-${index}`} className="flex gap-1.5">
+                    <span>·</span>
+                    <span>{detail}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+        {actionLabel && onAction && (
           <button
+            type="button"
             onClick={onAction}
-            className={cn('px-4 py-2 rounded-lg text-sm font-medium border transition-colors', buttonClass)}
+            className={cn('ps-btn-secondary h-8 px-3 text-xs shrink-0 self-start sm:self-center')}
+            style={
+              isDanger
+                ? {
+                    borderColor: 'var(--ps-danger)',
+                    color: 'var(--ps-danger)',
+                  }
+                : undefined
+            }
           >
             {actionLabel}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </motion.div>
   );
 }

@@ -169,6 +169,7 @@ export const splitMarkdownBlockSegments = (raw: string): string[] => {
   let buffer: string[] = [];
   let inCodeFence = false;
   let inMathBlock = false;
+  let htmlBlockDepth = 0;
 
   const flush = () => {
     const joined = buffer.join('\n').trim();
@@ -197,9 +198,18 @@ export const splitMarkdownBlockSegments = (raw: string): string[] => {
       buffer.push(line);
       continue;
     }
-    if (!inCodeFence && !inMathBlock && trimmed === '') {
-      flush();
-      continue;
+    if (!inCodeFence && !inMathBlock) {
+      const opens = (line.match(/<(?:div|table)(?:\s|>|$)/gi) || []).length;
+      const closes = (line.match(/<\/(?:div|table)\s*>/gi) || []).length;
+      if (htmlBlockDepth > 0 || opens > 0 || closes > 0) {
+        htmlBlockDepth = Math.max(0, htmlBlockDepth + opens - closes);
+        buffer.push(line);
+        continue;
+      }
+      if (trimmed === '') {
+        flush();
+        continue;
+      }
     }
     buffer.push(line);
   }

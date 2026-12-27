@@ -38,7 +38,7 @@ const normalizedOrigin = (value: string): string | null => {
 
 const providerKeyClearedNotice = '服务商已切换，出于安全考虑，之前服务商的 API Key 已清除，请重新填写。';
 
-export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }) {
+export default function ByokSettingsCard(_props: { isDarkMode: boolean }) {
   const [config, setConfig] = useState<ByokConfig>(() => loadByokConfig());
   const storageMode = resolveByokStorageMode(config);
   const [showKey, setShowKey] = useState(false);
@@ -78,22 +78,9 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  const inputClass = cn(
-    'w-full rounded-xl border px-3 py-2 text-base sm:text-sm outline-none transition-colors',
-    isDarkMode
-      ? 'border-white/10 bg-[#151518] text-gray-100 placeholder:text-gray-500 focus:border-[#9F7AEA]'
-      : 'border-black/10 bg-[#FAFAFA] text-gray-900 placeholder:text-gray-400 focus:border-[#6B46C1]',
-  );
-
+  const inputClass = 'ps-select w-full px-3 py-2 text-base sm:text-sm placeholder:text-[color:var(--ps-ink-muted)] focus:outline-[var(--ps-accent)]';
   const segmentClass = (active: boolean) =>
-    cn(
-      'flex-1 rounded-lg py-1.5 px-2 text-xs font-medium transition-colors',
-      active
-        ? isDarkMode
-          ? 'bg-[#2C2C2E] text-gray-100 shadow-sm'
-          : 'bg-white text-gray-900 shadow-sm'
-        : 'text-gray-500',
-    );
+    cn('min-h-9 flex-1 px-1 text-xs', active ? 'ps-btn-primary' : 'ps-btn-ghost');
 
   const activePreset = BYOK_PRESETS.find(
     (item) => item.protocol === config.protocol && item.baseUrl === config.baseUrl.trim().replace(/\/+$/, ''),
@@ -197,44 +184,30 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
   })();
 
   return (
-    <section
-      className={cn(
-        'rounded-[28px] border p-5 backdrop-blur-xl',
-        isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
-      )}
-    >
+    <section className="ps-card min-w-0 p-4 sm:p-6">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+          <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
             BYOK LLM
           </p>
-          <h2 className={cn('mt-2 text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+          <h2 className="mt-1 font-display text-lg font-semibold">
             自带模型（BYOK）
           </h2>
-          <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+          <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
             支持 OpenAI Chat、OpenAI Responses 与 Anthropic 兼容协议；密钥仅保存在当前设备。
           </p>
         </div>
-        <div
-          className={cn(
-            'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
-            isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-          )}
-        >
+        <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
           <KeyRound className="h-5 w-5" />
         </div>
       </div>
 
       <div
         className={cn(
-          'mt-4 flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs leading-5',
+          'mt-4 flex items-center gap-2 rounded-[var(--ps-radius-control)] px-3 py-2 text-xs leading-5',
           status?.platform_fallback_mode === 'disabled'
-            ? isDarkMode
-              ? 'border-amber-500/25 bg-amber-500/10 text-amber-200'
-              : 'border-amber-200 bg-amber-50 text-amber-800'
-            : isDarkMode
-              ? 'border-white/8 bg-white/[0.03] text-gray-300'
-              : 'border-black/5 bg-[#F8F7FC] text-gray-600',
+            ? 'bg-[var(--ps-warn-soft)] text-[color:var(--ps-warn)]'
+            : 'bg-[var(--ps-bg-subtle)] text-[color:var(--ps-ink-secondary)]',
         )}
       >
         <ShieldCheck className="h-4 w-4 shrink-0" />
@@ -243,29 +216,26 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
 
       <div className="mt-4 space-y-4">
         <div className="flex items-center justify-between">
-          <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-200' : 'text-gray-700')}>
+          <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">
             启用自带模型
           </span>
           <button
             type="button"
             role="switch"
+            aria-label="启用自带模型"
             aria-checked={config.enabled}
             onClick={() => {
               setNotice(null);
               setConfig((prev) => ({ ...prev, enabled: !prev.enabled }));
             }}
             className={cn(
-              'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-              config.enabled
-                ? 'bg-[#6B46C1]'
-                : isDarkMode
-                  ? 'bg-gray-700'
-                  : 'bg-gray-300',
+              'relative inline-flex h-6 w-11 items-center rounded-md transition-colors',
+              config.enabled ? 'bg-[var(--ps-accent)]' : 'bg-[var(--ps-ink-muted)]',
             )}
           >
             <span
               className={cn(
-                'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                'inline-block h-4 w-4 transform rounded-sm bg-[var(--ps-accent-ink)] transition-transform',
                 config.enabled ? 'translate-x-6' : 'translate-x-1',
               )}
             />
@@ -273,26 +243,27 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
         </div>
 
         <div className="space-y-2">
-          <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>协议类型</span>
-          <div className={cn('flex rounded-xl p-1', isDarkMode ? 'bg-gray-800' : 'bg-gray-100')}>
+          <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">协议类型</span>
+          <div className="flex gap-1 rounded-[var(--ps-radius-control)] bg-[var(--ps-bg-subtle)] p-1">
             {BYOK_PROTOCOL_OPTIONS.map((option) => (
               <button
                 key={option.value}
                 type="button"
                 onClick={() => handleProtocolChange(option.value)}
+                aria-pressed={config.protocol === option.value}
                 className={segmentClass(config.protocol === option.value)}
               >
                 {option.shortLabel}
               </button>
             ))}
           </div>
-          <p className={cn('text-[11px]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+          <p className="text-[11px] text-[color:var(--ps-ink-muted)]">
             当前：{BYOK_PROTOCOL_OPTIONS.find((item) => item.value === config.protocol)?.label}
           </p>
         </div>
 
         <div className="space-y-2">
-          <span className={cn('text-xs font-medium', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>快捷预设</span>
+          <span className="text-xs font-medium text-[color:var(--ps-ink-muted)]">快捷预设</span>
           <div className="flex flex-wrap gap-1.5">
             {BYOK_PRESETS.map((preset) => (
               <button
@@ -300,14 +271,8 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
                 type="button"
                 onClick={() => handlePreset(preset.id)}
                 className={cn(
-                  'rounded-full border px-3 py-1 text-xs transition-colors',
-                  activePreset?.id === preset.id
-                    ? isDarkMode
-                      ? 'border-[#9F7AEA] bg-[#332840] text-[#D6BCFA]'
-                      : 'border-[#6B46C1] bg-[#F4F0FF] text-[#6B46C1]'
-                    : isDarkMode
-                      ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
-                      : 'border-black/10 bg-white text-gray-600 hover:bg-gray-50',
+                  'min-h-9 px-3 text-xs',
+                  activePreset?.id === preset.id ? 'ps-btn-primary' : 'ps-btn-secondary',
                 )}
               >
                 {preset.label}
@@ -317,7 +282,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="byok-base-url" className={cn('block text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>
+          <label htmlFor="byok-base-url" className="block text-sm font-medium text-[color:var(--ps-ink-secondary)]">
             Base URL（仅 HTTPS）
           </label>
           <input
@@ -334,7 +299,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="byok-model" className={cn('block text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>
+          <label htmlFor="byok-model" className="block text-sm font-medium text-[color:var(--ps-ink-secondary)]">
             模型名称
           </label>
           <input
@@ -351,7 +316,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="byok-api-key" className={cn('block text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>
+          <label htmlFor="byok-api-key" className="block text-sm font-medium text-[color:var(--ps-ink-secondary)]">
             API Key
           </label>
           <div className="relative">
@@ -371,7 +336,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
               type="button"
               aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
               onClick={() => setShowKey((prev) => !prev)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 ps-btn-ghost p-1"
             >
               {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
@@ -379,10 +344,10 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
         </div>
 
         <fieldset className="min-w-0 space-y-1.5">
-          <legend className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>
+          <legend className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">
             密钥保存方式
           </legend>
-          <div className={cn('flex rounded-xl p-1', isDarkMode ? 'bg-gray-800' : 'bg-gray-100')}>
+          <div className="flex gap-1 rounded-[var(--ps-radius-control)] bg-[var(--ps-bg-subtle)] p-1">
             {STORAGE_OPTIONS.map(({ value, label, hint }) => (
               <button
                 key={value}
@@ -390,7 +355,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
                 value={value}
                 title={hint}
                 aria-pressed={storageMode === value}
-                className={cn(segmentClass(storageMode === value), 'min-h-[36px]')}
+                className={segmentClass(storageMode === value)}
                 onClick={() => {
                   setNotice(null);
                   setConfig((prev) => ({ ...prev, storageMode: value }));
@@ -400,7 +365,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
               </button>
             ))}
           </div>
-          <p className={cn('grid text-[11px] leading-5', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+          <p className="grid text-[11px] leading-5 text-[color:var(--ps-ink-muted)]">
             {STORAGE_OPTIONS.map(({ value, hint }) => (
               <span key={value} className={cn('col-start-1 row-start-1', storageMode !== value && 'invisible')}>
                 {hint}
@@ -413,14 +378,10 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
           <p
             role="status"
             className={cn(
-              'rounded-xl px-3 py-2 text-xs',
+              'rounded-[var(--ps-radius-control)] break-words px-3 py-2 text-xs',
               notice.tone === 'ok'
-                ? isDarkMode
-                  ? 'bg-emerald-500/15 text-emerald-200'
-                  : 'bg-emerald-50 text-emerald-700'
-                : isDarkMode
-                  ? 'bg-red-500/15 text-red-200'
-                  : 'bg-red-50 text-red-700',
+                ? 'bg-[var(--ps-success-soft)] text-[color:var(--ps-success)]'
+                : 'bg-[var(--ps-danger-soft)] text-[color:var(--ps-danger)]',
             )}
           >
             {notice.text}
@@ -431,14 +392,10 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
           <div
             role="status"
             className={cn(
-              'flex items-start gap-2 rounded-xl px-3 py-2 text-xs leading-5',
+              'flex items-start gap-2 rounded-[var(--ps-radius-control)] break-words px-3 py-2 text-xs leading-5',
               testResult.ok
-                ? isDarkMode
-                  ? 'bg-emerald-500/15 text-emerald-200'
-                  : 'bg-emerald-50 text-emerald-700'
-                : isDarkMode
-                  ? 'bg-red-500/15 text-red-200'
-                  : 'bg-red-50 text-red-700',
+                ? 'bg-[var(--ps-success-soft)] text-[color:var(--ps-success)]'
+                : 'bg-[var(--ps-danger-soft)] text-[color:var(--ps-danger)]',
             )}
           >
             {testResult.ok ? (
@@ -458,7 +415,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
           <button
             type="button"
             onClick={handleSave}
-            className="flex-1 rounded-full bg-[#6B46C1] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#5B3AA8]"
+            className="ps-btn-primary flex-1 px-4 py-2.5 text-sm"
           >
             保存配置
           </button>
@@ -466,12 +423,7 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
             type="button"
             disabled={testing}
             onClick={() => void handleTest()}
-            className={cn(
-              'inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium transition-colors disabled:opacity-60',
-              isDarkMode
-                ? 'border-white/10 bg-white/5 text-gray-200 hover:bg-white/10'
-                : 'border-black/10 bg-white text-gray-700 hover:bg-gray-50',
-            )}
+            className="ps-btn-secondary flex-1 whitespace-nowrap px-3 py-2 text-sm disabled:opacity-60"
           >
             {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             测试连通性
@@ -479,19 +431,14 @@ export default function ByokSettingsCard({ isDarkMode }: { isDarkMode: boolean }
           <button
             type="button"
             onClick={handleClear}
-            className={cn(
-              'inline-flex items-center justify-center gap-1 rounded-full border px-3 py-2 text-xs font-medium transition-colors',
-              isDarkMode
-                ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
-                : 'border-black/10 bg-white text-gray-600 hover:bg-gray-50',
-            )}
+            className="ps-btn-ghost px-3 py-2 text-sm"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             清除
           </button>
         </div>
 
-        <p className={cn('text-[11px] leading-5', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+        <p className="text-[11px] leading-5 text-[color:var(--ps-ink-muted)]">
           说明：密钥经 HTTPS 请求头透传，后端不落库、不记日志。Embedding 向量仍由平台统一管理以保证检索空间一致。微信/QQ 临时阅读会话不会自动外发您的密钥或文件。
         </p>
       </div>

@@ -56,12 +56,12 @@ export type QuickLookupSheetProps = {
 const EMPTY_FILING: Filing = { folders: [], locations: {} };
 
 const MATCH_BADGE_CLASSES: Record<SearchMatchType, string> = {
-  literal: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-  translation_literal: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
+  literal: 'bg-[var(--ps-success-soft)] text-[var(--ps-success)]',
+  translation_literal: 'bg-[var(--ps-warm-soft)] text-[var(--ps-warm-ink)]',
   confirmed_term:
-    'bg-[rgba(107,70,193,0.12)] text-[#5B35B5] dark:bg-[rgba(167,139,250,0.18)] dark:text-[#DDD6FE]',
-  semantic: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-  relation: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]',
+  semantic: 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink-secondary)]',
+  relation: 'bg-[var(--ps-warn-soft)] text-[var(--ps-warm-ink)]',
 };
 
 const loadSafeFiling = (device: string): Filing => {
@@ -412,18 +412,16 @@ export default function QuickLookupSheet({
     >
       <div
         className={
-          'flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:max-w-xl sm:rounded-3xl ' +
-          (dark
-            ? 'border-slate-700/80 bg-[#1a1d24] text-slate-100'
-            : 'border-slate-200 bg-white text-slate-800')
+          'flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--ps-border)] bg-[var(--ps-surface-raised)] text-[var(--ps-ink)] shadow-[var(--ps-shadow-lg)] sm:max-w-xl sm:rounded-2xl ' +
+          (dark ? 'scheme-dark' : 'scheme-light')
         }
       >
-        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-slate-400/40 sm:hidden" />
+        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-[var(--ps-border-strong)] sm:hidden" />
 
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-current/10 px-4 py-3">
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ps-border)] px-4 py-3">
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold">用页航查资料</h2>
-            <p className="text-[11px] opacity-70">
+            <h2 className="font-display truncate text-sm font-semibold">用页航查资料</h2>
+            <p className="text-[11px] text-[var(--ps-ink-secondary)]">
               {payload.entryType === 'process_text' ? '来自外部应用选中文字' : '划词快查'}
             </p>
           </div>
@@ -431,14 +429,14 @@ export default function QuickLookupSheet({
             type="button"
             onClick={onClose}
             aria-label="关闭快查抽屉"
-            className="rounded-xl p-2 hover:bg-slate-500/15"
+            className="ps-btn-ghost p-2"
           >
             <X size={18} />
           </button>
         </header>
 
-        <div className="shrink-0 space-y-2 border-b border-current/10 px-4 py-2.5">
-          <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+        <div className="shrink-0 space-y-2 border-b border-[var(--ps-border)] px-4 py-2.5">
+          <div className="flex items-center gap-2 rounded-xl bg-[var(--ps-success-soft)] px-3 py-1.5 text-[11px] font-medium text-[var(--ps-success)]">
             <ShieldCheck size={14} className="shrink-0" />
             <span>
               {usedCloud
@@ -452,21 +450,21 @@ export default function QuickLookupSheet({
               e.preventDefault();
               void runLocalSearch(query);
             }}
-            className="flex items-center gap-2 rounded-xl border border-current/20 px-2.5"
+            className="flex items-center gap-2 rounded-xl border border-[var(--ps-border-strong)] bg-[var(--ps-surface)] focus-within:border-[var(--ps-accent)] px-2.5"
           >
-            <Search size={15} className="shrink-0 opacity-70" />
+            <Search size={15} className="shrink-0 text-[var(--ps-ink-secondary)]" />
             <input
               type="search"
               aria-label="快查关键词"
               value={query}
               onChange={(e) => handleQueryChange(e.target.value)}
               placeholder="输入关键词查询本机个人库…"
-              className="min-w-0 flex-1 bg-transparent py-2 text-xs outline-none"
+              className="min-w-0 flex-1 bg-transparent py-2 text-base sm:text-sm outline-none"
             />
             <button
               type="submit"
               disabled={!query.trim() || searching}
-              className="shrink-0 rounded-lg bg-[#6B46C1] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-40"
+              className="ps-btn-primary shrink-0 px-2.5 py-1 text-xs disabled:opacity-40"
             >
               {searching ? '…' : '查本机'}
             </button>
@@ -485,7 +483,7 @@ export default function QuickLookupSheet({
                   setFolderId(value);
                 }
               }}
-              className="rounded-lg border border-current/15 bg-transparent px-2 py-1 outline-none"
+              className="ps-select px-2 py-1"
             >
               <option value="__all__">全部个人库</option>
               {folderOptions.map((f) => (
@@ -494,14 +492,14 @@ export default function QuickLookupSheet({
                 </option>
               ))}
             </select>
-            <span className="truncate opacity-70">范围：{activeScope.scopeLabel}</span>
+            <span className="truncate text-[var(--ps-ink-secondary)]">范围：{activeScope.scopeLabel}</span>
           </div>
         </div>
 
         {notice && (
           <div
             role="status"
-            className="shrink-0 border-b border-teal-500/25 bg-teal-500/10 px-4 py-2 text-xs text-teal-800 dark:text-teal-200"
+            className="shrink-0 border-b border-[var(--ps-success)] bg-[var(--ps-success-soft)] px-4 py-2 text-xs text-[var(--ps-success)]"
           >
             {notice}
           </div>
@@ -511,10 +509,10 @@ export default function QuickLookupSheet({
           {translatedResult && (
             <div
               data-testid="quick-lookup-translation-result"
-              className="space-y-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs leading-5"
+              className="space-y-1 rounded-xl border border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] p-3 text-xs leading-5"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-cyan-800 dark:text-cyan-200">
+                <span className="font-semibold text-[var(--ps-accent)]">
                   临时译文（{translatedResult.lang} · 仅内存）
                 </span>
                 <button
@@ -532,13 +530,13 @@ export default function QuickLookupSheet({
           {translateDisclosureOpen && (
             <div
               data-testid="quick-lookup-translate-disclosure"
-              className="space-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] leading-5"
+              className="space-y-2 rounded-xl border border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] p-3 text-[11px] leading-5"
             >
-              <p className="font-semibold text-amber-800 dark:text-amber-200">
+              <p className="font-semibold text-[var(--ps-warm-ink)]">
                 外发范围确认（确认前不会发送任何内容）
               </p>
               <p className="opacity-90">目标服务：{destinationLabel}</p>
-              <p className="line-clamp-3 break-words rounded bg-black/5 px-2 py-1 opacity-85 dark:bg-white/5">
+              <p className="line-clamp-3 break-words rounded bg-[var(--ps-surface-tint)] px-2 py-1 opacity-85">
                 将仅发送：{query.trim().slice(0, 3000)}
               </p>
               <p className="opacity-80">译文仅在本次会话内存中展示，不入书架、不写数据库、不建向量索引。</p>
@@ -547,7 +545,7 @@ export default function QuickLookupSheet({
                   aria-label="临时翻译目标语言"
                   value={targetLang}
                   onChange={(e) => setTargetLang(e.target.value as TargetLang)}
-                  className="rounded-md border border-current/20 bg-transparent px-2 py-1 text-[11px] outline-none"
+                  className="ps-select px-2 py-1"
                 >
                   {TARGET_LANG_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -559,20 +557,20 @@ export default function QuickLookupSheet({
                   type="button"
                   disabled={translateBusy || !query.trim()}
                   onClick={() => void handleConfirmTranslate()}
-                  className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                  className="ps-btn-primary px-2.5 py-1 disabled:opacity-45"
                 >
                   {translateBusy ? '翻译中…' : '确认发送并翻译'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setTranslateDisclosureOpen(false)}
-                  className="rounded-md border border-current/20 px-2 py-1"
+                  className="ps-btn-secondary px-2 py-1"
                 >
                   取消
                 </button>
               </div>
               {translateError && (
-                <p role="alert" className="text-red-700 dark:text-red-300">
+                <p role="alert" className="text-[var(--ps-danger)]">
                   {translateError}
                 </p>
               )}
@@ -582,13 +580,13 @@ export default function QuickLookupSheet({
           {checklistDisclosureOpen && (
             <div
               data-testid="quick-lookup-checklist-disclosure"
-              className="space-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] leading-5"
+              className="space-y-2 rounded-xl border border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] p-3 text-[11px] leading-5"
             >
-              <p className="font-semibold text-amber-800 dark:text-amber-200">
+              <p className="font-semibold text-[var(--ps-warm-ink)]">
                 提取行动清单确认（确认前不会发送任何内容）
               </p>
               <p className="opacity-90">目标服务：{destinationLabel}</p>
-              <p className="line-clamp-3 break-words rounded bg-black/5 px-2 py-1 opacity-85 dark:bg-white/5">
+              <p className="line-clamp-3 break-words rounded bg-[var(--ps-surface-tint)] px-2 py-1 opacity-85">
                 将仅发送：{query.trim().slice(0, 8000)}
               </p>
               <p className="opacity-80">仅在内存中提取任务与截止时间提醒，不自动保存、不写库、不建向量索引。</p>
@@ -597,20 +595,20 @@ export default function QuickLookupSheet({
                   type="button"
                   disabled={checklistBusy || !query.trim()}
                   onClick={() => void handleConfirmChecklist()}
-                  className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                  className="ps-btn-primary px-2.5 py-1 disabled:opacity-45"
                 >
                   {checklistBusy ? '提取中…' : '确认发送并提取'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setChecklistDisclosureOpen(false)}
-                  className="rounded-md border border-current/20 px-2 py-1"
+                  className="ps-btn-secondary px-2 py-1"
                 >
                   取消
                 </button>
               </div>
               {checklistError && (
-                <p role="alert" className="text-red-700 dark:text-red-300">
+                <p role="alert" className="text-[var(--ps-danger)]">
                   {checklistError}
                 </p>
               )}
@@ -620,10 +618,10 @@ export default function QuickLookupSheet({
           {checklistResult && (
             <div
               data-testid="quick-lookup-checklist-result"
-              className="space-y-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-[11px] leading-5"
+              className="space-y-2 rounded-xl border border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] p-3 text-[11px] leading-5"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-cyan-800 dark:text-cyan-200">
+                <span className="font-semibold text-[var(--ps-accent)]">
                   行动清单 · 仅内存（未落库，请人工核对）
                 </span>
                 <button
@@ -654,13 +652,13 @@ export default function QuickLookupSheet({
           {cloudDisclosureOpen && (
             <div
               data-testid="quick-lookup-cloud-disclosure"
-              className="space-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] leading-5"
+              className="space-y-2 rounded-xl border border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] p-3 text-[11px] leading-5"
             >
-              <p className="font-semibold text-amber-800 dark:text-amber-200">
+              <p className="font-semibold text-[var(--ps-warm-ink)]">
                 联网语义深查确认（确认前不会发送任何内容）
               </p>
               <p className="opacity-90">查询范围：{activeScope.scopeLabel}</p>
-              <p className="line-clamp-3 break-words rounded bg-black/5 px-2 py-1 opacity-85 dark:bg-white/5">
+              <p className="line-clamp-3 break-words rounded bg-[var(--ps-surface-tint)] px-2 py-1 opacity-85">
                 将发送查询词：{query.trim()}
               </p>
               <p className="opacity-80">仅调用云端语义检索接口，不保存选中原文为书架文档。</p>
@@ -669,20 +667,20 @@ export default function QuickLookupSheet({
                   type="button"
                   disabled={cloudBusy || !query.trim()}
                   onClick={() => void handleConfirmCloudSearch()}
-                  className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                  className="ps-btn-primary px-2.5 py-1 disabled:opacity-45"
                 >
                   {cloudBusy ? '检索中…' : '确认联网检索'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setCloudDisclosureOpen(false)}
-                  className="rounded-md border border-current/20 px-2 py-1"
+                  className="ps-btn-secondary px-2 py-1"
                 >
                   取消
                 </button>
               </div>
               {cloudError && (
-                <p role="alert" className="text-red-700 dark:text-red-300">
+                <p role="alert" className="text-[var(--ps-danger)]">
                   {cloudError}
                 </p>
               )}
@@ -694,18 +692,18 @@ export default function QuickLookupSheet({
               <button
                 type="button"
                 onClick={() => setActiveHit(null)}
-                className="flex items-center gap-1 text-xs font-medium text-[#6B46C1] dark:text-violet-300"
+                className="flex items-center gap-1 text-xs font-medium text-[var(--ps-accent)]"
               >
                 <ArrowLeft size={14} />
                 返回结果列表
               </button>
-              <div className="space-y-2 rounded-xl bg-slate-400/10 p-3">
+              <div className="space-y-2 ps-card-subtle p-3">
                 <p className="text-sm font-semibold">{activeDoc?.title || activeHit.title || activeHit.docId}</p>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className={`rounded px-1.5 py-0.5 font-medium ${MATCH_BADGE_CLASSES[activeHit.matchType]}`}>
+                  <span className={`ps-tag ${MATCH_BADGE_CLASSES[activeHit.matchType]}`}>
                     {SEARCH_MATCH_TYPE_LABELS[activeHit.matchType]}
                   </span>
-                  <span className="opacity-70">{activeHit.provenance}</span>
+                  <span className="text-[var(--ps-ink-secondary)]">{activeHit.provenance}</span>
                 </div>
                 <div className="whitespace-pre-wrap break-words text-sm leading-6">
                   <MathRichText text={activeHit.evidenceText} compact />
@@ -714,7 +712,7 @@ export default function QuickLookupSheet({
                   <button
                     type="button"
                     onClick={() => onOpenDocument(activeDoc)}
-                    className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[#6B46C1] px-3 py-1.5 text-xs font-medium text-white"
+                    className="ps-btn-primary mt-1 px-3 py-1.5 text-xs"
                   >
                     <BookOpen size={14} />
                     打开原文
@@ -729,16 +727,16 @@ export default function QuickLookupSheet({
                   key={group.docId}
                   type="button"
                   onClick={() => setActiveHit(group.primaryHit)}
-                  className="block w-full space-y-1 rounded-xl bg-slate-400/10 p-3 text-left transition hover:bg-slate-400/15"
+                  className="block w-full space-y-1 rounded-xl bg-[var(--ps-bg-subtle)] p-3 text-left transition hover:bg-[var(--ps-accent-soft)]"
                 >
                   <p className="font-semibold">{group.title}</p>
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span
-                      className={`rounded px-1.5 py-0.5 font-medium ${MATCH_BADGE_CLASSES[group.primaryHit.matchType]}`}
+                      className={`ps-tag ${MATCH_BADGE_CLASSES[group.primaryHit.matchType]}`}
                     >
                       {SEARCH_MATCH_TYPE_LABELS[group.primaryHit.matchType]}
                     </span>
-                    <span className="opacity-70">{group.primaryHit.provenance}</span>
+                    <span className="text-[var(--ps-ink-secondary)]">{group.primaryHit.provenance}</span>
                   </div>
                   <span className="block line-clamp-3 break-words opacity-85">
                     <MathRichText text={group.primaryHit.evidenceText} inline compact />
@@ -746,20 +744,20 @@ export default function QuickLookupSheet({
                 </button>
               ))}
               {!searching && query.trim() && groups.length === 0 && (
-                <p className="py-6 text-center opacity-70">
+                <p className="py-6 text-center text-[var(--ps-ink-secondary)]">
                   {activeScope.isEmptyFolder
                     ? `「${activeScope.scopeLabel}」内没有资料，未回退到全部个人库。`
                     : '本机个人库中未找到相关内容，可尝试点击下方「联网语义深查」或存为摘录。'}
                 </p>
               )}
               {!query.trim() && (
-                <p className="py-6 text-center opacity-65">输入要查询的句子或术语即可查本机旧资料。</p>
+                <p className="py-6 text-center text-[var(--ps-ink-secondary)]">输入要查询的句子或术语即可查本机旧资料。</p>
               )}
             </>
           )}
         </div>
 
-        <footer className="shrink-0 space-y-2 border-t border-current/10 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5">
+        <footer className="shrink-0 space-y-2 border-t border-[var(--ps-border)] px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5">
           {showNoteInput && (
             <div className="flex items-center gap-2">
               <input
@@ -767,13 +765,13 @@ export default function QuickLookupSheet({
                 placeholder="可选：补充一句笔记…"
                 value={excerptNote}
                 onChange={(e) => setExcerptNote(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-current/20 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+                className="ps-select min-w-0 flex-1 px-2.5 py-1.5 text-base sm:text-sm"
               />
               <button
                 type="button"
                 onClick={handleSaveExcerpt}
                 disabled={!query.trim()}
-                className="shrink-0 rounded-lg bg-[#6B46C1] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+                className="ps-btn-primary shrink-0 px-3 py-1.5 text-xs disabled:opacity-40"
               >
                 保存
               </button>
@@ -784,7 +782,7 @@ export default function QuickLookupSheet({
               type="button"
               disabled={!query.trim()}
               onClick={() => (showNoteInput ? handleSaveExcerpt() : setShowNoteInput(true))}
-              className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl bg-[#6B46C1] px-2 font-medium text-white disabled:opacity-40"
+              className="ps-btn-primary min-h-[40px] px-2 disabled:opacity-40"
             >
               <BookmarkPlus size={14} />
               <span>存为摘录</span>
@@ -798,7 +796,7 @@ export default function QuickLookupSheet({
                 setTranslateDisclosureOpen((prev) => !prev);
                 setTranslateError('');
               }}
-              className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-current/20 px-2 font-medium hover:bg-slate-500/10 disabled:opacity-40"
+              className="ps-btn-secondary min-h-[40px] px-2 disabled:opacity-40"
             >
               <Languages size={14} />
               <span>临时翻译</span>
@@ -813,7 +811,7 @@ export default function QuickLookupSheet({
                 setChecklistDisclosureOpen((prev) => !prev);
                 setChecklistError('');
               }}
-              className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-current/20 px-2 font-medium hover:bg-slate-500/10 disabled:opacity-40"
+              className="ps-btn-secondary min-h-[40px] px-2 disabled:opacity-40"
             >
               <ListChecks size={14} />
               <span>提取清单</span>
@@ -827,7 +825,7 @@ export default function QuickLookupSheet({
                 setCloudDisclosureOpen((prev) => !prev);
                 setCloudError('');
               }}
-              className="flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-current/20 px-2 font-medium hover:bg-slate-500/10 disabled:opacity-40"
+              className="ps-btn-secondary min-h-[40px] px-2 disabled:opacity-40"
             >
               <Cloud size={14} />
               <span>联网深查</span>
@@ -836,7 +834,7 @@ export default function QuickLookupSheet({
               type="button"
               disabled={!query.trim()}
               onClick={() => onSaveAsLibraryNote(query.trim())}
-              className="col-span-2 flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-current/20 px-2 font-medium hover:bg-slate-500/10 disabled:opacity-40 sm:col-span-1"
+              className="ps-btn-secondary col-span-2 min-h-[40px] px-2 disabled:opacity-40 sm:col-span-1"
             >
               <StickyNote size={14} />
               <span>存为笔记</span>

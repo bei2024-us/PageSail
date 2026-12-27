@@ -162,11 +162,14 @@ export function selectSkyWhisperHits(
   hits: RagInlineHit[],
   dismissedKeys: Set<string>,
   maxCount = 2,
+  excludeDocId?: string | null,
 ): RagInlineHit[] {
+  const normalizedExclude = excludeDocId?.trim() || null;
   const selected: RagInlineHit[] = [];
   const seenDocs = new Set<string>();
   for (const hit of hits) {
     if (!hit.doc_id || !hit.content?.trim()) continue;
+    if (normalizedExclude && hit.doc_id === normalizedExclude) continue;
     const key = buildSkyWhisperKey(hit);
     if (dismissedKeys.has(key)) continue;
     if (seenDocs.has(hit.doc_id)) continue;

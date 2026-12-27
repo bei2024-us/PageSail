@@ -205,6 +205,21 @@ def inspect_image_assets(source: str | Path, *, data_id: str | None = None) -> M
     return inspect_image_assets_from_task_result(task_result)
 
 
+def _collect_nested_image_items(node: object, page_index: int, out: list[tuple[int, str, dict]]) -> None:
+    if isinstance(node, dict):
+        image_source = node.get("image_source")
+        if isinstance(image_source, dict):
+            relative_path = str(image_source.get("path", "")).strip()
+            if relative_path:
+                out.append((page_index, relative_path, node))
+        for key, value in node.items():
+            if key != "image_source":
+                _collect_nested_image_items(value, page_index, out)
+    elif isinstance(node, list):
+        for child in node:
+            _collect_nested_image_items(child, page_index, out)
+
+
 def inspect_image_assets_from_task_result(task_result: MinerUTaskResult) -> MinerUImageInspectionResult:
     if not task_result.full_zip_url:
         raise MinerUParseError("MinerU parse finished without full_zip_url, cannot inspect image assets")
@@ -218,50 +233,54 @@ def inspect_image_assets_from_task_result(task_result: MinerUTaskResult) -> Mine
             image_files = sorted(
                 name for name in names if name.startswith("images/") and not name.endswith("/")
             )
+            image_file_set = set(image_files)
             content_list = _load_content_list(archive)
 
             image_assets: list[MinerUImageAsset] = []
+            seen_paths: set[str] = set()
             image_index = 0
             for page_index, page in enumerate(content_list):
                 if not isinstance(page, list):
                     continue
                 for item in page:
-                    if not isinstance(item, dict) or item.get("type") != "image":
+                    if not isinstance(item, dict):
                         continue
-                    content = item.get("content", {})
-                    if not isinstance(content, dict):
-                        content = {}
-                    image_source = content.get("image_source", {})
-                    relative_path = ""
-                    if isinstance(image_source, dict):
-                        relative_path = str(image_source.get("path", "")).strip()
-                    if not relative_path:
-                        continue
-
-                    image_index += 1
-                    image_assets.append(
-                        MinerUImageAsset(
-                            index=image_index,
-                            page_index=page_index,
-                            relative_path=relative_path,
-                            caption=_flatten_text_nodes(content.get("image_caption")),
-                            footnote=_flatten_text_nodes(content.get("image_footnote")),
-                            bbox=_normalize_bbox(item.get("bbox")),
+                    extracted: list[tuple[int, str, dict]] = []
+                    _collect_nested_image_items(item, page_index, extracted)
+                    for item_page_index, relative_path, container in extracted:
+                        normalized_path = relative_path.lstrip("./")
+                        if normalized_path in seen_paths:
+                            continue
+                        if normalized_path not in image_file_set and normalized_path.startswith("images/"):
+                            continue
+                        seen_paths.add(normalized_path)
+                        image_index += 1
+                        image_assets.append(
+                            MinerUImageAsset(
+                                index=image_index,
+                                page_index=item_page_index,
+                                relative_path=normalized_path,
+                                caption=_flatten_text_nodes(container.get("image_caption")),
+                                footnote=_flatten_text_nodes(container.get("image_footnote")),
+                                bbox=_normalize_bbox(item.get("bbox") or container.get("bbox")),
+                            )
                         )
-                    )
 
-            if not image_assets and image_files:
-                image_assets = [
+            for image_file in image_files:
+                if image_file in seen_paths:
+                    continue
+                seen_paths.add(image_file)
+                image_index += 1
+                image_assets.append(
                     MinerUImageAsset(
-                        index=index,
+                        index=image_index,
                         page_index=0,
                         relative_path=image_file,
                         caption=None,
                         footnote=None,
                         bbox=None,
                     )
-                    for index, image_file in enumerate(image_files, start=1)
-                ]
+                )
 
             return MinerUImageInspectionResult(
                 source=_result_to_image_source(task_result),

@@ -78,77 +78,66 @@ export function WebSourceCard({
       href={sourceUrl}
       target="_blank"
       rel="noreferrer"
-      initial={{ opacity: 0, y: 10, scale: 0.99 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ type: 'spring', stiffness: 230, damping: 24 }}
-      className={cn(
-        'group mb-8 block overflow-hidden rounded-[24px] border shadow-[0_16px_42px_rgba(0,0,0,0.09)] backdrop-blur-2xl transition-transform hover:-translate-y-0.5',
-        isDarkMode ? 'border-white/10 bg-[#1B1D22]/82' : 'border-[#D6DCE8] bg-white/84',
-      )}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="ps-card group mb-8 block px-4 py-3.5 transition-colors hover:border-[var(--ps-accent)]"
+      style={{
+        backgroundColor: 'var(--ps-surface)',
+        color: 'var(--ps-ink)',
+      }}
     >
-      <div className="relative px-4 py-4">
+      <div className="flex items-center gap-3">
         <div
-          className={cn(
-            'absolute inset-0 opacity-80',
-            isDarkMode
-              ? 'bg-[radial-gradient(circle_at_top_right,rgba(98,139,166,0.26),transparent_36%),linear-gradient(135deg,rgba(255,255,255,0.04),rgba(255,255,255,0))]'
-              : 'bg-[radial-gradient(circle_at_top_right,rgba(98,139,166,0.15),transparent_36%),linear-gradient(135deg,rgba(107,70,193,0.04),rgba(255,255,255,0))]',
-          )}
-        />
-        <div className="relative flex items-center gap-3">
-          <div
-            className={cn(
-              'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border',
-              isDarkMode
-                ? 'border-white/10 bg-white/10 text-[#C8D5E6]'
-                : 'border-[#C7D2E2] bg-[#F7F8FB] text-[#42536B]',
-            )}
-          >
-            <Globe2 className="h-5 w-5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.24em] text-[#6B46C1]">
-              原文来源
-              {statusMeta && (
-                <span
-                  className={cn(
-                    'inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal',
-                    isDarkMode ? statusMeta.dark : statusMeta.light,
-                  )}
-                >
-                  {statusMeta.label}
-                </span>
-              )}
-            </div>
-            <div className="mt-1 flex min-w-0 items-center gap-2">
-              <span className={cn('truncate text-[15px] font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
-                {host}
-              </span>
-              <ExternalLink className={cn('h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5', isDarkMode ? 'text-gray-400' : 'text-[#6C7D96]')} />
-            </div>
-            <p className={cn('mt-1 truncate text-xs', isDarkMode ? 'text-gray-400' : 'text-[#5E708B]')}>
-              {sourceUrl}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="复制原文链接"
-            onClick={handleCopySourceUrl}
-            className={cn(
-              'flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
-              copyState === 'copied'
-                ? isDarkMode
-                  ? 'border-emerald-300/30 bg-emerald-500/10 text-emerald-200'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : isDarkMode
-                  ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
-                  : 'border-[#C7D2E2] bg-white/70 text-[#42536B] hover:bg-[#F1F4F9]',
-            )}
-          >
-            {copyState === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制链接'}
-          </button>
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border"
+          style={{
+            borderColor: 'var(--ps-border)',
+            backgroundColor: 'var(--ps-bg-subtle)',
+            color: 'var(--ps-accent)',
+          }}
+        >
+          <Globe2 className="h-5 w-5" />
         </div>
+        <div className="min-w-0 flex-1">
+          <div
+            className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em]"
+            style={{ color: 'var(--ps-accent)' }}
+          >
+            原文来源
+            {statusMeta && (
+              <span
+                className={cn(
+                  'ps-tag normal-case tracking-normal border',
+                  isDarkMode ? statusMeta.dark : statusMeta.light,
+                )}
+              >
+                {statusMeta.label}
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-semibold" style={{ color: 'var(--ps-ink)' }}>
+              {host}
+            </span>
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-60 transition-transform group-hover:translate-x-0.5" />
+          </div>
+          <p className="mt-0.5 truncate text-xs" style={{ color: 'var(--ps-ink-muted)' }}>
+            {sourceUrl}
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="复制原文链接"
+          onClick={handleCopySourceUrl}
+          className="ps-btn-secondary h-8 shrink-0 px-2.5 text-xs"
+          style={
+            copyState === 'copied'
+              ? { borderColor: 'var(--ps-success)', color: 'var(--ps-success)' }
+              : undefined
+          }
+        >
+          {copyState === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制链接'}
+        </button>
       </div>
     </motion.a>
   );
@@ -168,40 +157,39 @@ export function WebImportFeedback({
     : 'border-[#D5DCE8] bg-white text-[#5D6F8B] hover:bg-[#F7F9FC]';
 
   return (
-    <div className={cn(
-      '-mt-5 mb-8 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 font-sans text-xs',
-      isDarkMode ? 'border-white/8 bg-white/[0.04] text-gray-400' : 'border-[#D9E0EA] bg-white/65 text-[#5E708B]',
-    )}>
+    <div
+      className="ps-card -mt-5 mb-8 flex items-center justify-between gap-3 px-4 py-2.5 font-sans text-xs"
+      style={{
+        backgroundColor: 'var(--ps-bg-subtle)',
+        color: 'var(--ps-ink-secondary)',
+      }}
+    >
       <span>这次网页导入结果准确吗？</span>
       <span className="inline-flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={() => onFeedback('helpful')}
-          className={cn(
-            'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 font-medium transition-colors',
+          className="ps-btn-secondary h-7 px-2.5 text-xs"
+          style={
             selected === 'helpful'
-              ? isDarkMode
-                ? 'border-emerald-300/35 bg-emerald-300/14 text-emerald-100'
-                : 'border-emerald-300 bg-emerald-50 text-emerald-700'
-              : idleClass,
-          )}
+              ? { borderColor: 'var(--ps-success)', backgroundColor: 'var(--ps-success-soft)', color: 'var(--ps-success)' }
+              : undefined
+          }
         >
-          <ThumbsUp className="h-3.5 w-3.5" />
+          <ThumbsUp className="h-3 w-3" />
           有帮助
         </button>
         <button
           type="button"
           onClick={() => onFeedback('not_helpful')}
-          className={cn(
-            'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 font-medium transition-colors',
+          className="ps-btn-secondary h-7 px-2.5 text-xs"
+          style={
             selected === 'not_helpful'
-              ? isDarkMode
-                ? 'border-amber-300/35 bg-amber-300/12 text-amber-100'
-                : 'border-amber-300 bg-amber-50 text-amber-700'
-              : idleClass,
-          )}
+              ? { borderColor: 'var(--ps-warn)', backgroundColor: 'var(--ps-warn-soft)', color: 'var(--ps-warn)' }
+              : undefined
+          }
         >
-          <ThumbsDown className="h-3.5 w-3.5" />
+          <ThumbsDown className="h-3 w-3" />
           不准确
         </button>
       </span>
@@ -220,22 +208,25 @@ export function DegradedNoticeCard({
 }) {
   return (
     <motion.section
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: 'spring', stiffness: 230, damping: 24 }}
-      className={cn(
-        'mb-8 overflow-hidden rounded-[24px] border px-5 py-4 shadow-[0_16px_42px_rgba(0,0,0,0.09)] backdrop-blur-2xl',
-        isDarkMode ? 'border-amber-300/25 bg-[#2A2113]/85' : 'border-amber-200 bg-[#FFFBEB]/90',
-      )}
+      className="ps-card mb-8 px-5 py-4"
+      style={{
+        backgroundColor: 'var(--ps-warn-soft)',
+        borderColor: 'color-mix(in srgb, var(--ps-warn) 28%, transparent)',
+      }}
     >
-      <div className={cn('flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.24em]', isDarkMode ? 'text-amber-200' : 'text-amber-700')}>
+      <div
+        className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em]"
+        style={{ color: 'var(--ps-warn)' }}
+      >
         <AlertTriangle className="h-3.5 w-3.5" />
         网页导入已降级保存
       </div>
-      <p className={cn('mt-2 text-[13px] leading-6', isDarkMode ? 'text-amber-100/90' : 'text-amber-900')}>
+      <p className="mt-2 text-[13px] leading-6" style={{ color: 'var(--ps-ink)' }}>
         {notice.friendlyLabel}。下方内容是降级占位说明，不是原网页正文，不会作为知识库正文参与 AI 联想检索。
       </p>
-      <p className={cn('mt-1 text-xs leading-5', isDarkMode ? 'text-amber-200/70' : 'text-amber-700/90')}>
+      <p className="mt-1 text-xs leading-5" style={{ color: 'var(--ps-ink-secondary)' }}>
         {sourceUrl
           ? '建议打开原网页确认内容后重新导入，或改用文本速记手动保存正文。'
           : '建议确认原网页内容后重新导入，或改用文本速记手动保存正文。'}

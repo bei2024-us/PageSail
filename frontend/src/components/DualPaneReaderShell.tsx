@@ -45,24 +45,21 @@ export function DualPaneModeToggle({
   const changeMode = (mode: ReaderLayoutMode) => startTransition(() => onLayoutModeChange(mode));
   const buttonClass = (active: boolean) =>
     cn(
-      'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+      'inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap',
       active
-        ? isDarkMode
-          ? 'bg-[#332840] text-[#D6BCFA] shadow-sm'
-          : 'bg-white text-[#6B46C1] shadow-sm'
-        : isDarkMode
-          ? 'text-gray-400 hover:text-gray-200'
-          : 'text-gray-500 hover:text-gray-700',
+        ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
+        : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)] hover:bg-[var(--ps-surface-tint)]',
     );
 
   return (
     <div
       role="group"
       aria-label="原页对照视图"
-      className={cn(
-        'inline-flex items-center rounded-full border p-0.5 text-[11px]',
-        isDarkMode ? 'border-white/10 bg-white/5' : 'border-black/8 bg-black/[0.04]',
-      )}
+      className="inline-flex items-center gap-0.5 rounded-lg border p-0.5 text-[11px]"
+      style={{
+        borderColor: 'var(--ps-border)',
+        backgroundColor: 'var(--ps-bg-subtle)',
+      }}
     >
       <button
         type="button"
@@ -199,16 +196,19 @@ function PdfPane() {
 
   const pdfPane = (
     <div
-      className={cn(
-        'relative flex h-full min-h-[60vh] flex-col overflow-hidden rounded-2xl border',
-        isDarkMode ? 'border-white/10 bg-[#151518]' : 'border-black/10 bg-white',
-      )}
+      className="relative flex h-full min-h-[60vh] flex-col overflow-hidden rounded-xl border"
+      style={{
+        borderColor: 'var(--ps-border-strong)',
+        backgroundColor: 'var(--ps-surface)',
+      }}
     >
       <div
-        className={cn(
-          'flex items-center justify-between border-b px-3 py-2 text-xs',
-          isDarkMode ? 'border-white/10 text-gray-300' : 'border-black/8 text-gray-600',
-        )}
+        className="flex items-center justify-between border-b px-3 py-2 text-xs"
+        style={{
+          borderColor: 'var(--ps-border)',
+          color: 'var(--ps-ink-secondary)',
+          backgroundColor: 'var(--ps-bg-subtle)',
+        }}
       >
         <span className="truncate font-medium">
           原页 PDF{fileName ? ` · ${fileName}` : ''}
@@ -218,9 +218,9 @@ function PdfPane() {
           type="button"
           aria-label="返回精读视图"
           onClick={() => startTransition(() => setLayoutMode('markdown'))}
-          className="rounded-full p-1 opacity-70 hover:opacity-100"
+          className="ps-btn-ghost h-6 w-6 p-0"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">

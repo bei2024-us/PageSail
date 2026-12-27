@@ -207,12 +207,12 @@ export const ReaderBlockView = memo(function ReaderBlockView({
       {translationViewMode === 'bilingual' && !isTranslationSkipped && translatedText ? (
         <div
           data-testid="reader-bilingual-translation"
-          className={cn(
-            'mt-2 rounded-xl border-l-2 px-3 py-2 font-sans text-[0.93em] leading-relaxed',
-            isDarkMode
-              ? 'border-[#A78BFA]/50 bg-white/[0.03] text-[#D7DBE6]'
-              : 'border-[#6B46C1]/45 bg-[#6B46C1]/[0.04] text-[#353C4A]',
-          )}
+          className="mt-2 rounded-lg border-l-2 px-3 py-2 font-sans text-[0.93em] leading-relaxed"
+          style={{
+            borderLeftColor: 'var(--ps-accent)',
+            backgroundColor: 'var(--ps-bg-subtle)',
+            color: 'var(--ps-ink-secondary)',
+          }}
         >
           <MathRichText text={translatedText} components={markdownImageComponents} />
         </div>
@@ -232,9 +232,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
                 ? 'border-amber-300/25 bg-amber-500/[0.07] text-amber-100'
                 : 'border-amber-200 bg-amber-50/80 text-amber-900'
               : annotation.kind === 'note'
-                ? isDarkMode
-                  ? 'border-[#D6BCFA]/25 bg-[#6B46C1]/[0.10] text-[#E6DBFF]'
-                  : 'border-[#E9D5FF] bg-[#F8F4FF]/90 text-[#4C3A78]'
+                ? 'border-[var(--ps-border-strong)] bg-[var(--ps-accent-soft)] text-[var(--ps-ink)]'
                 : isDarkMode
                   ? 'border-sky-300/25 bg-sky-500/[0.08] text-sky-100'
                   : 'border-sky-200 bg-sky-50/80 text-sky-900',
@@ -366,7 +364,8 @@ export const renderInlineMarkdown = (text: string, keyPrefix: string): ReactNode
           href={safeHref}
           target="_blank"
           rel="noreferrer"
-          className="text-[#6B46C1] underline decoration-[#8A8BE8]/70 underline-offset-4"
+          className="underline underline-offset-4"
+          style={{ color: 'var(--ps-accent)' }}
         >
           {match[1]}
         </a>

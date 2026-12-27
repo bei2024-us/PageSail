@@ -137,3 +137,25 @@ test('splitMarkdownBlockSegments 与后端 M-04 稳定段落 ID 严格一致', (
 test('stripMarkdownSyntax preserves math span interiors', () => {
   assert.equal(stripMarkdownSyntax('公式 $W_0$ 与 $a_i * b_j > c$'), '公式 $W_0$ 与 $a_i * b_j > c$');
 });
+
+test('splitMarkdownBlockSegments keeps multiline HTML algorithm and table blocks intact across blank lines', () => {
+  const markdown = [
+    'Before paragraph.',
+    '',
+    '<div class="mineru-algorithm" style="white-space: pre-wrap;">',
+    'Input: D',
+    '',
+    'Output: S',
+    '</div>',
+    '',
+    'After paragraph.',
+  ].join('\n');
+
+  const segments = splitMarkdownBlockSegments(markdown);
+  assert.equal(segments.length, 3);
+  assert.equal(segments[0], 'Before paragraph.');
+  assert.match(segments[1], /^<div class="mineru-algorithm"/);
+  assert.match(segments[1], /Input: D\n\nOutput: S/);
+  assert.match(segments[1], /<\/div>$/);
+  assert.equal(segments[2], 'After paragraph.');
+});

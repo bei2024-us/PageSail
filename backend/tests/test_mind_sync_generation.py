@@ -89,6 +89,28 @@ class MindSyncGenerationTest(unittest.TestCase):
         self.assertIn("0", theme)
         self.assertIn("没有新增阅读记录", script)
 
+    def test_build_theme_and_script_strips_markdown_headings_and_prefers_body(self):
+        docs = [
+            {
+                "id": "doc-md-1",
+                "title": "多文档联想中的引用可信度",
+                "raw_content": "# 多文档联想中的引用可信度\n\n当系统给出**联想提示**时，用户最关心的不只是像不像，还包括凭什么。",
+            },
+            {
+                "id": "doc-md-2",
+                "title": "弱打扰提示设计与认知负荷",
+                "raw_content": "## 弱打扰提示设计\n\n> 阅读场景下的 [AI 提示](https://example.com) 必须弱打扰。",
+            },
+        ]
+
+        _, script = mind_sync_api._build_theme_and_script(docs, force_regenerate=False)
+
+        self.assertNotIn("#", script)
+        self.assertIn("当系统给出联想提示时", script)
+        self.assertIn("阅读场景下的 AI 提示 必须弱打扰", script)
+        self.assertNotIn("**", script)
+        self.assertNotIn("https://example.com", script)
+
     def test_build_theme_and_script_redacts_prompt_injection_from_tts_text(self):
         docs = [
             {

@@ -1,14 +1,12 @@
 import { useShallow } from 'zustand/react/shallow';
-import { QuietLibrary } from '../components/QuietLibrary';
+import { HomeLibraryView } from '../components/home/HomeLibraryView';
+import { OPEN_APP_CAPTURE_EVENT, OPEN_APP_SEARCH_EVENT, type CaptureModalTab } from '../lib/appShellEvents';
 import { MathRichText } from '../components/MathRichText';
-import { classic } from '../lib/quietMode';
 import { ExperienceShelf } from '../components/ExperienceShelf';
-import { sheetMotion } from '../lib/sheetMotion';
-import { HomeCreateMenu } from '../components/HomeCreateMenu';
 import { startVoiceRippleMeter } from '../lib/voiceRippleMeter';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction, type TouchEvent } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { History, BookmarkPlus, Search, Sparkles, X, Mic, Aperture, Sun, Moon, HardDrive, Info, Clipboard, UploadCloud, RotateCcw, Keyboard, File as FileIcon, Check, Play, Headphones, Layers, AlertCircle, Inbox, EyeOff, SlidersHorizontal, ArrowUp, Loader2 } from 'lucide-react';
+import { X, Mic, HardDrive, Clipboard, UploadCloud, RotateCcw, Keyboard, File as FileIcon, Check, Play, Layers, AlertCircle, Inbox, EyeOff, Loader2, Compass } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { cn } from '../lib/utils';
 import type { AppView } from '../lib/navigation';
@@ -98,8 +96,6 @@ import {
   readHiddenDocumentIds,
   restoreDocumentLocally,
 } from '../offline/hiddenDocuments';
-import NavChip from '../components/NavChip';
-import ArticleCard from '../components/ArticleCard';
 import StatusCard from '../components/StatusCard';
 import type { DocumentItem, DocumentParseTaskItem } from '../types/document';
 import { autoTriggerMindSyncIfNeeded, fetchLatestMindSync } from '../api/mindSync';
@@ -270,28 +266,41 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   const [autoExplore, setAutoExplore] = useState(false);
   const [importPurpose, setImportPurpose] = useState<'study' | 'record'>('study');
   const explorationOption = (
-    <div className="mx-5 my-2 space-y-2 text-xs">
+    <div className="space-y-2.5 text-xs pt-2 border-t" style={{ borderColor: 'var(--ps-border)' }}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="opacity-70">导入用途：</span>
+        <span style={{ color: 'var(--ps-ink-muted)' }}>导入用途：</span>
         {(['study', 'record'] as const).map((purpose) => (
           <button
             key={purpose}
             type="button"
             aria-pressed={importPurpose === purpose}
             onClick={() => setImportPurpose(purpose)}
-            className={cn(
-              'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+            className="ps-tag border transition-colors"
+            style={
               importPurpose === purpose
-                ? 'border-[#6B46C1]/50 bg-[#6B46C1]/12 text-[#6B46C1]'
-                : 'border-black/10 opacity-70 hover:opacity-100',
-            )}
+                ? {
+                    borderColor: 'var(--ps-accent)',
+                    backgroundColor: 'var(--ps-accent-soft)',
+                    color: 'var(--ps-accent)',
+                  }
+                : {
+                    borderColor: 'var(--ps-border-strong)',
+                    backgroundColor: 'transparent',
+                    color: 'var(--ps-ink-secondary)',
+                  }
+            }
           >
             {purpose === 'study' ? '学习主材料' : '参考记录'}
           </button>
         ))}
       </div>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={autoExplore} onChange={e => setAutoExplore(e.target.checked)} />
+      <label className="flex items-center gap-2 cursor-pointer" style={{ color: 'var(--ps-ink-secondary)' }}>
+        <input
+          type="checkbox"
+          checked={autoExplore}
+          onChange={e => setAutoExplore(e.target.checked)}
+          className="accent-[var(--ps-accent)]"
+        />
         保存后让 AI 提供探索方向（摘录发至云端）
       </label>
     </div>
@@ -353,6 +362,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   
   const {
     theme,
+    aesthetic,
     toggleTheme,
     activeCategory,
     setCategory,
@@ -380,6 +390,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     setPendingWormholeTarget,
   } = useAppStore(useShallow((state) => ({
     theme: state.theme,
+    aesthetic: state.aesthetic,
     toggleTheme: state.toggleTheme,
     activeCategory: state.activeCategory,
     setCategory: state.setCategory,
@@ -696,13 +707,37 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     setRecordingTime(0);
   };
 
-  const openVoicePanel = () => {
+  const openVoicePanel = useCallback(() => {
     setFabPanel('voice');
     setRecordingTime(0);
     resetRecordedVoice();
     setIsVoiceRecording(true);
     setVoiceErrorMessage(null);
-  };
+  }, [setFabPanel]);
+
+  useEffect(() => {
+    const onOpenSearch = (event: Event) => {
+      const detail = (event as CustomEvent<{ history?: boolean; folderId?: string }>).detail;
+      setHistoryFirst(Boolean(detail?.history));
+      setSearchFolderId(detail?.folderId);
+      setIsSearchExpanded(true);
+    };
+    const onOpenCapture = (event: Event) => {
+      const detail = (event as CustomEvent<{ mode?: CaptureModalTab }>).detail;
+      const mode = detail?.mode ?? 'text';
+      if (mode === 'voice') {
+        openVoicePanel();
+      } else {
+        setFabPanel(mode);
+      }
+    };
+    window.addEventListener(OPEN_APP_SEARCH_EVENT, onOpenSearch);
+    window.addEventListener(OPEN_APP_CAPTURE_EVENT, onOpenCapture);
+    return () => {
+      window.removeEventListener(OPEN_APP_SEARCH_EVENT, onOpenSearch);
+      window.removeEventListener(OPEN_APP_CAPTURE_EVENT, onOpenCapture);
+    };
+  }, [openVoicePanel, setFabPanel]);
 
   const resetVoiceDraft = () => {
     stopCurrentVoiceCapture(true);
@@ -1096,6 +1131,66 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         setManagedDocument(null);
         setLocalRemoveNotice(result.notice);
       }
+    } finally {
+      setIsDocumentActionLoading(false);
+    }
+  };
+
+  const handleBatchDeleteDocuments = async (
+    targetDocs: DocumentItem[],
+    mode: 'cloud' | 'local',
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ succeededIds: string[]; failed: number }> => {
+    const succeededIds: string[] = [];
+    let failed = 0;
+    const total = targetDocs.length;
+    setIsDocumentActionLoading(true);
+    try {
+      for (let i = 0; i < total; i += 1) {
+        const doc = targetDocs[i];
+        try {
+          if (mode === 'local') {
+            await removeDocumentFromThisDevice(doc, {
+              hideDocumentLocally,
+              readHiddenDocumentIds,
+              setHiddenDocumentIds,
+              clearLocalDocumentResources,
+            });
+            succeededIds.push(doc.id);
+          } else {
+            const result = await deleteDocumentFromCloud(doc, {
+              deleteRemoteDocument: deleteDocument,
+              restoreDocumentLocally,
+              readHiddenDocumentIds,
+              setHiddenDocumentIds,
+              clearLocalDocumentResources: async (deletedDocument) => {
+                await clearLocalDocumentResources(deletedDocument);
+                removeReadingProgress(deletedDocument.id);
+                removeReaderAnnotationsByDoc(deletedDocument.id);
+                clearPendingVectorSyncForDocs([deletedDocument.id]);
+              },
+              fetchDocumentsSilently: async () => {},
+              enterAutoNetworkBackoff,
+            });
+            if (result.errorMessage) {
+              failed += 1;
+            } else {
+              succeededIds.push(doc.id);
+            }
+          }
+        } catch {
+          failed += 1;
+        }
+        onProgress?.(i + 1, total);
+      }
+      if (mode === 'cloud' && succeededIds.length > 0 && canAttemptAutoNetwork()) {
+        try {
+          await fetchDocuments({ silent: true });
+        } catch {
+          // keep current view hydrated
+        }
+      }
+      return { succeededIds, failed };
     } finally {
       setIsDocumentActionLoading(false);
     }
@@ -1539,6 +1634,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
     window.addEventListener('online', triggerReplay);
     window.addEventListener('focus', triggerReplay);
+    window.addEventListener('pagesail:flush-pending-uploads', triggerReplay);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const timer = window.setInterval(() => {
@@ -1552,6 +1648,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       window.clearTimeout(resumeTimer);
       window.removeEventListener('online', triggerReplay);
       window.removeEventListener('focus', triggerReplay);
+      window.removeEventListener('pagesail:flush-pending-uploads', triggerReplay);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearInterval(timer);
     };
@@ -2223,982 +2320,875 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     };
   });
 
+  const captureTabs: { key: CaptureModalTab; label: string }[] = [
+    { key: 'text', label: '快速笔记' },
+    { key: 'link', label: '网页链接' },
+    { key: 'file', label: '导入文件' },
+    { key: 'voice', label: '语音速记' },
+  ];
+
   return (
     <div
-      onTouchStart={classic ? handleHomeTouchStart : undefined}
-      onTouchEnd={classic ? handleHomeTouchEnd : undefined}
-      className={cn(classic ? "tablet-home min-h-screen pb-24 px-4 pt-12 relative transition-colors duration-700" : "tablet-home quiet-home min-h-screen relative", isDarkMode ? "bg-[#151518]" : "bg-[#F9F8F6]")}
+      className="tablet-home min-h-dvh relative"
+      style={{ backgroundColor: 'var(--ps-bg)', color: 'var(--ps-ink)' }}
     >
-      {!classic ? <>
-        <QuietLibrary docs={visibleDocuments} active={!!active} dark={isDarkMode} loading={isDocumentsLoading} navigate={onNavigate}
-          open={id=>void openDocumentById(id)} manage={(doc, anchor)=>{setManageAnchor(anchor);setManagedDocument(doc);}}
-          create={panel=>panel==='voice' ? openVoicePanel() : setFabPanel(panel)}
-          search={(history, folderId)=>{setHistoryFirst(history);setSearchFolderId(folderId);setIsSearchExpanded(true);}}
-          toggleTheme={toggleTheme} about={()=>setIsAboutOpen(true)} />
-        {isSearchExpanded && <LibraryLookup historyFirst={historyFirst} initialFolderId={searchFolderId} docs={visibleDocuments} dark={isDarkMode}
-          close={()=>setIsSearchExpanded(false)} open={async (...args)=>{setIsSearchExpanded(false);await openDocumentById(...args);}} />}
-      </> : <>
-      {/* Header with Fluid Search */}
-      <header className="relative flex justify-between items-center mb-8 h-10">
-            <div
-              className="home-greeting flex items-center gap-3" data-hidden={isSearchExpanded} inert={isSearchExpanded}
+      {/* Inline notices above the library workspace */}
+      {(latestUnreadMindSync ||
+        readyVoiceNoteNotice ||
+        (readyImport && visibleDocuments.some((doc) => doc.id === readyImport)) ||
+        (latestReplaySummary && latestReplaySummary.failedCount > 0) ||
+        queueNoticeMessage ||
+        localRemoveNotice ||
+        pendingUploadCount > 0 ||
+        (isUsingOfflineDocuments && !isDocumentsLoading && !documentsError) ||
+        documentsError ||
+        import.meta.env.VITE_PRACTICE === 'true') && (
+        <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6 lg:px-8 space-y-2.5">
+          {import.meta.env.VITE_PRACTICE === 'true' && (
+            <button
+              type="button"
+              className="ps-btn-primary h-9 px-4 text-sm"
+              onClick={() => setPracticing(true)}
             >
-              <button 
-                onClick={() => setDrawerOpen(true)}
-                className={`p-2 -ml-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}
-              >
-                <Aperture className={`w-6 h-6 stroke-[1.5] ${isDarkMode ? 'text-gray-300' : 'text-gray-800'}`} />
-              </button>
-              <h1 className={`text-2xl font-medium tracking-tight transition-colors duration-700 ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>
-                {homeGreeting.title}，<br/>
-                <span className="home-quote text-[18px] leading-6">{homeGreeting.quote}</span>
-              </h1>
-            </div>
-          {isSearchExpanded && <LibraryLookup historyFirst={historyFirst} docs={visibleDocuments} dark={isDarkMode}
-            close={() => setIsSearchExpanded(false)}
-            open={async (id, excerpt, paragraphId, paragraphIndex) => {
-              setIsSearchExpanded(false);
-              await openDocumentById(id, excerpt, paragraphId, paragraphIndex);
-            }} />}
+              进入练习台 · Java 并发与二分查找
+            </button>
+          )}
 
-        {!isSearchExpanded && (
-          <motion.button 
-            key="search-btn"
+          {latestUnreadMindSync && (
+            <button
+              type="button"
+              onClick={() => onNavigate('archive')}
+              className="ps-card w-full px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors"
+              style={{
+                backgroundColor: 'var(--ps-accent-soft)',
+                borderColor: 'color-mix(in srgb, var(--ps-accent) 26%, transparent)',
+              }}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Compass size={16} style={{ color: 'var(--ps-accent)' }} className="shrink-0" />
+                <span
+                  className="truncate text-[13px] font-medium"
+                  style={{ color: 'var(--ps-accent)' }}
+                >
+                  有新的思想织锦复盘 · {latestUnreadMindSync.theme}
+                </span>
+              </span>
+              <span
+                className="flex items-center gap-1 text-xs font-medium shrink-0"
+                style={{ color: 'var(--ps-accent)' }}
+              >
+                <Play size={13} className="fill-current" />
+                查看
+              </span>
+            </button>
+          )}
+
+          {readyVoiceNoteNotice && (
+            <StatusCard
+              isDarkMode={isDarkMode}
+              tone="accent"
+              icon={<Mic className="w-4 h-4" />}
+              title="语音速记已处理完成"
+              description={`《${readyVoiceNoteNotice.title}》已完成转写与总结，点击即可查看。`}
+              actionLabel="立即查看"
+              onAction={() => {
+                void openDocumentById(readyVoiceNoteNotice.id);
+                setReadyVoiceNoteNotice(null);
+              }}
+            />
+          )}
+
+          {readyImport && visibleDocuments.some((doc) => doc.id === readyImport) && (
+            <div
+              className="ps-card px-4 py-3 flex items-center justify-between gap-3 text-sm"
+              style={{
+                backgroundColor: 'var(--ps-success-soft)',
+                borderColor: 'color-mix(in srgb, var(--ps-success) 25%, transparent)',
+              }}
+            >
+              <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--ps-success)' }}>
+                导入完成 ·{' '}
+                {findDocumentById(readyImport)?.title && (
+                  <MathRichText text={findDocumentById(readyImport)?.title || ''} inline compact />
+                )}
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void openDocumentById(readyImport);
+                    setReadyImport('');
+                  }}
+                  className="ps-btn-primary h-7 px-3 text-xs"
+                >
+                  立即阅读
+                </button>
+                <button
+                  type="button"
+                  aria-label="稍后再读"
+                  onClick={() => setReadyImport('')}
+                  className="ps-btn-ghost h-7 w-7 p-0"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {latestReplaySummary && latestReplaySummary.failedCount > 0 && (
+            <StatusCard
+              isDarkMode={isDarkMode}
+              tone="danger"
+              icon={<RotateCcw className="w-4 h-4" />}
+              title="最近一次离线队列回放"
+              description={formatReplaySummaryDescription(latestReplaySummary)}
+              details={formatReplaySummaryDetails(latestReplaySummary)}
+              actionLabel="收起"
+              onAction={() => {
+                clearLatestReplaySummary();
+                setLatestReplaySummary(null);
+              }}
+            />
+          )}
+
+          {queueNoticeMessage && (
+            <StatusCard
+              isDarkMode={isDarkMode}
+              tone="accent"
+              icon={<RotateCcw className="w-4 h-4" />}
+              title="离线任务已入队"
+              description={queueNoticeMessage}
+              actionLabel="我知道了"
+              onAction={() => setQueueNoticeMessage(null)}
+            />
+          )}
+
+          {localRemoveNotice && (
+            <StatusCard
+              isDarkMode={isDarkMode}
+              tone="accent"
+              icon={<EyeOff className="w-4 h-4" />}
+              title={localRemoveNotice.remoteDeleted ? '文章已删除' : '已从本机移除'}
+              description={
+                localRemoveNotice.remoteDeleted
+                  ? `《${localRemoveNotice.title}》已从云端删除，并清理云端向量、单篇播客记录、云端音频和本机缓存。`
+                  : `《${localRemoveNotice.title}》已从当前设备隐藏，并清理本机正文、向量、问答历史和音频缓存；云端原文与云端播客仍保留，也可稍后在「资源管理 → 本机已移除文章」恢复。`
+              }
+              actionLabel={localRemoveNotice.remoteDeleted ? '我知道了' : '撤销'}
+              onAction={() => {
+                if (localRemoveNotice.remoteDeleted) {
+                  setLocalRemoveNotice(null);
+                  return;
+                }
+                void handleRestoreLocalDocument(localRemoveNotice.docId);
+              }}
+            />
+          )}
+
+          {pendingUploadCount > 0 && (
+            <StatusCard
+              isDarkMode={isDarkMode}
+              tone="accent"
+              icon={<Layers className="w-4 h-4" />}
+              title={`待同步队列：${pendingUploadCount} 条`}
+              description="你在离线状态下提交的文本、链接或文件会先暂存本地，恢复网络后自动回放并继续跟踪解析结果。"
+            />
+          )}
+
+          {isUsingOfflineDocuments && !isDocumentsLoading && !documentsError && (
+            <StatusCard
+              isDarkMode={isDarkMode}
+              tone="accent"
+              icon={<HardDrive className="w-4 h-4" />}
+              title="当前为离线缓存"
+              description="网络不可用，正在展示本地已同步文档。恢复网络后可点击重新拉取。"
+              actionLabel="重新拉取"
+              onAction={() => handleRefreshAndReplay()}
+            />
+          )}
+
+          {documentsError && (
+            <StatusCard
+              isDarkMode={isDarkMode}
+              tone="danger"
+              icon={<AlertCircle className="w-4 h-4" />}
+              title="文档拉取失败"
+              description={explainDocumentsError(documentsError)}
+              actionLabel="重新拉取文档"
+              onAction={() => handleRefreshAndReplay()}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Main Unified Editorial Library Workspace */}
+      <HomeLibraryView
+        active={Boolean(active)}
+        aesthetic={aesthetic}
+        activeCategory={activeCategory}
+        loading={isDocumentsLoading}
+        docs={visibleDocuments}
+        onOpen={(id) => void openDocumentById(id)}
+        onManage={(doc, anchor) => {
+          setManageAnchor(anchor);
+          setManagedDocument(doc);
+        }}
+        onBatchDelete={handleBatchDeleteDocuments}
+        onCreate={() => setFabPanel('text')}
+        onSearch={(history, folderId) => {
+          setHistoryFirst(history);
+          setSearchFolderId(folderId);
+          setIsSearchExpanded(true);
+        }}
+        onNavigate={onNavigate}
+        onSelectCategory={setCategory}
+      />
+
+      {/* Dev Experience Shelf */}
+      {import.meta.env.DEV && !isDocumentsLoading && !isSearchExpanded && (
+        <div className="mx-auto max-w-6xl px-4 pb-8 sm:px-6 lg:px-8">
+          <ExperienceShelf docs={documents} open={(id) => void openDocumentById(id)} />
+        </div>
+      )}
+
+      {/* Unified Search Modal (⌘K) */}
+      {isSearchExpanded && (
+        <LibraryLookup
+          historyFirst={historyFirst}
+          initialFolderId={searchFolderId}
+          docs={visibleDocuments}
+          dark={isDarkMode}
+          close={() => setIsSearchExpanded(false)}
+          open={async (...args) => {
+            setIsSearchExpanded(false);
+            await openDocumentById(...args);
+          }}
+        />
+      )}
+
+      {/* Unified Multimodal Capture Modal */}
+      <AnimatePresence>
+        {activeFabPanel && (
+          <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            onClick={() => {setHistoryFirst(false); setSearchFolderId(undefined); setIsSearchExpanded(true);}}
-            aria-label="搜索资料与联想记录"
-            className={`library-search-trigger p-2 rounded-full transition-colors z-10 absolute right-0 top-0 ${isDarkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-200/50'}`}
-          >
-            <span className="library-search-caption">搜索资料与联想记录</span>
-            <Search className={`w-5 h-5 stroke-[1.5] ${isDarkMode ? 'text-gray-300' : 'text-gray-400'}`} />
-          </motion.button>
-        )}
-      </header>
-
-      {/* Mind Sync Digest Banner */}
-      <AnimatePresence>
-        {latestUnreadMindSync && (
-          <motion.div
-            initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
-            animate={{ opacity: 1, height: 'auto', marginTop: 0, marginBottom: 32 }}
-            exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
-            className="overflow-hidden"
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            onClick={() => {
+              if (activeFabPanel === 'voice') closeVoicePanel();
+              else setFabPanel(null);
+            }}
+            className="fixed inset-0 z-[100] grid place-items-center bg-black/45 p-4 backdrop-blur-[3px]"
           >
             <motion.div
-              whileTap={{ scale: 0.98 }}
-              onClick={() => onNavigate('archive')}
-              className={cn(
-                "mx-4 py-2.5 px-4 rounded-2xl flex items-center justify-between cursor-pointer transition-colors duration-700",
-                isDarkMode 
-                  ? "bg-[#2D1B4E]/30 border border-[#D6BCFA]/10" 
-                  : "bg-[#F4F0FF]/80 border border-[#6B46C1]/10"
-              )}
+              initial={{ opacity: 0, scale: 0.98, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.98, y: 8 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="采集资料"
+              onClick={(e) => e.stopPropagation()}
+              className="ps-card-elevated w-full max-w-lg max-h-[88dvh] flex flex-col overflow-hidden"
+              style={{
+                backgroundColor: 'var(--ps-surface-raised)',
+                color: 'var(--ps-ink)',
+              }}
             >
-              {/* Left Side: Content */}
-              <div className="flex items-center gap-2">
-                <Sparkles className={cn("w-3.5 h-3.5 animate-pulse", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />
-                <span className={cn(
-                  "text-[13px] font-medium tracking-wide",
-                  isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]"
-                )}>
-                  有新的复盘 · {latestUnreadMindSync.theme}
-                </span>
+              {/* Modal Header */}
+              <div
+                className="flex items-center justify-between px-5 pt-4 pb-0 border-b"
+                style={{ borderColor: 'var(--ps-border)' }}
+              >
+                <div>
+                  <h2 className="font-display text-base font-semibold">采集资料</h2>
+                  <div className="ps-tab-bar mt-2 border-b-0">
+                    {captureTabs.map((tab) => {
+                      const isActive = activeFabPanel === tab.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          data-active={isActive}
+                          onClick={() => {
+                            if (tab.key === 'voice') openVoicePanel();
+                            else {
+                              if (activeFabPanel === 'voice') {
+                                setIsVoiceRecording(false);
+                                stopCurrentVoiceCapture(true);
+                              }
+                              setFabPanel(tab.key);
+                            }
+                          }}
+                          className="ps-tab"
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="关闭采集弹窗"
+                  onClick={() => {
+                    if (activeFabPanel === 'voice') closeVoicePanel();
+                    else setFabPanel(null);
+                  }}
+                  className="ps-btn-ghost h-8 w-8 p-0 self-start"
+                >
+                  <X size={16} />
+                </button>
               </div>
 
-              {/* Right Side: Icon */}
-              <Play className={cn("w-4 h-4 fill-current", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />
+              {/* Modal Body */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                {activeFabPanel === 'text' && (
+                  <>
+                    <textarea
+                      autoFocus
+                      placeholder="记录稍纵即逝的灵感、摘录或课堂笔记..."
+                      value={textDraft}
+                      onChange={(event) => {
+                        setTextDraft(event.target.value);
+                        if (textErrorMessage) setTextErrorMessage(null);
+                      }}
+                      className="w-full min-h-[180px] rounded-lg border p-3.5 text-base sm:text-[15px] leading-relaxed font-serif outline-none resize-y"
+                      style={{
+                        backgroundColor: 'var(--ps-bg)',
+                        borderColor: 'var(--ps-border-strong)',
+                        color: 'var(--ps-ink)',
+                      }}
+                    />
+                    {explorationOption}
+                    {textErrorMessage && (
+                      <p role="alert" className="text-xs" style={{ color: 'var(--ps-danger)' }}>
+                        {textErrorMessage}
+                      </p>
+                    )}
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setFabPanel(null)}
+                        className="ps-btn-secondary h-9 px-4 text-sm"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveText}
+                        disabled={isSavingText}
+                        className="ps-btn-primary h-9 px-4 text-sm"
+                      >
+                        {isSavingText ? '保存中…' : '保存至书架'}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {activeFabPanel === 'link' && (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <input
+                        autoFocus
+                        type="text"
+                        inputMode="url"
+                        value={linkUrl}
+                        onChange={(event) => {
+                          setLinkUrl(event.target.value);
+                          if (linkErrorMessage) setLinkErrorMessage(null);
+                        }}
+                        placeholder="粘贴网址或输入 www.example.com"
+                        className="flex-1 min-w-0 rounded-lg border px-3.5 py-2.5 text-base sm:text-sm outline-none"
+                        style={{
+                          backgroundColor: 'var(--ps-bg)',
+                          borderColor: 'var(--ps-border-strong)',
+                          color: 'var(--ps-ink)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={handlePasteLink}
+                        aria-label="从剪贴板粘贴"
+                        title="粘贴剪贴板"
+                        className="ps-btn-secondary h-10 px-3 text-xs shrink-0"
+                      >
+                        <Clipboard size={15} />
+                        <span className="hidden sm:inline">粘贴</span>
+                      </button>
+                    </div>
+                    {explorationOption}
+                    {sharedUrl(linkUrl) && !textDraft && (
+                      <button
+                        type="button"
+                        disabled={isExtractingLink}
+                        className="text-xs underline underline-offset-4"
+                        style={{ color: 'var(--ps-accent)' }}
+                        onClick={() => {
+                          setTextDraft(linkUrl);
+                          setLinkUrl('');
+                          setFabPanel('text');
+                        }}
+                      >
+                        只收藏分享文字与链接，不抓取正文
+                      </button>
+                    )}
+                    {linkErrorMessage && (
+                      <p role="alert" className="text-xs" style={{ color: 'var(--ps-danger)' }}>
+                        {linkErrorMessage}
+                      </p>
+                    )}
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setFabPanel(null)}
+                        className="ps-btn-secondary h-9 px-4 text-sm"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleImportLink}
+                        disabled={isExtractingLink}
+                        className="ps-btn-primary h-9 px-4 text-sm"
+                      >
+                        {isExtractingLink ? '解析中…' : '提取并净化内容'}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {activeFabPanel === 'file' && (
+                  <>
+                    {!selectedFile ? (
+                      <button
+                        type="button"
+                        onClick={handleChooseFile}
+                        className="w-full min-h-[196px] rounded-xl border border-dashed flex flex-col items-center justify-center gap-3 p-6 text-center transition-colors"
+                        style={{
+                          borderColor: 'var(--ps-border-strong)',
+                          backgroundColor: 'var(--ps-bg-subtle)',
+                        }}
+                      >
+                        <span
+                          className="flex h-12 w-12 items-center justify-center rounded-xl"
+                          style={{
+                            backgroundColor: 'var(--ps-accent-soft)',
+                            color: 'var(--ps-accent)',
+                          }}
+                        >
+                          <UploadCloud size={22} />
+                        </span>
+                        <div>
+                          <p className="text-sm font-medium" style={{ color: 'var(--ps-ink)' }}>
+                            点击选择本地文件
+                          </p>
+                          <p className="mt-1 text-xs" style={{ color: 'var(--ps-ink-muted)' }}>
+                            支持 PDF、Markdown、Word、TXT 及手写笔记图片（自动 SHA-256 查重）
+                          </p>
+                        </div>
+                      </button>
+                    ) : (
+                      <div
+                        className="rounded-xl border p-5 flex flex-col items-center text-center gap-3"
+                        style={{
+                          borderColor: 'var(--ps-border)',
+                          backgroundColor: 'var(--ps-bg-subtle)',
+                        }}
+                      >
+                        <span
+                          className="flex h-12 w-12 items-center justify-center rounded-xl"
+                          style={{
+                            backgroundColor: 'var(--ps-surface)',
+                            color: 'var(--ps-ink-secondary)',
+                          }}
+                        >
+                          <FileIcon size={24} />
+                        </span>
+                        <div className="min-w-0 max-w-full">
+                          <p className="truncate text-sm font-medium" style={{ color: 'var(--ps-ink)' }}>
+                            {selectedFile.name}
+                          </p>
+                          <p className="text-xs mt-0.5" style={{ color: 'var(--ps-ink-muted)' }}>
+                            {selectedFile.sizeLabel}
+                          </p>
+                        </div>
+                        <span
+                          className="ps-tag"
+                          style={{
+                            backgroundColor:
+                              selectedFile.status === 'failed'
+                                ? 'var(--ps-danger-soft)'
+                                : selectedFile.status === 'ready'
+                                  ? 'var(--ps-success-soft)'
+                                  : selectedFile.status === 'queued'
+                                    ? 'var(--ps-warn-soft)'
+                                    : 'var(--ps-accent-soft)',
+                            color:
+                              selectedFile.status === 'failed'
+                                ? 'var(--ps-danger)'
+                                : selectedFile.status === 'ready'
+                                  ? 'var(--ps-success)'
+                                  : selectedFile.status === 'queued'
+                                    ? 'var(--ps-warn)'
+                                    : 'var(--ps-accent)',
+                          }}
+                        >
+                          {selectedFile.status === 'uploading' && '上传中'}
+                          {selectedFile.status === 'queued' && '待同步'}
+                          {selectedFile.status === 'processing' && '解析中'}
+                          {selectedFile.status === 'ready' && '解析完成'}
+                          {selectedFile.status === 'failed' && '解析失败'}
+                          {selectedFile.status === 'status_unavailable' && '任务状态未知'}
+                        </span>
+
+                        {selectedFile.status !== 'ready' && selectedFile.errorMessage ? (
+                          <div className="w-full text-left">
+                            <StatusCard
+                              isDarkMode={isDarkMode}
+                              tone="danger"
+                              icon={<AlertCircle className="w-4 h-4" />}
+                              title={selectedFile.status === 'status_unavailable' ? '任务状态查询暂停' : '文件解析失败'}
+                              description={selectedFile.errorMessage}
+                              actionLabel={selectedFile.status === 'status_unavailable' ? '重新查询' : '重新选择文件'}
+                              onAction={() =>
+                                setSelectedFile((current) =>
+                                  current?.status === 'status_unavailable'
+                                    ? { ...current, status: 'processing', errorMessage: null }
+                                    : null,
+                                )
+                              }
+                            />
+                          </div>
+                        ) : selectedFile.status === 'ready' && selectedFile.errorMessage ? (
+                          <div className="w-full text-left">
+                            <StatusCard
+                              isDarkMode={isDarkMode}
+                              tone="accent"
+                              icon={<AlertCircle className="w-4 h-4" />}
+                              title="文档解析完成，正文暂未同步"
+                              description={selectedFile.errorMessage}
+                              actionLabel="重试打开"
+                              onAction={handleOpenSelectedFileDocument}
+                            />
+                          </div>
+                        ) : selectedFile.ragWarningMessage ? (
+                          <div className="w-full text-left">
+                            <StatusCard
+                              isDarkMode={isDarkMode}
+                              tone="accent"
+                              icon={<AlertCircle className="w-4 h-4" />}
+                              title="文档可读，暂未加入知识库"
+                              description={selectedFile.ragWarningMessage}
+                              details={[
+                                '可以先进入阅读器查看正文。',
+                                'RAG 联想和 AI 问答暂时不会召回这篇文档。',
+                              ]}
+                              actionLabel="进入阅读器"
+                              onAction={handleOpenSelectedFileDocument}
+                            />
+                          </div>
+                        ) : selectedFile.status === 'ready' ? (
+                          <button
+                            type="button"
+                            onClick={handleOpenSelectedFileDocument}
+                            className="ps-btn-primary h-9 px-5 text-sm w-full"
+                          >
+                            进入阅读器
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            className="ps-btn-secondary h-9 px-5 text-sm w-full"
+                          >
+                            {selectedFile.status === 'uploading' || selectedFile.status === 'processing' ? (
+                              <>
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                解析中…
+                              </>
+                            ) : selectedFile.status === 'queued' ? (
+                              <>
+                                <Inbox className="w-4 h-4" />
+                                已加入待同步队列
+                              </>
+                            ) : (
+                              <>
+                                <Check className="w-4 h-4" />
+                                已完成，正在进入阅读器
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {explorationOption}
+                  </>
+                )}
+
+                {activeFabPanel === 'voice' && (
+                  <div className="space-y-4">
+                    <div
+                      className="rounded-xl border p-5 flex flex-col items-center gap-4"
+                      style={{
+                        borderColor: 'var(--ps-border)',
+                        backgroundColor: 'var(--ps-bg-subtle)',
+                      }}
+                    >
+                      <div
+                        className="font-mono-data text-2xl font-medium tracking-wider"
+                        style={{ color: 'var(--ps-ink)' }}
+                      >
+                        {formatVoiceRecordingTime(recordingTime)}
+                      </div>
+
+                      <div ref={voiceOrbRef} className="voice-orb relative flex items-center justify-center w-28 h-28">
+                        <span aria-hidden="true" className="voice-wave" />
+                        <span aria-hidden="true" className="voice-wave voice-wave-inner" />
+                        <div
+                          className="relative w-14 h-14 rounded-full flex items-center justify-center border"
+                          style={{
+                            backgroundColor: 'var(--ps-accent-soft)',
+                            borderColor: 'var(--ps-accent)',
+                            color: 'var(--ps-accent)',
+                          }}
+                        >
+                          <Mic className="w-6 h-6" />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={resetVoiceDraft}
+                          aria-label="重录"
+                          className="ps-btn-secondary h-9 w-9 p-0"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsVoiceRecording((prev) => !prev)}
+                          aria-label={isVoiceRecording ? '暂停录音' : '继续录音'}
+                          className="ps-btn-primary h-11 px-5 text-sm"
+                        >
+                          {isVoiceRecording ? '暂停' : '继续录制'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsVoiceRecording(false)}
+                          aria-label="转文字输入"
+                          className="ps-btn-secondary h-9 w-9 p-0"
+                        >
+                          <Keyboard className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className="text-xs" style={{ color: 'var(--ps-ink-muted)' }}>
+                        {isVoiceRecording ? '正在聆听…' : '已暂停，可继续录制或直接保存'}
+                      </p>
+                    </div>
+
+                    {recordedVoiceByteSize > 0 && (
+                      <div
+                        className="rounded-lg border px-3 py-2 text-xs"
+                        style={{
+                          backgroundColor: 'var(--ps-success-soft)',
+                          borderColor: 'color-mix(in srgb, var(--ps-success) 25%, transparent)',
+                          color: 'var(--ps-success)',
+                        }}
+                      >
+                        已录制 {formatVoiceRecordingTime(getCurrentRecordedSeconds())}，约 {formatFileSize(recordedVoiceByteSize)}。联网后可直接上传为语音速记。
+                      </div>
+                    )}
+
+                    <textarea
+                      value={voiceDraft}
+                      onChange={(event) => {
+                        setVoiceDraft(event.target.value);
+                        if (voiceErrorMessage) setVoiceErrorMessage(null);
+                      }}
+                      placeholder={recordedVoiceByteSize > 0 ? '可选补充一句备注，便于后续识别这段录音…' : '输入语音转写内容（兜底模式）…'}
+                      className="w-full h-24 resize-none rounded-lg border p-3 text-base sm:text-sm outline-none"
+                      style={{
+                        backgroundColor: 'var(--ps-bg)',
+                        borderColor: 'var(--ps-border-strong)',
+                        color: 'var(--ps-ink)',
+                      }}
+                    />
+                    {voiceErrorMessage && (
+                      <p role="alert" className="text-xs" style={{ color: 'var(--ps-danger)' }}>
+                        {voiceErrorMessage}
+                      </p>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={closeVoicePanel}
+                        className="ps-btn-secondary h-9 px-4 text-sm"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveVoiceDraft}
+                        disabled={isSavingVoice}
+                        className="ps-btn-primary h-9 px-4 text-sm"
+                      >
+                        {isSavingVoice ? '保存中…' : recordedVoiceByteSize > 0 ? '上传录音并保存' : '保存为语音速记'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {readyVoiceNoteNotice && (
-          <motion.div
-            initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
-            animate={{ opacity: 1, height: 'auto', marginTop: 0, marginBottom: 20 }}
-            exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
-            className="overflow-hidden"
-          >
-            <div className="mx-1">
-              <StatusCard
-                isDarkMode={isDarkMode}
-                tone="accent"
-                icon={<Mic className={cn("w-4 h-4", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />}
-                title="语音速记已处理完成"
-                description={`《${readyVoiceNoteNotice.title}》已完成转写与总结，点击即可查看。`}
-                actionLabel="立即查看"
-                onAction={() => {
-                  void openDocumentById(readyVoiceNoteNotice.id);
-                  setReadyVoiceNoteNotice(null);
-                }}
-              />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Nav Chips */}
-      <div className="library-filters flex gap-3 overflow-x-auto scroll-smooth hide-scrollbar mb-3 pb-2 -mx-4 px-4">
-        {['全部', '文本类', '链接类', '文件类'].map((tag) => (
-          <NavChip
-            key={tag}
-            tag={tag}
-            isActive={activeCategory === tag}
-            isDarkMode={isDarkMode}
-            onClick={() => setCategory(tag)}
-          />
-        ))}
-      </div>
-
-      <div className="mb-5 grid grid-cols-2 gap-3 text-sm font-medium sm:flex">
-        <button className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#6B46C1] px-4 text-white transition hover:bg-[#5938ab]"
-          onClick={() => window.dispatchEvent(new Event('pagesail:quick-text'))}><BookmarkPlus size={17}/>快速收藏</button>
-        <button className={cn('flex min-h-11 items-center justify-center gap-2 rounded-xl px-4', isDarkMode ? 'bg-violet-400/15 text-violet-200' : 'bg-[#ede9fa] text-[#5938ab]')}
-          onClick={() => {setHistoryFirst(true); setIsSearchExpanded(true);}}><History size={17}/>联想记录</button>
-      </div>
-      {readyImport && visibleDocuments.some(doc => doc.id === readyImport) &&
-        <div className="mb-4 flex items-center gap-3 rounded-2xl bg-violet-400/10 p-4 text-sm">
-          <span className="min-w-0 flex-1 truncate">导入完成 · {findDocumentById(readyImport)?.title && <MathRichText text={findDocumentById(readyImport)?.title || ''} inline compact />}</span>
-          <button className="font-semibold" onClick={() => {void openDocumentById(readyImport); setReadyImport('');}}>立即阅读</button>
-          <button aria-label="稍后再读" onClick={() => setReadyImport('')}><X size={16}/></button>
-        </div>}
-      {/* Article List */}
-      {import.meta.env.VITE_PRACTICE === 'true' && (
-        <button className="mb-5 rounded-xl bg-teal-800 px-5 py-3 font-semibold text-white"
-          onClick={() => setPracticing(true)}>进入练习台 · Java 并发与二分查找 →</button>
-      )}
-      {import.meta.env.DEV && !isDocumentsLoading && activeCategory === '全部' && !isSearchExpanded && (
-        <ExperienceShelf docs={documents} open={id => void openDocumentById(id)} />
-      )}
-      </>}
-      {!classic && readyImport && visibleDocuments.some(doc=>doc.id===readyImport) &&
-        <div className="fixed bottom-6 left-1/2 z-40 flex w-[min(92vw,460px)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-slate-800 p-4 text-sm text-white shadow-lg">
-          <span className="flex-1 truncate">导入完成 · {findDocumentById(readyImport)?.title && <MathRichText text={findDocumentById(readyImport)?.title || ''} inline compact />}</span>
-          <button onClick={()=>{void openDocumentById(readyImport);setReadyImport('');}}>立即阅读</button>
-          <button aria-label="稍后再读" onClick={()=>setReadyImport('')}><X size={16}/></button>
-        </div>}
-      <div className="library-notices">
-      {latestReplaySummary && (classic || latestReplaySummary.failedCount > 0) ? (
-        <div className="mb-4 mx-1">
-          <StatusCard
-            isDarkMode={isDarkMode}
-            tone={latestReplaySummary.failedCount > 0 ? 'danger' : 'accent'}
-            icon={<RotateCcw className={cn("w-4 h-4", latestReplaySummary.failedCount > 0 ? (isDarkMode ? "text-red-300" : "text-red-600") : (isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]"))} />}
-            title="最近一次离线队列回放"
-            description={formatReplaySummaryDescription(latestReplaySummary)}
-            details={formatReplaySummaryDetails(latestReplaySummary)}
-            actionLabel="收起"
-            onAction={() => {
-              clearLatestReplaySummary();
-              setLatestReplaySummary(null);
-            }}
-          />
-        </div>
-      ) : null}
-
-      {queueNoticeMessage ? (
-        <div className="mb-4 mx-1">
-          <StatusCard
-            isDarkMode={isDarkMode}
-            tone="accent"
-            icon={<RotateCcw className={cn("w-4 h-4", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />}
-            title="离线任务已入队"
-            description={queueNoticeMessage}
-            actionLabel="我知道了"
-            onAction={() => setQueueNoticeMessage(null)}
-          />
-        </div>
-      ) : null}
-
-      {localRemoveNotice ? (
-        <div className="mb-4 mx-1">
-          <StatusCard
-            isDarkMode={isDarkMode}
-            tone="accent"
-            icon={<EyeOff className={cn("w-4 h-4", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />}
-            title={localRemoveNotice.remoteDeleted ? "文章已删除" : "已从本机移除"}
-            description={
-              localRemoveNotice.remoteDeleted
-                ? `《${localRemoveNotice.title}》已从云端删除，并清理云端向量、单篇播客记录、云端音频和本机缓存。`
-                : `《${localRemoveNotice.title}》已从当前设备隐藏，并清理本机正文、向量、问答历史和音频缓存；云端原文与云端播客仍保留。除点击撤销外，也可稍后在「资源管理 → 本机已移除文章」恢复，音频播放时按需重新下载。`
-            }
-            actionLabel={localRemoveNotice.remoteDeleted ? "我知道了" : "撤销"}
-            onAction={() => {
-              if (localRemoveNotice.remoteDeleted) {
-                setLocalRemoveNotice(null);
-                return;
-              }
-              void handleRestoreLocalDocument(localRemoveNotice.docId);
-            }}
-          />
-        </div>
-      ) : null}
-
-      {pendingUploadCount > 0 ? (
-        <div className="mb-4 mx-1">
-          <StatusCard
-            isDarkMode={isDarkMode}
-            tone="accent"
-            icon={<Layers className={cn("w-4 h-4", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />}
-            title={`待同步队列：${pendingUploadCount} 条`}
-            description="你在离线状态下提交的文本、链接或文件会先暂存本地，恢复网络后自动回放，并继续跟踪文件解析结果。"
-          />
-        </div>
-      ) : null}
-
-      {isUsingOfflineDocuments && !isDocumentsLoading && !documentsError ? (
-        <div className="mb-4 mx-1">
-          <StatusCard
-            isDarkMode={isDarkMode}
-            tone="accent"
-            icon={<HardDrive className={cn("w-4 h-4", isDarkMode ? "text-amber-300" : "text-amber-600")} />}
-            title="当前为离线缓存"
-            description="网络不可用，正在展示本地已同步文档。恢复网络后可下拉或点击重新拉取。"
-            actionLabel="重新拉取"
-            onAction={() => {
-              handleRefreshAndReplay();
-            }}
-          />
-        </div>
-      ) : null}
-
-      </div>
-      {isDocumentsLoading ? (
-        <div
-          className={cn(
-            "mx-1 rounded-3xl border p-4 backdrop-blur-xl",
-            isDarkMode
-              ? "bg-[#1C1C1E]/85 border-white/8"
-              : "bg-white/85 border-black/6"
-          )}
-        >
-          <div className="mb-3 flex items-center gap-2">
-            <Loader2
-              aria-hidden="true"
-              className={cn("h-4 w-4 animate-spin", isDarkMode ? "text-[#C4B5FD]" : "text-[#6B46C1]")}
-            />
-            <span className={cn("text-sm", isDarkMode ? "text-gray-300" : "text-gray-600")}>
-              正在加载文档...
-            </span>
-          </div>
-          <div className="space-y-3 animate-pulse motion-reduce:animate-none" role="status" aria-label="文档加载占位">
-            <div className={cn("h-4 w-[58%] rounded-full", isDarkMode ? "bg-white/10" : "bg-black/8")} />
-            <div className="space-y-2">
-              <div className={cn("h-3 w-full rounded-full", isDarkMode ? "bg-white/8" : "bg-black/6")} />
-              <div className={cn("h-3 w-[92%] rounded-full", isDarkMode ? "bg-white/8" : "bg-black/6")} />
-              <div className={cn("h-3 w-[76%] rounded-full", isDarkMode ? "bg-white/8" : "bg-black/6")} />
-            </div>
-          </div>
-        </div>
-      ) : documentsError ? (
-        <div className="mx-1">
-          <StatusCard
-            isDarkMode={isDarkMode}
-            tone="danger"
-            icon={
-              <motion.div
-                animate={{ opacity: [0.7, 1, 0.7] }}
-                transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
-              >
-                <AlertCircle className={cn("w-4 h-4", isDarkMode ? "text-red-300" : "text-red-600")} />
-              </motion.div>
-            }
-            title="文档拉取失败"
-            description={explainDocumentsError(documentsError)}
-            actionLabel="重新拉取文档"
-            onAction={() => {
-              handleRefreshAndReplay();
-            }}
-          />
-        </div>
-      ) : !classic ? null : filteredDocuments.length === 0 ? (
-        <div className="mx-1">
-          <StatusCard
-            isDarkMode={isDarkMode}
-            tone="accent"
-            icon={<Inbox className={cn("w-4 h-4", isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]")} />}
-            title="暂无文档"
-            description="当前还没有可展示内容，你可以先写入一条测试文档，或点击下方按钮重新拉取。"
-            actionLabel="重新拉取"
-            onAction={() => {
-              handleRefreshAndReplay();
-            }}
-          />
-        </div>
-      ) : (
-        <div className="library-grid space-y-3">
-          <h2 className={cn("library-title", isDarkMode ? "text-gray-100" : "text-gray-900")}>{activeCategory === '全部' ? '全部文档' : activeCategory} · {filteredDocuments.length} 篇</h2>
-          {continueReadingDoc && continueReadingEntry && (
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              onClick={handleContinueReading}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-[22px] border p-4 text-left shadow-[0_10px_28px_rgba(15,23,42,0.05)] transition-colors duration-700',
-                isDarkMode
-                  ? 'border-[#D6BCFA]/15 bg-[#2D1B4E]/30 hover:bg-[#2D1B4E]/45'
-                  : 'border-[#E9D5FF] bg-[#F8F4FF]/90 hover:bg-[#F4EDFF]',
-              )}
-            >
-              <div
-                className={cn(
-                  'flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl',
-                  isDarkMode ? 'bg-[#6B46C1]/25 text-[#D6BCFA]' : 'bg-[#EDE4FF] text-[#6B46C1]',
-                )}
-              >
-                <Play className="h-4 w-4 fill-current" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className={cn('text-[10px] font-semibold uppercase tracking-[0.24em]', isDarkMode ? 'text-[#D6BCFA]' : 'text-[#6B46C1]')}>
-                  继续阅读
-                </div>
-                <p className={cn('mt-0.5 truncate text-[14px] font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
-                  <MathRichText text={formatReadableDocumentTitle(continueReadingDoc.title, continueReadingDoc.source_url)} inline compact />
-                </p>
-                <p className={cn('mt-0.5 text-[11px]', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
-                  {continueReadingEntry.totalParagraphs > 0
-                    ? `读到第 ${Math.min(continueReadingEntry.paragraphIndex + 1, continueReadingEntry.totalParagraphs)} / ${continueReadingEntry.totalParagraphs} 段 · `
-                    : ''}
-                  本机累计阅读 {formatReadSeconds(continueReadingEntry.readSeconds)}
-                </p>
-              </div>
-            </motion.button>
-          )}
-          {displayedArticles.map((article) => (
-            <ArticleCard
-              key={article.id}
-              article={article}
-              isDarkMode={isDarkMode}
-              onManage={(anchor) => {
-                setManageAnchor(anchor);
-                const target = documents.find((item) => item.id === article.id) || null;
-                setManagedDocument(target);
-              }}
-              onClick={() => {
-                void openDocumentById(article.id);
-              }}
-            />
-          ))}
-          {displayedArticles.length < filteredDocuments.length ? (
-            <button
-              type="button"
-              onClick={() =>
-                setVisibleArticleLimit((current) =>
-                  nextHomeArticleLimit(current, filteredDocuments.length, HOME_ARTICLE_PAGE_SIZE),
-                )
-              }
-              className={cn(
-                'w-full rounded-2xl border px-4 py-3 text-sm font-medium transition-colors',
-                isDarkMode
-                  ? 'border-white/10 bg-white/[0.04] text-gray-300 hover:bg-white/[0.08]'
-                  : 'border-black/8 bg-white text-gray-600 hover:bg-gray-50',
-              )}
-            >
-              加载更多（已显示 {displayedArticles.length} / {filteredDocuments.length}）
-            </button>
-          ) : null}
-        </div>
-      )}
-
-      <AnimatePresence>
-        {showScrollTop && !activeFabPanel && !isDrawerOpen ? (
-          <motion.button
-            initial={{ opacity: 0, scale: 0.85 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.85 }}
-            type="button"
-            aria-label="返回顶部"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className={cn(
-              'fixed bottom-8 left-6 z-40 flex h-11 w-11 items-center justify-center rounded-full border shadow-lg backdrop-blur-xl',
-              isDarkMode ? 'border-white/10 bg-[#1C1C1E]/90 text-gray-200' : 'border-black/8 bg-white/90 text-gray-700',
-            )}
-          >
-            <ArrowUp className="h-5 w-5" />
-          </motion.button>
-        ) : null}
-      </AnimatePresence>
-
-      {classic && <HomeCreateMenu isDarkMode={isDarkMode} onSelect={(panel) => {
-        if (panel === 'voice') openVoicePanel();
-        else setFabPanel(panel);
-      }} />}
-
-      {/* Shared Backdrop for Panels */}
-      <AnimatePresence>
-        {activeFabPanel && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            onClick={() => {
-              if (activeFabPanel !== 'voice') setFabPanel(null);
-            }}
-            className={`fixed inset-0 z-[60] ${isDarkMode ? 'bg-black/40' : 'bg-black/20'}`}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* 1. Text Panel */}
-      <AnimatePresence>
-        {activeFabPanel === 'text' && (
-          <motion.div 
-            {...sheetMotion(matchMedia('(min-width: 700px) and (min-height: 480px), (min-width: 1000px) and (orientation: landscape)').matches)}
-            className={`tablet-note fixed bottom-0 left-0 right-0 z-[70] max-w-[480px] mx-auto h-[45vh] rounded-t-[32px] flex flex-col shadow-[0_-10px_40px_rgba(0,0,0,0.1)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]' : 'bg-[#F9F8F6]'}`}
-          >
-            <div className="flex justify-center pt-3 pb-1">
-              <div className={`w-10 h-1 rounded-full ${isDarkMode ? 'bg-gray-700' : 'bg-gray-300'}`} />
-            </div>
-            <header className="flex justify-between items-center px-6 py-2">
-              <button onClick={() => setFabPanel(null)} className={`text-[15px] font-medium transition-colors ${isDarkMode ? 'text-gray-400 hover:text-gray-200' : 'text-gray-500 hover:text-gray-800'}`}>取消</button>
-              <button
-                onClick={handleSaveText}
-                disabled={isSavingText}
-                className="font-medium text-[15px] transition-opacity hover:opacity-80 disabled:opacity-50 text-[#6B46C1] dark:text-[#D6BCFA]"
-              >
-                {isSavingText ? '保存中...' : '保存至大脑'}
-              </button>
-            </header>
-            {explorationOption}
-            {textErrorMessage ? (
-              <div className="px-6">
-                <p className={`text-[12px] ${isDarkMode ? 'text-red-300' : 'text-red-600'}`}>{textErrorMessage}</p>
-              </div>
-            ) : null}
-            <textarea 
-              autoFocus
-              placeholder="记录稍纵即逝的灵感..."
-              value={textDraft}
-              onChange={(event) => {
-                setTextDraft(event.target.value);
-                if (textErrorMessage) {
-                  setTextErrorMessage(null);
-                }
-              }}
-              className={`flex-1 w-full bg-transparent resize-none outline-none px-6 pt-4 text-[17px] font-serif leading-relaxed transition-colors duration-700 ${isDarkMode ? 'text-gray-100 placeholder:text-gray-600' : 'text-gray-800 placeholder:text-gray-400'}`}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 2. Link Panel */}
-      <AnimatePresence>
-        {activeFabPanel === 'link' && (
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            className={`fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[70] w-[90%] max-w-[400px] rounded-[28px] p-6 shadow-[0_20px_40px_rgba(0,0,0,0.15)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E] border border-gray-800' : 'bg-white border border-gray-100'}`}
-          >
-            <h3 className={`text-lg font-medium mb-5 text-center ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>抓取网页内容</h3>
-            <div className={`relative flex items-center rounded-2xl p-1 mb-6 shadow-inner transition-colors duration-700 ${isDarkMode ? 'bg-[#151518]' : 'bg-gray-50'}`}>
-              <input 
-                autoFocus
-                type="text"
-                inputMode="url"
-                value={linkUrl}
-                onChange={(event) => {
-                  setLinkUrl(event.target.value);
-                  if (linkErrorMessage) {
-                    setLinkErrorMessage(null);
-                  }
-                }}
-                placeholder="粘贴网址或输入 www.example.com"
-                className={`flex-1 bg-transparent outline-none px-4 py-3 text-base sm:text-sm ${isDarkMode ? 'text-gray-200 placeholder:text-gray-600' : 'text-gray-800 placeholder:text-gray-400'}`}
-              />
-              <button
-                onClick={handlePasteLink}
-                className={`p-2.5 rounded-xl mr-1 transition-colors ${isDarkMode ? 'bg-gray-800 text-gray-300 hover:bg-gray-700' : 'bg-white text-gray-600 hover:bg-gray-100 shadow-sm'}`}
-              >
-                <Clipboard className="w-4 h-4" />
-              </button>
-            </div>
-            {explorationOption}
-            {sharedUrl(linkUrl) && !textDraft && (
-              <button type="button" disabled={isExtractingLink} className="mb-3 w-full text-sm text-violet-600"
-                onClick={() => { setTextDraft(linkUrl); setLinkUrl(''); setFabPanel('text'); }}>
-                只收藏分享文字与链接，不抓取正文
-              </button>
-            )}
-            {linkErrorMessage ? (
-              <div className="mb-4">
-                <p className={`text-[12px] ${isDarkMode ? 'text-red-300' : 'text-red-600'}`}>{linkErrorMessage}</p>
-              </div>
-            ) : null}
-            
-            <div className="relative">
-              <button 
-                onClick={handleImportLink}
-                disabled={isExtractingLink}
-                className={`w-full py-3.5 rounded-2xl font-medium text-[15px] transition-all relative overflow-hidden bg-[#2C2C2E] text-white shadow-[0_12px_24px_rgba(0,0,0,0.15)] dark:bg-[#E5E5EA] dark:text-[#1C1C1E] dark:shadow-[0_12px_24px_rgba(255,255,255,0.1)] disabled:opacity-70`}
-              >
-                <span className={isExtractingLink ? 'opacity-0' : 'opacity-100'}>提取并净化内容</span>
-                {isExtractingLink && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <motion.div 
-                      animate={{ x: ['-100%', '100%'] }}
-                      transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
-                      className="w-1/2 h-full bg-gradient-to-r from-transparent via-white/40 to-transparent skew-x-12"
-                    />
-                    <span className="absolute text-white font-medium text-[15px]">解析中...</span>
-                  </div>
-                )}
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 3. File Panel */}
-      <AnimatePresence>
-        {activeFabPanel === 'file' && (
-          <motion.div 
-            {...sheetMotion(matchMedia('(min-width: 700px) and (min-height: 480px), (min-width: 1000px) and (orientation: landscape)').matches)}
-            className={`tablet-import fixed bottom-0 left-0 right-0 z-[70] max-w-[480px] mx-auto h-[45vh] rounded-t-[32px] flex flex-col p-6 shadow-[0_-10px_40px_rgba(0,0,0,0.1)] transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]' : 'bg-white'}`}
-          >
-            <div className="flex justify-between items-center mb-6">
-              <h3 className={`text-lg font-medium ${isDarkMode ? 'text-gray-100' : 'text-gray-900'}`}>导入本地文档</h3>
-              <button onClick={() => setFabPanel(null)} className={`p-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-gray-800' : 'hover:bg-gray-100'}`}>
-                <X className={`w-5 h-5 ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`} />
-              </button>
-            </div>
-
-            {!selectedFile ? (
-              <div 
-                onClick={handleChooseFile}
-                className={`flex-1 rounded-3xl border-2 border-dashed flex flex-col items-center justify-center cursor-pointer transition-colors duration-700 ${isDarkMode ? 'border-gray-700 bg-[#151518] hover:bg-gray-800/50' : 'border-gray-200 bg-gray-50 hover:bg-gray-100/50'}`}
-              >
-                <div className={`w-14 h-14 rounded-full flex items-center justify-center mb-4 ${isDarkMode ? 'bg-gray-800' : 'bg-white shadow-sm'}`}>
-                  <UploadCloud className={`w-6 h-6 ${isDarkMode ? 'text-gray-400' : 'text-[#6B46C1]'}`} />
-                </div>
-                <p className={`text-[14px] font-medium mb-1 ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>点击选择文件</p>
-                <p className={`text-[12px] ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>支持 PDF、Markdown、Word 等格式</p>
-              </div>
-            ) : (
-              <motion.div 
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className={`flex-1 rounded-3xl border flex flex-col items-center justify-center p-6 transition-colors duration-700 ${isDarkMode ? 'border-gray-700 bg-[#151518]' : 'border-gray-100 bg-gray-50'}`}
-              >
-                <div className="w-16 h-16 rounded-2xl bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-gray-100 flex items-center justify-center mb-4">
-                  <FileIcon className="w-8 h-8" />
-                </div>
-                <h4 className={`text-[16px] font-medium mb-1 ${isDarkMode ? 'text-gray-200' : 'text-gray-800'}`}>{selectedFile.name}</h4>
-                <p className={`text-[13px] mb-4 ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>{selectedFile.sizeLabel}</p>
-                <div className={cn(
-                  "mb-6 inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] tracking-[0.18em] uppercase",
-                  selectedFile.status === 'failed'
-                    ? (isDarkMode ? 'bg-red-900/25 text-red-200' : 'bg-red-100 text-red-700')
-                    : selectedFile.status === 'ready'
-                      ? (isDarkMode ? 'bg-emerald-900/25 text-emerald-200' : 'bg-emerald-100 text-emerald-700')
-                      : selectedFile.status === 'queued'
-                        ? (isDarkMode ? 'bg-amber-900/25 text-amber-200' : 'bg-amber-100 text-amber-700')
-                      : (isDarkMode ? 'bg-[#2D1B4E]/30 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]'),
-                )}>
-                  {selectedFile.status === 'uploading' && '上传中'}
-                  {selectedFile.status === 'queued' && '待同步'}
-                  {selectedFile.status === 'processing' && '解析中'}
-                  {selectedFile.status === 'ready' && '解析完成'}
-                  {selectedFile.status === 'failed' && '解析失败'}
-                  {selectedFile.status === 'status_unavailable' && '任务状态未知'}
-                </div>
-
-                {selectedFile.status !== 'ready' && selectedFile.errorMessage ? (
-                  <div className="w-full mb-5">
-                    <StatusCard
-                      isDarkMode={isDarkMode}
-                      tone="danger"
-                      icon={<AlertCircle className={cn("w-4 h-4", isDarkMode ? "text-red-300" : "text-red-600")} />}
-                      title={selectedFile.status === 'status_unavailable' ? '任务状态查询暂停' : '文件解析失败'}
-                      description={selectedFile.errorMessage}
-                      actionLabel={selectedFile.status === 'status_unavailable' ? '重新查询' : '重新选择文件'}
-                      onAction={() => setSelectedFile(current => current?.status === 'status_unavailable'
-                        ? { ...current, status: 'processing', errorMessage: null }
-                        : null)}
-                    />
-                  </div>
-                ) : selectedFile.status === 'ready' && selectedFile.errorMessage ? (
-                  <div className="w-full mb-5">
-                    <StatusCard
-                      isDarkMode={isDarkMode}
-                      tone="accent"
-                      icon={<AlertCircle className="w-4 h-4" />}
-                      title="文档解析完成，正文暂未同步"
-                      description={selectedFile.errorMessage}
-                      actionLabel="重试打开"
-                      onAction={handleOpenSelectedFileDocument}
-                    />
-                  </div>
-                ) : selectedFile.status === 'ready' && selectedFile.errorMessage ? (
-                  <div className="w-full mb-5">
-                    <StatusCard
-                      isDarkMode={isDarkMode}
-                      tone="accent"
-                      icon={<AlertCircle className="w-4 h-4" />}
-                      title="文档解析完成，正文暂未同步"
-                      description={selectedFile.errorMessage}
-                      actionLabel="重试打开"
-                      onAction={handleOpenSelectedFileDocument}
-                    />
-                  </div>
-                ) : selectedFile.ragWarningMessage ? (
-                  <div className="w-full mb-5">
-                    <StatusCard
-                      isDarkMode={isDarkMode}
-                      tone="accent"
-                      icon={<AlertCircle className={cn("w-4 h-4", isDarkMode ? "text-amber-200" : "text-amber-600")} />}
-                      title="文档可读，暂未加入知识库"
-                      description={selectedFile.ragWarningMessage}
-                      details={[
-                        '可以先进入阅读器查看正文。',
-                        'RAG 联想和 AI 问答暂时不会召回这篇文档。',
-                      ]}
-                      actionLabel="进入阅读器"
-                      onAction={handleOpenSelectedFileDocument}
-                    />
-                  </div>
-                ) : selectedFile.status === 'ready' ? (
-                  <button onClick={handleOpenSelectedFileDocument} className="w-full py-3.5 rounded-2xl bg-[#2C2C2E] text-white dark:bg-[#E5E5EA] dark:text-[#1C1C1E]">
-                    进入阅读器
-                  </button>
-                ) : (
-                  <button
-                    disabled
-                    className={`w-full py-3.5 rounded-2xl font-medium text-[15px] transition-all flex items-center justify-center gap-2 bg-[#2C2C2E] text-white shadow-[0_12px_24px_rgba(0,0,0,0.15)] dark:bg-[#E5E5EA] dark:text-[#1C1C1E] dark:shadow-[0_12px_24px_rgba(255,255,255,0.1)] opacity-85`}
-                  >
-                    {selectedFile.status === 'uploading' || selectedFile.status === 'processing' ? (
-                      <>
-                        <Sparkles className="w-4 h-4 animate-pulse" />
-                        解析中...
-                      </>
-                    ) : selectedFile.status === 'queued' ? (
-                      <>
-                        <Inbox className="w-4 h-4" />
-                        已加入待同步队列
-                      </>
-                    ) : (
-                      <>
-                        <Check className="w-4 h-4" />
-                        已完成，正在进入阅读器
-                      </>
-                    )}
-                  </button>
-                )}
-              </motion.div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 4. Voice Panel */}
-      <AnimatePresence>
-        {activeFabPanel === 'voice' && (
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="voice-screen fixed inset-0 z-[70] flex flex-col items-center justify-between py-20 backdrop-blur-xl bg-black/60"
-          >
-            {/* Close button */}
-            <button 
-              onClick={closeVoicePanel}
-              className="absolute top-8 right-6 p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-white"
-            >
-              <X className="w-6 h-6" />
-            </button>
-
-            {/* Countdown */}
-            <div className="text-white/80 font-mono text-2xl tracking-widest font-light">
-              {formatVoiceRecordingTime(recordingTime)}
-            </div>
-
-            {/* Dynamic Ripple / Orb */}
-            <div ref={voiceOrbRef} className="voice-orb relative flex items-center justify-center w-64 h-64">
-              <span aria-hidden="true" className="voice-wave" />
-              <span aria-hidden="true" className="voice-wave voice-wave-inner" />
-              <div className="relative w-24 h-24 rounded-full bg-white/10 backdrop-blur-xl border border-white/20 shadow-[0_0_30px_rgba(255,255,255,0.05)] flex items-center justify-center">
-                <Mic className="w-8 h-8 text-white" />
-              </div>
-            </div>
-
-            {/* Bottom Controls */}
-            <div className="flex items-center gap-12">
-              <button
-                onClick={resetVoiceDraft}
-                className="p-4 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-white"
-              >
-                <RotateCcw className="w-6 h-6" />
-              </button>
-              
-              <button
-                onClick={() => setIsVoiceRecording((prev) => !prev)}
-                className="w-20 h-20 rounded-full bg-[#E5E5EA] text-[#1C1C1E] shadow-[0_0_30px_rgba(255,255,255,0.15)] hover:scale-105 transition-transform flex items-center justify-center"
-              >
-                {isVoiceRecording ? (
-                  <div className="w-6 h-6 rounded-sm bg-[#1C1C1E]" />
-                ) : (
-                  <Play className="w-7 h-7 fill-current" />
-                )}
-              </button>
-              
-              <button
-                onClick={() => {
-                  setIsVoiceRecording(false);
-                }}
-                className="p-4 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-white"
-              >
-                <Keyboard className="w-6 h-6" />
-              </button>
-            </div>
-
-            <div className="w-[90%] max-w-[460px] rounded-3xl border border-white/15 bg-white/10 backdrop-blur-xl p-4">
-              {recordedVoiceByteSize > 0 ? (
-                <div className="mb-3 rounded-2xl border border-emerald-200/20 bg-emerald-100/10 px-3 py-2 text-xs text-emerald-50">
-                  已录制 {formatVoiceRecordingTime(getCurrentRecordedSeconds())}，约 {formatFileSize(recordedVoiceByteSize)}。联网后可直接上传为语音速记。
-                </div>
-              ) : null}
-              <textarea
-                value={voiceDraft}
-                onChange={(event) => {
-                  setVoiceDraft(event.target.value);
-                  if (voiceErrorMessage) {
-                    setVoiceErrorMessage(null);
-                  }
-                }}
-                placeholder={recordedVoiceByteSize > 0 ? '可选补充一句备注，便于后续识别这段录音...' : '输入语音转写内容（MVP 兜底模式）...'}
-                className="w-full h-24 resize-none bg-transparent outline-none text-base sm:text-sm leading-6 text-white placeholder:text-white/60"
-              />
-              {voiceErrorMessage ? (
-                <p className="mt-2 text-xs text-red-200">{voiceErrorMessage}</p>
-              ) : null}
-              <button
-                onClick={handleSaveVoiceDraft}
-                disabled={isSavingVoice}
-                className="mt-3 w-full py-3 rounded-2xl font-medium text-sm bg-[#E5E5EA] text-[#1C1C1E] disabled:opacity-60"
-              >
-                {isSavingVoice ? '保存中...' : recordedVoiceByteSize > 0 ? '上传录音并保存' : '保存为语音速记'}
-              </button>
-            </div>
-            
-            <div className="absolute bottom-10 text-white/60 text-[13px] tracking-widest uppercase">
-              {isVoiceRecording ? '正在聆听...' : '已暂停，可继续录制或直接保存'}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Article Management Sheet */}
+      {/* Article Management Modal */}
       <AnimatePresence>
         {managedDocument && (
-          <>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setManagedDocument(null)}
+            className="fixed inset-0 z-[110] grid place-items-center bg-black/40 p-4 backdrop-blur-[2px]"
+          >
             <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setManagedDocument(null)}
-              className="fixed inset-0 z-[72] bg-black/28 backdrop-blur-[3px]"
-            />
-            <motion.div
-              initial={{ opacity: 0, y: 28, scale: 0.98 }}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 28, scale: 0.98 }}
-              transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-              style={manageAnchor ? { '--anchor-x': `${manageAnchor.right}px`, '--anchor-y': `${manageAnchor.bottom}px` } as CSSProperties : undefined}
-              className={cn(
-                "article-manager fixed inset-x-4 bottom-5 z-[82] mx-auto max-h-[calc(100vh-40px)] max-w-[520px] overflow-y-auto rounded-[30px] border p-5 shadow-[0_24px_80px_rgba(0,0,0,0.28)] backdrop-blur-2xl hide-scrollbar",
-                isDarkMode ? "border-white/10 bg-[#1C1C1E]/92" : "border-white/70 bg-white/94"
-              )}
+              exit={{ opacity: 0, y: 12, scale: 0.98 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="资料管理"
+              onClick={(e) => e.stopPropagation()}
+              style={
+                manageAnchor
+                  ? ({
+                      '--anchor-x': `${manageAnchor.right}px`,
+                      '--anchor-y': `${manageAnchor.bottom}px`,
+                      backgroundColor: 'var(--ps-surface-raised)',
+                      color: 'var(--ps-ink)',
+                    } as CSSProperties)
+                  : { backgroundColor: 'var(--ps-surface-raised)', color: 'var(--ps-ink)' }
+              }
+              className="ps-card-elevated w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4"
             >
-              <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className={cn("text-[11px] uppercase tracking-[0.28em]", isDarkMode ? "text-gray-500" : "text-gray-400")}>
+                  <p
+                    className="text-[11px] font-medium uppercase tracking-[0.16em]"
+                    style={{ color: 'var(--ps-ink-muted)' }}
+                  >
                     资料管理
-                  </div>
-                  <h3 className={cn("mt-2 line-clamp-2 text-lg font-semibold leading-7", isDarkMode ? "text-gray-100" : "text-gray-900")}>
-                <MathRichText text={formatReadableDocumentTitle(managedDocument.title, managedDocument.source_url)} inline compact />
-                  </h3>
-                  <p className={cn("mt-2 text-sm leading-6", isDarkMode ? "text-gray-400" : "text-gray-600")}>
-                    从本机移除后仍可恢复，删除云端资料会影响所有设备。
                   </p>
+                  <h3 className="font-display mt-1 line-clamp-2 text-base font-semibold leading-snug">
+                    <MathRichText
+                      text={formatReadableDocumentTitle(managedDocument.title, managedDocument.source_url)}
+                      inline
+                      compact
+                    />
+                  </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setManagedDocument(null)}
-                  className={cn("rounded-full p-2 transition-colors", isDarkMode ? "hover:bg-white/10" : "hover:bg-black/5")}
+                  className="ps-btn-ghost h-8 w-8 p-0 shrink-0"
                   aria-label="关闭文章管理"
                 >
-                  <X className={cn("h-5 w-5", isDarkMode ? "text-gray-400" : "text-gray-500")} />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className={cn("mt-4 rounded-2xl border px-4 py-3 text-sm leading-6", isDarkMode ? "border-white/8 bg-white/[0.03] text-gray-400" : "border-black/5 bg-[#FAFAFC] text-gray-600")}>
-                仅清理本机资源会移除本机正文、向量、临时问答历史和本地音频缓存；云端文章与云端播客仍保留，可在「资源管理 → 本机已移除文章」恢复。删除云端文章会永久删除云端原文、向量、单篇播客记录和云端音频，本机缓存也会一起清理。
-              </div>
+              <p
+                className="rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed"
+                style={{
+                  borderColor: 'var(--ps-border)',
+                  backgroundColor: 'var(--ps-bg-subtle)',
+                  color: 'var(--ps-ink-secondary)',
+                }}
+              >
+                仅清理本机资源会移除本机正文、向量、问答历史和音频缓存；云端原文与播客仍保留，可在「资源管理 → 本机已移除文章」恢复。删除云端文章将同步永久删除云端数据。
+              </p>
 
-              <div className={cn("mt-4 rounded-2xl border px-4 py-3", isDarkMode ? "border-white/8 bg-white/[0.03]" : "border-black/5 bg-[#FAFAFC]")}>
-                <div className={cn("text-sm font-medium", isDarkMode ? "text-gray-200" : "text-gray-700")}>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium" style={{ color: 'var(--ps-ink-secondary)' }}>
                   修改标题
-                </div>
-                <p className={cn("mt-1 text-xs leading-5", isDarkMode ? "text-gray-500" : "text-gray-500")}>
-                  只改标题不改正文；保存后云端文档与本地向量显示会一并追平。
-                </p>
-                <div className="mt-2 flex items-center gap-2">
+                </label>
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={renameDraftTitle}
                     onChange={(event) => setRenameDraftTitle(event.target.value)}
                     maxLength={200}
                     placeholder="输入新标题"
-                    className={cn(
-                      "min-w-0 flex-1 rounded-xl border px-3 py-2 text-base sm:text-sm outline-none transition-colors",
-                      isDarkMode
-                        ? "border-white/10 bg-white/[0.04] text-gray-100 placeholder:text-gray-600 focus:border-[#6B46C1]/60"
-                        : "border-black/8 bg-white text-gray-900 placeholder:text-gray-400 focus:border-[#6B46C1]/50"
-                    )}
+                    className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-base sm:text-sm outline-none"
+                    style={{
+                      backgroundColor: 'var(--ps-bg)',
+                      borderColor: 'var(--ps-border-strong)',
+                      color: 'var(--ps-ink)',
+                    }}
                   />
                   <button
                     type="button"
                     onClick={() => void handleRenameManagedDocument()}
                     disabled={isRenamingTitle}
-                    className={cn(
-                      "flex-shrink-0 rounded-xl px-4 py-2 text-sm font-medium text-white transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                      "bg-[#6B46C1] hover:bg-[#5B3AAE]"
-                    )}
+                    className="ps-btn-primary h-9 px-3.5 text-xs shrink-0"
                   >
                     {isRenamingTitle ? '保存中…' : '保存'}
                   </button>
                 </div>
-                {renameTitleMessage ? (
-                  <p className={cn("mt-2 text-xs leading-5", isDarkMode ? "text-gray-400" : "text-gray-500")}>
+                {renameTitleMessage && (
+                  <p className="text-xs" style={{ color: 'var(--ps-ink-muted)' }}>
                     {renameTitleMessage}
                   </p>
-                ) : null}
+                )}
               </div>
 
-              <div className="mt-4 grid gap-3">
+              <div className="grid gap-2 pt-1 border-t" style={{ borderColor: 'var(--ps-border)' }}>
                 <button
                   type="button"
                   onClick={() => void handleLocalRemoveDocument(managedDocument)}
                   disabled={isDocumentActionLoading}
-                  className={cn(
-                    "flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold transition-colors",
-                    isDarkMode ? "bg-[#2D1B4E]/42 text-[#EADFFF] hover:bg-[#2D1B4E]/58" : "bg-[#F4EEFF] text-[#6B46C1] hover:bg-[#EBDDFF]",
-                    isDocumentActionLoading && "cursor-not-allowed opacity-60"
-                  )}
+                  className="ps-btn-secondary h-9 px-4 text-sm justify-center"
                 >
                   <EyeOff className="h-4 w-4" />
-                  {isDocumentActionLoading ? '处理中...' : '仅清理本机资源'}
+                  {isDocumentActionLoading ? '处理中…' : '仅清理本机资源'}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleRemoteDeleteDocument(managedDocument)}
                   disabled={isDocumentActionLoading}
-                  className={cn(
-                    "flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold transition-colors",
-                    isDarkMode ? "bg-red-500/12 text-red-200 hover:bg-red-500/18" : "bg-[#FFF1F1] text-[#B42318] hover:bg-[#FFE4E1]",
-                    isDocumentActionLoading && "cursor-not-allowed opacity-60"
-                  )}
+                  className="ps-btn-secondary h-9 px-4 text-sm justify-center"
+                  style={{
+                    color: 'var(--ps-danger)',
+                    borderColor: 'color-mix(in srgb, var(--ps-danger) 35%, transparent)',
+                  }}
                 >
                   <AlertCircle className="h-4 w-4" />
                   删除云端文章
                 </button>
-                {documentActionMessage ? (
-                  <p className={cn("px-1 text-xs leading-5", isDarkMode ? "text-red-200/85" : "text-[#B42318]")}>
+                {documentActionMessage && (
+                  <p role="alert" className="text-xs" style={{ color: 'var(--ps-danger)' }}>
                     {documentActionMessage}
                   </p>
-                ) : null}
+                )}
                 <button
                   type="button"
                   onClick={() => setManagedDocument(null)}
-                  className={cn(
-                    "rounded-2xl border px-4 py-3 text-sm font-medium transition-colors",
-                    isDarkMode ? "border-white/10 text-gray-300 hover:bg-white/6" : "border-black/8 text-gray-600 hover:bg-black/[0.03]"
-                  )}
+                  className="ps-btn-ghost h-8 px-4 text-xs"
                 >
                   取消
                 </button>
               </div>
             </motion.div>
-          </>
+          </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Global Sidebar Drawer */}
-      <AnimatePresence>
-        {isDrawerOpen && (
-          <>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setDrawerOpen(false)}
-              className="phone-drawer fixed inset-0 bg-black/20 z-[70] backdrop-blur-[2px]"
-            />
-            <motion.div 
-              initial={{ x: '-100%', opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: '-100%', opacity: 0 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className={cn(
-                "phone-drawer fixed top-0 bottom-0 left-0 w-[260px] z-[80] flex flex-col font-sans transition-colors duration-700 m-4 h-[calc(100vh-32px)] rounded-[32px]",
-                isDarkMode 
-                  ? "bg-[#1C1C1E]/70 backdrop-blur-3xl border border-white/10 shadow-[20px_0_40px_rgba(0,0,0,0.4)]" 
-                  : "bg-white/70 backdrop-blur-3xl border border-white/50 shadow-[20px_0_40px_rgba(0,0,0,0.06)]"
-              )}
-            >
-              <div className="p-5 flex flex-col h-full">
-                {/* Theme Toggle */}
-                <div className="flex items-center justify-between mb-12">
-                  <span className={`text-sm font-medium ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`}>外观</span>
-                  <div 
-                    className={`relative w-16 h-8 rounded-full cursor-pointer flex items-center px-1 transition-colors duration-500 ${isDarkMode ? 'bg-gray-800' : 'bg-gray-200'}`}
-                    onClick={toggleTheme}
-                  >
-                    <motion.div 
-                      className={`absolute w-6 h-6 rounded-full flex items-center justify-center shadow-sm ${isDarkMode ? 'bg-[#2C2C2E]' : 'bg-white'}`}
-                      animate={{ x: isDarkMode ? 32 : 0 }}
-                      transition={{ type: "spring", stiffness: 400, damping: 25 }}
-                    >
-                      {isDarkMode ? (
-                        <Moon className="w-3.5 h-3.5 text-gray-300" />
-                      ) : (
-                        <Sun className="w-3.5 h-3.5 text-gray-600" />
-                      )}
-                    </motion.div>
-                  </div>
-                </div>
-
-                {/* Menu Items */}
-                <div className="space-y-2">
-                  <button onClick={() => { setDrawerOpen(false); onNavigate('tree'); }} className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-gray-800/50 text-gray-300' : 'hover:bg-gray-200/50 text-gray-700'}`}>
-                    <Sparkles className="w-5 h-5 opacity-70 text-[#6B46C1] flex-shrink-0" />
-                    <span className="text-[15px] font-medium truncate">知识图谱 (Insight Tree)</span>
-                  </button>
-                  <button onClick={() => { setDrawerOpen(false); onNavigate('archive'); }} className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-gray-800/50 text-gray-300' : 'hover:bg-gray-200/50 text-gray-700'}`}>
-                    <Layers className="w-5 h-5 opacity-70 text-[#6B46C1] flex-shrink-0" />
-                    <span className="text-[15px] font-medium truncate">思想织锦 (Mind Sync)</span>
-                  </button>
-                  <button onClick={() => { setDrawerOpen(false); onNavigate('resources'); }} className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-gray-800/50 text-gray-300' : 'hover:bg-gray-200/50 text-gray-700'}`}>
-                    <HardDrive className="w-5 h-5 opacity-70 text-[#6B46C1] flex-shrink-0" />
-                    <span className="text-[15px] font-medium truncate">资源管理</span>
-                  </button>
-                  <button onClick={() => { setDrawerOpen(false); onNavigate('settings'); }} className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-gray-800/50 text-gray-300' : 'hover:bg-gray-200/50 text-gray-700'}`}>
-                    <SlidersHorizontal className="w-5 h-5 opacity-70 text-[#6B46C1] flex-shrink-0" />
-                    <span className="text-[15px] font-medium truncate">偏好设置</span>
-                  </button>
-                  <button onClick={() => { setDrawerOpen(false); setIsAboutOpen(true); }} className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-colors ${isDarkMode ? 'hover:bg-gray-800/50 text-gray-300' : 'hover:bg-gray-200/50 text-gray-700'}`}>
-                    <Info className="w-5 h-5 opacity-70 flex-shrink-0" />
-                    <span className="text-[15px] font-medium truncate">关于页航</span>
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-      {pendingDuplicateCheck ? (
+      {pendingDuplicateCheck && (
         <DuplicateDocumentDialog
           fileName={pendingDuplicateCheck.file.name}
           duplicates={pendingDuplicateCheck.duplicates}
@@ -3214,7 +3204,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           }}
           onCancel={() => setPendingDuplicateCheck(null)}
         />
-      ) : null}
+      )}
     </div>
   );
 }

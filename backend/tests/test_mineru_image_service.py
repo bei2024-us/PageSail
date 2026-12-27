@@ -205,6 +205,71 @@ class MinerUImageServiceTest(unittest.TestCase):
             for zip_path in zip_paths:
                 zip_path.unlink(missing_ok=True)
 
+    def test_upload_images_appends_unlisted_zip_images_and_rewrites_all(self) -> None:
+        zip_paths: list[Path] = []
+        try:
+            for _ in range(2):
+                with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp_file:
+                    zip_path = Path(tmp_file.name)
+                    zip_paths.append(zip_path)
+                with zipfile.ZipFile(zip_path, "w") as archive:
+                    for idx in range(1, 6):
+                        archive.writestr(f"images/fig-{idx}.jpg", f"img-{idx}".encode())
+                    archive.writestr(
+                        "content_list_v2.json",
+                        json.dumps(
+                            [
+                                [
+                                    {
+                                        "type": "image",
+                                        "content": {
+                                            "image_source": {"path": "images/fig-1.jpg"},
+                                            "image_caption": [{"content": "图 1"}],
+                                        },
+                                    },
+                                    {
+                                        "type": "figure",
+                                        "nested": {
+                                            "content": {
+                                                "image_source": {"path": "images/fig-2.jpg"},
+                                            }
+                                        },
+                                    },
+                                ]
+                            ]
+                        ),
+                    )
+
+            task_result = MinerUTaskResult(
+                source="/tmp/paper.pdf",
+                mode="local-file",
+                data_id="doc-5",
+                markdown="\n".join(f"![](images/fig-{idx}.jpg)" for idx in range(1, 6)),
+                full_zip_url="https://mineru.example/result.zip",
+            )
+
+            def fake_upload(_path: Path, object_key: str) -> str:
+                return f"https://oss.example.com/{Path(object_key).name}"
+
+            with (
+                patch("app.services.mineru_image_service.parse_document") as parse_document,
+                patch("app.services.mineru_image_service._download_result_zip", side_effect=zip_paths),
+                patch("app.services.mineru_image_service.upload_file", side_effect=fake_upload),
+            ):
+                result = upload_image_assets_from_task_result(task_result)
+
+            parse_document.assert_not_called()
+            self.assertEqual(
+                [asset.relative_path for asset in result.uploaded_assets],
+                [f"images/fig-{idx}.jpg" for idx in range(1, 6)],
+            )
+            rewritten = rewrite_markdown_image_urls(task_result.markdown, result.uploaded_assets)
+            self.assertNotIn("images/fig-", rewritten)
+            self.assertEqual(rewritten.count("https://oss.example.com/"), 5)
+        finally:
+            for zip_path in zip_paths:
+                zip_path.unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

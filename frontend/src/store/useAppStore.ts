@@ -30,6 +30,12 @@ import {
 } from '../lib/ttsPreferences';
 import { isDocumentReadyToRead } from '../lib/documentReadiness';
 import { createAudioSlice, type AudioSlice } from './audioSlice';
+import {
+  applyAestheticToDocument,
+  loadAestheticPreference,
+  saveAestheticPreference,
+  type AestheticId,
+} from '../lib/aestheticPreferences';
 
 export type { AudioKind, AudioSlice, TranscriptItem } from './audioSlice';
 
@@ -74,6 +80,8 @@ export interface AppState extends AudioSlice {
   theme: Theme;
   toggleTheme: () => void;
   syncSystemTheme: (isDark: boolean) => void;
+  aesthetic: AestheticId;
+  setAesthetic: (aesthetic: AestheticId) => void;
   activeCategory: string;
   setCategory: (category: string) => void;
   isDrawerOpen: boolean;
@@ -164,9 +172,15 @@ let latestDocumentFetchId = 0;
 
 export const useAppStore = create<AppState>((set, get, api) => ({
   theme: resolveInitialTheme(),
+  aesthetic: loadAestheticPreference(),
+  setAesthetic: (aesthetic) => set((state) => {
+    const resolved = saveAestheticPreference(aesthetic);
+    applyAestheticToDocument(resolved, state.theme);
+    return { aesthetic: resolved };
+  }),
   syncSystemTheme: (isDark) => {
     if (readStoredThemePreference() !== null) return;
-    if (typeof document !== 'undefined') document.documentElement.classList.toggle('dark', isDark);
+    applyAestheticToDocument(get().aesthetic, isDark ? 'dark' : 'light');
     set({ theme: isDark ? 'dark' : 'light' });
   },
   toggleTheme: () => set((state) => {
@@ -176,7 +190,7 @@ export const useAppStore = create<AppState>((set, get, api) => ({
     } catch {
       // Storage may be disabled in the WebView.
     }
-    if (typeof document !== 'undefined') document.documentElement.classList.toggle('dark', newTheme === 'dark');
+    applyAestheticToDocument(state.aesthetic, newTheme);
     return { theme: newTheme };
   }),
   activeCategory: '全部',

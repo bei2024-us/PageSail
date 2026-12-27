@@ -37,39 +37,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return (
       <div
         role="alert"
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '16px',
-          padding: '32px',
-          textAlign: 'center',
-          background: '#0b0b0c',
-          color: '#f5f5f7',
-          fontFamily:
-            '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
-        }}
+        className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--ps-bg)] p-8 text-center text-[var(--ps-ink)]"
       >
-        <p style={{ fontSize: '17px', fontWeight: 600, margin: 0 }}>页面出了点问题</p>
-        <p style={{ fontSize: '14px', lineHeight: 1.6, opacity: 0.7, margin: 0, maxWidth: '320px' }}>
+        <p className="font-display text-lg font-semibold">页面出了点问题</p>
+        <p className="max-w-xs text-sm leading-6 text-[var(--ps-ink-secondary)]">
           已停在安全状态。重新加载即可恢复，无需联网。
         </p>
         <button
           type="button"
           onClick={this.handleReload}
-          style={{
-            marginTop: '8px',
-            padding: '10px 24px',
-            borderRadius: '999px',
-            border: 'none',
-            background: '#f5f5f7',
-            color: '#0b0b0c',
-            fontSize: '15px',
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
+          className="ps-btn-primary mt-2 px-6 py-2.5 text-sm"
         >
           重新加载
         </button>

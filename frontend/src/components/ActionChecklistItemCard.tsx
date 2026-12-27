@@ -36,7 +36,13 @@ export function ActionChecklistItemCard({
   onSaveExcerpt,
 }: ActionChecklistItemCardProps) {
   return (
-    <div className="space-y-1.5 rounded-lg bg-white/75 p-2.5 dark:bg-black/25">
+    <div
+      className="space-y-1.5 rounded-lg border p-2.5"
+      style={{
+        borderColor: 'var(--ps-border)',
+        backgroundColor: 'var(--ps-surface)',
+      }}
+    >
       <div className="flex items-start justify-between gap-2">
         <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 font-semibold">
           {onToggle ? (
@@ -44,7 +50,7 @@ export function ActionChecklistItemCard({
               type="checkbox"
               checked={Boolean(checked)}
               onChange={onToggle}
-              className="mt-0.5 accent-[#6B46C1]"
+              className="mt-0.5 accent-[var(--ps-accent)]"
             />
           ) : null}
           <span className="break-words"><MathRichText text={task} inline compact /></span>
@@ -83,7 +89,8 @@ export function ActionChecklistItemCard({
             <button
               type="button"
               onClick={onSaveExcerpt}
-              className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+              className="font-medium hover:underline"
+              style={{ color: 'var(--ps-accent)' }}
             >
               确认存为摘录
             </button>

@@ -28,32 +28,56 @@ export function RecallPicker({ documents, docId, text, onSave, onQuestion, onIde
       }}>
         <input autoFocus maxLength={180} value={question} onChange={e => setQuestion(e.target.value)}
           aria-label="联想问题" placeholder="想找什么？可补充英文或关键词"
-          className="min-w-0 flex-1 rounded-xl border border-current/20 bg-transparent px-3" />
-        <button className="rounded-xl bg-[#6B46C1] px-4 py-2 text-white">查找</button>
+          className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-base sm:text-xs outline-none"
+          style={{
+            borderColor: 'var(--ps-border-strong)',
+            backgroundColor: 'var(--ps-surface)',
+            color: 'var(--ps-ink)',
+          }} />
+        <button className="ps-btn-primary h-8 px-3.5 text-xs shrink-0">查找</button>
       </form>
-      {question.trim() && <button className="mt-2 py-1 font-semibold underline underline-offset-4"
-        onClick={() => onQuestion(question.trim())}>先记下问题，之后再找原文</button>}
+      {question.trim() && (
+        <button
+          className="mt-2 py-1 font-medium underline underline-offset-4"
+          style={{ color: 'var(--ps-accent)' }}
+          onClick={() => onQuestion(question.trim())}
+        >
+          先记下问题，之后再找原文
+        </button>
+      )}
       {question === searched && nearby?.(text + ' ' + searched).filter(item => item.via).slice(0, 1).map(hit => (
-        <button key={hit.docId} className="mt-3 block w-full rounded-xl bg-teal-500/10 p-3 text-left"
-          onClick={() => onConnect(question || hit.reason, hit)}>
+        <button
+          key={hit.docId}
+          className="mt-3 block w-full rounded-xl border p-3 text-left"
+          style={{
+            borderColor: 'var(--ps-border-strong)',
+            backgroundColor: 'var(--ps-accent-soft)',
+          }}
+          onClick={() => onConnect(question || hit.reason, hit)}
+        >
           <strong className="block">{hit.reason} · 经由《<MathRichText text={hit.via!.title} inline compact />》</strong>
           <MathRichText text={hit.excerpt} inline compact />
-          <span className="block font-semibold">留下双向联想 ＋</span>
+          <span className="mt-1 block font-semibold" style={{ color: 'var(--ps-accent)' }}>留下双向联想 ＋</span>
         </button>
       ))}
       <Exploration nearby={nearby} onConnect={onConnect} key={question} docId={docId} context={text} question={question}
         onSave={(idea,intent) => onIdea(intent, idea)} />
-      <div className="mt-2 max-h-[32vh] overflow-y-auto overscroll-contain">
-        {question !== searched ? <p>点击查找以更新结果</p> : hits.length === 0 ?
-          <p>没有匹配的原句。试试其他关键词，或先打开相关资料缓存正文。</p> :
+      <div className="mt-2 max-h-[32vh] overflow-y-auto overscroll-contain space-y-1">
+        {question !== searched ? <p style={{ color: 'var(--ps-ink-muted)' }}>点击查找以更新结果</p> : hits.length === 0 ?
+          <p style={{ color: 'var(--ps-ink-muted)' }}>没有匹配的原句。试试其他关键词，或先打开相关资料缓存正文。</p> :
           hits.map((hit, i) => (
-            <button key={i} className="block w-full rounded-xl p-2 text-left hover:bg-violet-400/10"
-              onClick={() => onSave(question.trim() || '在哪里见过这段内容？', hit)}>
+            <button
+              key={i}
+              className="block w-full rounded-lg border border-transparent p-2 text-left transition-colors hover:border-[var(--ps-border)] hover:bg-[var(--ps-bg-subtle)]"
+              onClick={() => onSave(question.trim() || '在哪里见过这段内容？', hit)}
+            >
               <span className="flex justify-between gap-3 font-semibold">
                 <span className="truncate"><MathRichText text={hit.title} inline compact /></span>
-                <span className="shrink-0 text-violet-500">保存联想 ＋</span>
+                <span className="shrink-0" style={{ color: 'var(--ps-accent)' }}>保存联想 ＋</span>
               </span>
-              <span className="block break-words opacity-85"><MathRichText text={hit.excerpt} inline compact /></span>
+              <span className="block break-words" style={{ color: 'var(--ps-ink-secondary)' }}>
+                <MathRichText text={hit.excerpt} inline compact />
+              </span>
             </button>
           ))}
       </div>

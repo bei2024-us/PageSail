@@ -42,17 +42,17 @@ type Props = {
 };
 
 const MATCH_BADGE_CLASSES: Record<SearchMatchType, string> = {
-  literal: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-  translation_literal: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
-  confirmed_term: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
-  semantic: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-  relation: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  literal: 'bg-[var(--ps-success-soft)] text-[var(--ps-success)]',
+  translation_literal: 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]',
+  confirmed_term: 'bg-[var(--ps-warm-soft)] text-[var(--ps-warm-ink)]',
+  semantic: 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]',
+  relation: 'bg-[var(--ps-warn-soft)] text-[var(--ps-warn)]',
 };
 
 const ORIGIN_BADGE_CLASSES: Record<SourceOrigin, string> = {
-  original_doc: 'bg-slate-500/12 text-slate-700 dark:text-slate-300',
-  user_note: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
-  ai_verified_note: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+  original_doc: 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink-secondary)]',
+  user_note: 'bg-[var(--ps-success-soft)] text-[var(--ps-success)]',
+  ai_verified_note: 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]',
 };
 
 const EMPTY_FILING: Filing = { folders: [], locations: {} };
@@ -344,25 +344,27 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
       ref={dialog}
       onCancel={close}
       aria-label="搜索与联想记录"
-      className={
-        'm-auto w-[min(94vw,680px)] rounded-3xl p-0 shadow-2xl backdrop:bg-slate-950/35 ' +
-        (dark ? 'bg-[#1e2026] text-slate-100' : 'bg-white text-slate-800')
-      }
+      className="ps-dialog m-auto w-[min(94vw,720px)] rounded-2xl border p-0 shadow-2xl"
+      style={{
+        backgroundColor: 'var(--ps-surface-raised)',
+        borderColor: 'var(--ps-border-strong)',
+        color: 'var(--ps-ink)',
+      }}
     >
-      <div className="relative flex max-h-[85dvh] flex-col gap-3.5 p-4 sm:p-6">
+      <div className="relative flex max-h-[85dvh] flex-col gap-3 p-4 sm:p-6">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">搜索与联想记录</h2>
+          <h2 className="font-display text-lg font-semibold">搜索与联想记录</h2>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setTerminologyOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg border border-current/15 px-2.5 py-1.5 text-xs font-medium opacity-85 hover:opacity-100"
+              className="ps-btn-secondary h-8 px-2.5 text-xs"
             >
               <BookMarked size={14} />
-              <span>术语词典 · {confirmedTermCount}</span>
+              <span className="tabular-nums">术语词典 · {confirmedTermCount}</span>
             </button>
-            <button aria-label="关闭搜索" onClick={close}>
-              <X size={20} />
+            <button aria-label="关闭搜索" onClick={close} className="ps-btn-ghost h-8 w-8 p-0">
+              <X size={18} />
             </button>
           </div>
         </div>
@@ -372,13 +374,17 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
             e.preventDefault();
             void runSearch(query);
           }}
-          className="flex shrink-0 items-center gap-2 rounded-xl border border-current/20 px-3"
+          className="flex shrink-0 items-center gap-2 rounded-lg border px-3"
+          style={{
+            backgroundColor: 'var(--ps-bg)',
+            borderColor: 'var(--ps-border-strong)',
+          }}
         >
-          <Search size={16} />
+          <Search size={16} style={{ color: 'var(--ps-ink-muted)' }} />
           <input
             autoFocus={!historyFirst}
             type="search"
-            className="min-w-0 flex-1 bg-transparent py-3 text-base sm:text-sm outline-none"
+            className="min-w-0 flex-1 bg-transparent py-2.5 text-base sm:text-sm outline-none"
             placeholder="搜原文、术语、缩写或一句描述…"
             value={query}
             onChange={(e) => {
@@ -398,36 +404,23 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
           <button
             type="submit"
             disabled={!query.trim() || isSearching}
-            className="shrink-0 rounded-lg bg-[#6B46C1] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
+            className="ps-btn-primary h-7 px-3 text-xs shrink-0"
           >
             {isSearching ? '检索中…' : '搜索'}
           </button>
         </form>
 
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={mode === 'combined'}
-              onClick={() => setMode('combined')}
-              className={
-                'rounded-lg px-2.5 py-1.5 ' +
-                (mode === 'combined' ? 'bg-[#6B46C1] text-white' : 'bg-slate-400/10 opacity-80')
-              }
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="检索模式"
+              value={mode}
+              onChange={(e) => setMode(e.target.value as SearchMode)}
+              className="ps-select px-2.5 py-1.5 text-xs outline-none"
             >
-              综合
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === 'literal_only'}
-              onClick={() => setMode('literal_only')}
-              className={
-                'rounded-lg px-2.5 py-1.5 ' +
-                (mode === 'literal_only' ? 'bg-[#6B46C1] text-white' : 'bg-slate-400/10 opacity-80')
-              }
-            >
-              只看原词
-            </button>
+              <option value="combined">综合检索</option>
+              <option value="literal_only">只看原词</option>
+            </select>
             <select
               aria-label="搜索范围"
               value={scopeMode === 'all' ? '__all__' : folderId}
@@ -440,7 +433,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                   setFolderId(value);
                 }
               }}
-              className="rounded-lg border border-current/15 bg-transparent px-2 py-1.5 text-xs outline-none"
+              className="ps-select px-2.5 py-1.5 text-xs outline-none"
             >
               <option value="__all__">全部个人库</option>
               {folderOptions.map((f) => (
@@ -454,7 +447,7 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                 aria-label="术语领域"
                 value={selectedDomain}
                 onChange={(event) => setDomain(event.target.value)}
-                className="max-w-32 rounded-lg border border-current/15 bg-transparent px-2 py-1.5 text-xs"
+                className="ps-select max-w-32 px-2.5 py-1.5 text-xs outline-none"
               >
                 <option value="">全部领域</option>
                 {domains.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -462,32 +455,32 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
             )}
           </div>
           {mode === 'combined' && tab !== '联想记录' && (
-            <label className="flex cursor-pointer items-center gap-1.5 opacity-80">
+            <label className="flex cursor-pointer items-center gap-1.5" style={{ color: 'var(--ps-ink-secondary)' }}>
               <input
                 type="checkbox"
                 checked={allowCloud}
                 onChange={(e) => setAllowCloud(e.target.checked)}
+                className="accent-[var(--ps-accent)]"
               />
               <span>允许云端语义</span>
             </label>
           )}
         </div>
 
-        <p className="text-[11px] opacity-70">
+        <p className="text-[11px]" style={{ color: 'var(--ps-ink-muted)' }}>
           范围：{activeScope.scopeLabel} · 渠道：{channelLabel}
           {activeScope.isEmptyFolder ? ' · 当前文件夹暂无资料' : ''}
         </p>
 
-        <div className="flex shrink-0 justify-between gap-0.5 overflow-x-auto rounded-xl bg-slate-400/10 p-1 text-xs sm:gap-2">
+        <div className="ps-tab-bar no-scrollbar shrink-0 overflow-x-auto">
           {['全部', '资料', '语音转写', '图注', '联想记录'].map((label) => (
             <button
               key={label}
+              type="button"
+              data-active={label === tab}
               aria-pressed={label === tab}
               onClick={() => setTab(label)}
-              className={
-                'flex-auto whitespace-nowrap rounded-lg px-1 py-2.5 sm:px-3 ' +
-                (label === tab ? 'bg-[#6B46C1] text-white' : 'opacity-80')
-              }
+              className="ps-tab"
             >
               {label}
             </button>
@@ -496,18 +489,28 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
 
         <div className="space-y-3 overflow-y-auto [overflow-wrap:anywhere] overscroll-contain text-sm leading-6">
           {feedback && (
-            <p role="status" className="text-teal-600 dark:text-teal-400">
+            <p role="status" className="text-xs font-medium" style={{ color: 'var(--ps-success)' }}>
               {feedback}
             </p>
           )}
           {usingSemanticResult && semanticResult.result.notice && (
-            <p role="status" className="rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <p
+              role="status"
+              className="rounded-lg border px-3 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--ps-warn-soft)',
+                borderColor: 'color-mix(in srgb, var(--ps-warn) 25%, transparent)',
+                color: 'var(--ps-warn)',
+              }}
+            >
               {semanticResult.result.notice}
             </p>
           )}
 
           {showMemory && (memories.length > 0 || !count) && (
-            <h3 className="text-xs font-semibold opacity-70">保留的联想与问答 · {memories.length}</h3>
+            <h3 className="text-xs font-medium" style={{ color: 'var(--ps-ink-muted)' }}>
+              保留的联想与问答 · {memories.length}
+            </h3>
           )}
           {showMemory &&
             memories.map((m) => {
@@ -523,7 +526,14 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
                   ].filter(Boolean)
                 : [];
               return (
-                <article className="space-y-2 rounded-2xl bg-violet-400/10 p-4" key={m.id}>
+                <article
+                  className="space-y-2 rounded-xl border p-4"
+                  style={{
+                    backgroundColor: 'var(--ps-bg-subtle)',
+                    borderColor: 'var(--ps-border)',
+                  }}
+                  key={m.id}
+                >
                   <div className="flex flex-wrap items-center gap-1.5 text-xs opacity-75">
                     <span>
                       {m.createdAt.slice(0, 10)} · {sourceLabel || '本机记录'}
@@ -617,7 +627,14 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
             displayedGroups.map((group) => {
               const expanded = expandedDocIds.has(group.docId);
               return (
-                <div key={group.docId} className="space-y-1.5 rounded-xl bg-slate-400/10 p-3">
+                <div
+                  key={group.docId}
+                  className="space-y-1.5 rounded-xl border p-3.5 transition-colors"
+                  style={{
+                    backgroundColor: 'var(--ps-surface)',
+                    borderColor: 'var(--ps-border)',
+                  }}
+                >
                   <button
                     className="block w-full space-y-1.5 text-left"
                     onClick={() => handleOpenHit(group.primaryHit)}
@@ -691,7 +708,8 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
               <button
                 type="button"
                 onClick={handleSaveUnansweredQuestion}
-                className="font-semibold text-[#6B46C1] dark:text-violet-300"
+                className="font-semibold"
+                style={{ color: 'var(--ps-accent)' }}
               >
                 先记下问题，之后再找原文
               </button>

@@ -16,7 +16,9 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useAppStore } from '../store/useAppStore';
-import { Plus, Minus, Maximize, ZoomIn, ZoomOut, ArrowLeft, RotateCw } from 'lucide-react';
+import { Plus, Minus, Maximize, ZoomIn, ZoomOut, ArrowLeft, X, RotateCw } from 'lucide-react';
+import { EXPLORE_TABS, SectionSubNav } from '../components/SectionSubNav';
+import type { AppView } from '../lib/navigation';
 import { fetchInsightTreeEvidence, generateInsightTree } from '../api/insightTree';
 import type { InsightTreeGenerateResponse } from '../types/insightTree';
 import { cn } from '../lib/utils';
@@ -76,6 +78,7 @@ const buildGraphLayout = (data: InsightTreeGenerateResponse): { nodes: Node[]; e
     type: 'smoothstep',
     data: { weight: edge.weight } satisfies GraphEdgeData,
     style: {
+      stroke: 'var(--ps-ink-muted)',
       strokeWidth: edgeStrokeWidth(edge.weight),
       opacity: edgeStrokeOpacity(edge.weight),
     },
@@ -265,31 +268,24 @@ const mapDocumentsById = (docs: DocumentItem[]): Record<string, DocumentItem> =>
     return acc;
   }, {});
 
-// 2. Custom Node Component (Tech-Zen Style)
+// 2. Custom Node Component
 const TechZenNode = ({ id, data }: NodeProps) => {
-  const theme = useAppStore((state) => state.theme);
-  const isDarkMode = theme === 'dark';
   const isRoot = data.isRoot as boolean;
   const hasChildren = data.hasChildren as boolean;
   const isExpanded = data.isExpanded as boolean;
 
   return (
-    <div 
-      className={`relative px-5 py-2.5 rounded-full shadow-sm transition-colors duration-150 flex items-center gap-3 cursor-pointer
-        ${isRoot ? '' : isDarkMode ? 'bg-[#2C2C2E] border border-gray-700 text-gray-200 hover:border-gray-500' : 'bg-white border border-gray-200 text-gray-800 hover:border-gray-400'}
-      `}
-    >
-      {isRoot && (
-        <div className="absolute inset-0 rounded-full bg-gradient-ai p-[1.5px] -z-10">
-          <div className={`w-full h-full rounded-full ${isDarkMode ? 'bg-[#1C1C1E]' : 'bg-white'}`} />
-        </div>
-      )}
-      
+    <div className={cn(
+      'relative flex cursor-pointer items-center gap-3 rounded-[var(--ps-radius-panel)] border px-5 py-2.5 transition-colors',
+      isRoot
+        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[color:var(--ps-accent-ink)]'
+        : 'border-[var(--ps-border-strong)] bg-[var(--ps-surface)] text-[color:var(--ps-ink)] hover:border-[var(--ps-accent)]',
+    )}>
       <Handle type="target" position={Position.Top} className="opacity-0" />
       
       <span
         title={data.label as string}
-        className={`max-w-[260px] truncate text-[13px] font-medium whitespace-nowrap ${isRoot && !isDarkMode ? 'text-gray-900' : ''} ${isRoot && isDarkMode ? 'text-gray-100' : ''}`}
+        className="max-w-[260px] truncate text-[13px] font-medium"
       >
         {data.label as string}
       </span>
@@ -297,7 +293,7 @@ const TechZenNode = ({ id, data }: NodeProps) => {
       {hasChildren && (
         <button type="button" aria-expanded={isExpanded} aria-label={`${isExpanded ? '收起' : '展开'}${data.label}`}
           onClick={event => { event.stopPropagation(); (data.onToggle as (id: string) => void)(id); }}
-          className={`nodrag nopan flex items-center justify-center w-8 h-8 rounded-full transition-colors ${isDarkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>
+          className="nodrag nopan flex size-8 items-center justify-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
           {isExpanded ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
         </button>
       )}
@@ -309,22 +305,20 @@ const TechZenNode = ({ id, data }: NodeProps) => {
 
 const nodeTypes = { techZen: TechZenNode };
 
-// 3. Custom Controls Panel (Glassmorphism)
+// 3. Custom Controls Panel
 const ControlsPanel = () => {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
-  const theme = useAppStore((state) => state.theme);
-  const isDarkMode = theme === 'dark';
 
   return (
-    <div className={`absolute bottom-6 right-6 z-10 flex gap-2 p-1.5 rounded-2xl border shadow-sm transition-colors duration-150 ${isDarkMode ? 'bg-[#1C1C1E]/92 border-gray-800' : 'bg-white/92 border-gray-200'}`}>
-      <button onClick={() => zoomIn()} className={`p-2 rounded-xl transition-colors ${isDarkMode ? 'hover:bg-gray-800 text-gray-300' : 'hover:bg-gray-100 text-gray-600'}`}>
+    <div className="ps-card-elevated absolute right-4 top-4 z-10 flex items-center p-1">
+      <button onClick={() => zoomIn()} aria-label="放大" className="ps-btn-ghost p-3">
         <ZoomIn className="w-4 h-4" />
       </button>
-      <button onClick={() => zoomOut()} className={`p-2 rounded-xl transition-colors ${isDarkMode ? 'hover:bg-gray-800 text-gray-300' : 'hover:bg-gray-100 text-gray-600'}`}>
+      <button onClick={() => zoomOut()} aria-label="缩小" className="ps-btn-ghost p-3">
         <ZoomOut className="w-4 h-4" />
       </button>
-      <div className={`w-[1px] h-4 self-center mx-1 ${isDarkMode ? 'bg-gray-700' : 'bg-gray-300'}`} />
-      <button onClick={() => fitView({ duration: 800 })} className={`p-2 rounded-xl transition-colors ${isDarkMode ? 'hover:bg-gray-800 text-gray-300' : 'hover:bg-gray-100 text-gray-600'}`}>
+      <div className="mx-1 h-4 w-px bg-[var(--ps-border)]" />
+      <button onClick={() => fitView({ duration: 800 })} aria-label="适应画布" className="ps-btn-ghost p-3">
         <Maximize className="w-4 h-4" />
       </button>
     </div>
@@ -332,17 +326,16 @@ const ControlsPanel = () => {
 };
 
 // 4. Main Flow Component
-const InsightTreeFlow = ({
-  onBack,
-  onOpenDocument,
-}: {
+type InsightTreeProps = {
   onBack?: () => void;
+  onNavigate?: (view: AppView) => void;
   onOpenDocument?: (document: DocumentItem) => void;
-}) => {
-  const theme = useAppStore((state) => state.theme);
+};
+
+const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProps) => {
   const ensureDocumentDetail = useAppStore((state) => state.ensureDocumentDetail);
   const setPendingWormholeTarget = useAppStore((state) => state.setPendingWormholeTarget);
-  const isDarkMode = theme === 'dark';
+
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [isLoading, setIsLoading] = React.useState(true);
@@ -457,18 +450,6 @@ const InsightTreeFlow = ({
     };
   }, []);
 
-  // Update edge colors dynamically on theme change
-  useEffect(() => {
-    setEdges((eds) => eds.map(e => ({
-      ...e,
-      style: {
-        ...e.style,
-        stroke: isDarkMode ? '#4B5563' : '#CBD5E1',
-        strokeWidth: edgeStrokeWidth((e.data as GraphEdgeData | undefined)?.weight || 0.5),
-        opacity: edgeStrokeOpacity((e.data as GraphEdgeData | undefined)?.weight || 0.5),
-      }
-    })));
-  }, [isDarkMode, setEdges]);
 
   const toggleNode = useCallback((id: string) => {
     setNodes(previous => previous.map(node => node.id === id
@@ -624,259 +605,229 @@ const InsightTreeFlow = ({
   ]);
 
   return (
-    <div className="w-full h-full relative">
-      {/* Header */}
-      <div className="absolute top-0 left-0 right-0 z-10 p-6 flex items-center gap-4 pointer-events-none">
-        {onBack && (
-          <button 
-            onClick={onBack}
-            className={`pointer-events-auto p-2.5 rounded-full border shadow-sm transition-colors duration-150 ${isDarkMode ? 'bg-[#1C1C1E]/92 border-gray-800 hover:bg-gray-800' : 'bg-white/92 border-gray-200 hover:bg-gray-100'}`}
-          >
-            <ArrowLeft className={`w-5 h-5 ${isDarkMode ? 'text-gray-300' : 'text-gray-600'}`} />
-          </button>
-        )}
-        <h2 className={`font-medium tracking-widest text-[13px] uppercase ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-          AI 智能图谱
-        </h2>
-        <div className="ml-auto pointer-events-auto flex items-center gap-2">
-          <span className={cn(
-            "text-[11px] px-2.5 py-1 rounded-full border",
-            isDarkMode ? "text-gray-400 border-gray-700 bg-[#1C1C1E]/92" : "text-gray-500 border-gray-200 bg-white/92",
-          )}>
-            {lastUpdatedAt
-              ? `最近更新 ${lastUpdatedAt.toLocaleTimeString('zh-CN', { hour12: false })}`
-              : '尚未生成'}
-          </span>
-          {isUsingSnapshot && (
-            <span className={cn(
-              "text-[11px] px-2.5 py-1 rounded-full border",
-              isDarkMode ? "text-amber-300 border-amber-400/30 bg-amber-500/10" : "text-amber-700 border-amber-300 bg-amber-50",
-            )}>
-              离线快照
-            </span>
-          )}
-          <button
-            onClick={() => void loadTree()}
-            disabled={isLoading}
-            className={cn(
-              "p-2.5 rounded-full border shadow-sm transition-colors duration-150",
-              isDarkMode
-                ? "bg-[#1C1C1E]/80 border-gray-800 hover:bg-gray-800 text-gray-300"
-                : "bg-white/80 border-gray-200 hover:bg-gray-100 text-gray-600",
-              isLoading && "opacity-70 cursor-not-allowed",
+    <div className="grid min-h-dvh grid-rows-[auto_minmax(520px,1fr)] bg-[var(--ps-bg)] text-[color:var(--ps-ink)]">
+      <SectionSubNav
+        eyebrow="Explore"
+        title="知识探索"
+        description="从已阅读文档中提炼主题脉络与周期复盘。"
+        tabs={EXPLORE_TABS}
+        activeView="tree"
+        onNavigate={onNavigate ?? (() => onBack?.())}
+        actions={(
+          <>
+            {onBack && (
+              <button onClick={onBack} className="ps-btn-ghost p-2 md:hidden" aria-label="返回">
+                <ArrowLeft className="size-4" />
+              </button>
             )}
-          >
-            <RotateCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
-          </button>
-        </div>
-      </div>
-
-      <ReactFlow
-        nodes={graph.nodes}
-        edges={graph.edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onNodeClick={onNodeClick}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
-        minZoom={0.2}
-        maxZoom={2}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        elementsSelectable={false}
-        onlyRenderVisibleElements
-        proOptions={FLOW_PRO_OPTIONS}
-      >
-        <Background 
-          color={isDarkMode ? '#3f3f46' : '#d4d4d8'} 
-          gap={24} 
-          size={1.5} 
-          variant={BackgroundVariant.Dots} 
-        />
-        <ControlsPanel />
-      </ReactFlow>
-      {isLoading && (
-        <div className="absolute inset-0 z-20 grid place-items-center pointer-events-none">
-          <div className={isDarkMode ? 'text-gray-400 text-sm' : 'text-gray-500 text-sm'}>
-            正在生成知识图谱...
-          </div>
-        </div>
-      )}
-      {!isLoading && loadError && !isUsingSnapshot && (
-        <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
-          <div className={cn(
-            "pointer-events-auto rounded-2xl border px-4 py-3 text-sm flex flex-col items-center gap-3",
-            isDarkMode ? "bg-[#1C1C1E]/94 border-gray-700 text-gray-300" : "bg-white/94 border-gray-200 text-gray-600",
-          )}>
-            <div>图谱暂时不可用，请稍后重试</div>
+            <span className="text-xs tabular-nums text-[color:var(--ps-ink-muted)]">
+              {lastUpdatedAt
+                ? `最近更新 ${lastUpdatedAt.toLocaleTimeString('zh-CN', { hour12: false })}`
+                : '尚未生成'}
+            </span>
+            {isUsingSnapshot && (
+              <span className="ps-tag bg-[var(--ps-warn-soft)] text-[color:var(--ps-warn)]">
+                离线快照
+              </span>
+            )}
             <button
               onClick={() => void loadTree()}
-              className={cn(
-                "px-3 py-1.5 rounded-full text-xs border transition-colors",
-                isDarkMode
-                  ? "border-gray-600 text-gray-200 hover:bg-[#2C2C2E]"
-                  : "border-gray-300 text-gray-700 hover:bg-gray-100",
-              )}
+              disabled={isLoading}
+              className="ps-btn-secondary px-3 py-2 text-sm disabled:opacity-60"
             >
+              <RotateCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
               重新生成
             </button>
-          </div>
-        </div>
-      )}
-      {!isLoading && !loadError && nodes.length === 0 && (
-        <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
-          <div className={cn(
-            "rounded-2xl border px-4 py-3 text-sm",
-            isDarkMode ? "bg-[#1C1C1E]/94 border-gray-700 text-gray-300" : "bg-white/94 border-gray-200 text-gray-600",
-          )}>
-            文档数量不足，先上传并阅读至少 2 篇文档
-          </div>
-        </div>
-      )}
-      {selectedNodeDocs.length > 0 && (
-        <div className="graph-overlay absolute inset-0 z-30">
-          <div
-            onClick={closeInspector}
-            className="absolute inset-0 bg-black/25"
-          />
-          <div className={cn(
-            "graph-inspector absolute left-0 right-0 bottom-0 mx-auto max-w-[480px] rounded-t-[28px] border p-5 shadow-[0_-12px_36px_rgba(0,0,0,0.16)]",
-            isDarkMode ? "bg-[#1C1C1E] border-gray-700" : "bg-white border-gray-200",
-          )}>
-            <button className="graph-close" onClick={closeInspector} aria-label="关闭关联文档">×</button>
-            <div className={cn("text-xs tracking-[0.2em] uppercase mb-2", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-              关联文档
+          </>
+        )}
+      />
+      <div className="mx-auto max-w-[1160px] px-4 sm:px-6 lg:px-10 py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <section className="lg:col-span-8 ps-card overflow-hidden">
+            <div className="flex items-center justify-between px-4 h-11 border-b border-[var(--ps-border)] text-[12.5px] text-[var(--ps-ink-muted)]">
+              <span>概念与文档关系图（点击节点查看原文证据）</span>
+              <span className="tabular-nums">
+                {graph.nodes.filter((n) => !n.hidden).length} 节点 · {graph.edges.length} 连线
+              </span>
             </div>
-            <div className={cn("text-sm font-semibold mb-3", isDarkMode ? "text-gray-100" : "text-gray-900")}>
-              {selectedNodeLabel}
-            </div>
-            <div className={cn("text-[13px] leading-6 mb-3", isDarkMode ? "text-gray-300" : "text-gray-600")}>
-              <MathRichText text={selectedNodeInsight} compact />
-            </div>
-            {selectedNodeEvidenceLoading && (
-              <div className={cn(
-                "mb-4 rounded-2xl border px-3 py-2.5 text-xs leading-5",
-                isDarkMode
-                  ? "border-gray-700 bg-[#2C2C2E]/45 text-gray-400"
-                  : "border-gray-200 bg-[#F9F8F6] text-gray-500",
-              )}>
-                正在整理来源证据...
+            <div className="relative min-h-[500px] bg-[var(--ps-bg-subtle)]/60">
+              <div className="absolute inset-0">
+                <ReactFlow
+                  nodes={graph.nodes}
+                  edges={graph.edges}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onNodeClick={onNodeClick}
+                  nodeTypes={nodeTypes}
+                  fitView
+                  fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
+                  minZoom={0.2}
+                  maxZoom={2}
+                  nodesDraggable={false}
+                  nodesConnectable={false}
+                  elementsSelectable={false}
+                  onlyRenderVisibleElements
+                  proOptions={FLOW_PRO_OPTIONS}
+                >
+                  <Background
+                    color="var(--ps-border-strong)"
+                    gap={24}
+                    size={1.5}
+                    variant={BackgroundVariant.Dots}
+                  />
+                  <ControlsPanel />
+                </ReactFlow>
               </div>
-            )}
-            {!selectedNodeEvidenceLoading && selectedNodeEvidence.length > 0 && (
-              <div className="mb-4">
-                <div className={cn("text-[11px] tracking-[0.18em] uppercase mb-2", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-                  来源证据
+              {isLoading && (
+                <div className="absolute inset-0 z-20 grid place-items-center pointer-events-none">
+                  <div className="ps-card px-4 py-3 text-sm text-[color:var(--ps-ink-secondary)]">
+                    正在生成知识图谱...
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  {selectedNodeEvidence.map((item) => (
+              )}
+              {!isLoading && loadError && !isUsingSnapshot && (
+                <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
+                  <div className="ps-card-elevated pointer-events-auto flex flex-col items-center gap-3 p-4 text-sm">
+                    <div>图谱暂时不可用，请稍后重试</div>
                     <button
-                      type="button"
-                      key={`${item.docId}-${item.relevance}`}
-                      onClick={() => openEvidenceDocument(item)}
-                      className={cn(
-                        "w-full rounded-2xl border px-3 py-2.5 text-left transition-colors",
-                        isDarkMode
-                          ? "bg-[#2C2C2E]/55 border-gray-700 text-gray-200 hover:bg-[#2C2C2E]"
-                          : "bg-[#F9F8F6] border-gray-200 text-gray-700 hover:bg-white",
-                      )}
+                      onClick={() => void loadTree()}
+                      className="ps-btn-secondary px-3 py-2 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="text-xs font-medium line-clamp-1">{item.title}</div>
-                        <span className={cn(
-                          "shrink-0 rounded-full px-2 py-0.5 text-[10px] tracking-[0.12em] uppercase",
-                          isDarkMode ? "bg-[#2D1B4E]/45 text-[#C4B5FD]" : "bg-[#F4F0FF] text-[#6B46C1]",
-                        )}>
-                          {item.relevance}
-                        </span>
-                      </div>
-                      <span className={cn("mt-1 block text-xs leading-5", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-                        <MathRichText text={item.snippet} inline compact />
-                      </span>
+                      重新生成
                     </button>
-                  ))}
+                  </div>
                 </div>
-              </div>
-            )}
-            {!selectedNodeEvidenceLoading && selectedNodeEvidence.length === 0 && (
-              <div className="max-h-60 overflow-y-auto space-y-2">
-                {selectedNodeDocs.map((doc) => (
-                  (() => {
-                    const imageEvidence = buildImageEvidence(doc);
-                    return (
+              )}
+              {!isLoading && !loadError && nodes.length === 0 && (
+                <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
+                  <div className="ps-card p-4 text-sm text-[color:var(--ps-ink-secondary)]">
+                    文档数量不足，先上传并阅读至少 2 篇文档
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Persistent Prototype Right Evidence Inspector */}
+          <aside className="lg:col-span-4 ps-card p-5 space-y-4">
+            {selectedNodeDocs.length > 0 ? (
+              <>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
+                      关联文档
+                    </span>
+                    <h2 className="font-display text-[19px] font-semibold text-[var(--ps-ink)] pt-1">
+                      {selectedNodeLabel}
+                    </h2>
+                  </div>
+                  <button className="ps-btn-ghost w-8 h-8 p-0 shrink-0" onClick={closeInspector} aria-label="关闭关联文档">
+                    <X className="size-4" />
+                  </button>
+                </div>
+                {selectedNodeInsight && (
+                  <p className="text-[13px] leading-[1.6] text-[color:var(--ps-ink-secondary)]">
+                    <MathRichText text={selectedNodeInsight} compact />
+                  </p>
+                )}
+                {selectedNodeEvidenceLoading && (
+                  <div className="ps-card-subtle p-3 text-xs text-[color:var(--ps-ink-secondary)]">
+                    正在整理来源证据...
+                  </div>
+                )}
+                {!selectedNodeEvidenceLoading && selectedNodeEvidence.length > 0 && (
+                  <div className="pt-3 border-t border-[var(--ps-border)] space-y-2.5">
+                    <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">
+                      来源证据锚点（{selectedNodeEvidence.length}）
+                    </p>
+                    {selectedNodeEvidence.map((item) => (
                       <button
-                        key={doc.id}
-                        onClick={() => {
+                        type="button"
+                        key={`${item.docId}-${item.relevance}`}
+                        onClick={() => openEvidenceDocument(item)}
+                        className="w-full p-3.5 rounded-[12px] bg-[var(--ps-bg-subtle)] hover:bg-[var(--ps-accent-soft)] text-left transition-colors space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-[var(--ps-ink)]">
+                          <span className="truncate">{item.title}</span>
+                          <span className="ps-tag shrink-0 bg-[var(--ps-surface)] text-[var(--ps-accent)]">
+                            {item.relevance}
+                          </span>
+                        </div>
+                        <p className="text-[12px] leading-[1.5] text-[color:var(--ps-ink-secondary)]">
+                          <MathRichText text={item.snippet} inline compact />
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!selectedNodeEvidenceLoading && selectedNodeEvidence.length === 0 && (
+                  <div className="pt-3 border-t border-[var(--ps-border)] space-y-2.5">
+                    {selectedNodeDocs.map((doc) => {
+                      const imageEvidence = buildImageEvidence(doc);
+                      return (
+                        <button
+                          key={doc.id}
+                          onClick={() => {
                             setSelectedNodeDocs([]);
                             setSelectedNodeInsight('');
                             setSelectedNodeEvidence([]);
                             onOpenDocument?.(doc);
-                        }}
-                        className={cn(
-                          "w-full text-left rounded-2xl border px-3 py-2.5 transition-colors",
-                          isDarkMode
-                            ? "bg-[#2C2C2E]/70 border-gray-700 text-gray-200 hover:bg-[#2C2C2E]"
-                            : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50",
-                        )}
-                      >
-                        <div className="text-sm font-medium line-clamp-1">{doc.title}</div>
-                        <span className={cn("text-xs mt-1 block line-clamp-2", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-                          <MathRichText text={summarizeDocument(doc.raw_content)} inline compact />
-                        </span>
-                        {imageEvidence.totalCount > 0 && (
-                          <div className="mt-2 rounded-xl border border-dashed px-2.5 py-2">
-                            <div className={cn("text-[10px] tracking-[0.16em] uppercase mb-1", isDarkMode ? "text-gray-400" : "text-gray-500")}>
-                              图像线索 · {imageEvidence.totalCount} 张
+                          }}
+                          className="w-full p-3.5 rounded-[12px] bg-[var(--ps-bg-subtle)] hover:bg-[var(--ps-accent-soft)] text-left transition-colors space-y-1.5"
+                        >
+                          <div className="text-[13px] font-medium line-clamp-1 text-[var(--ps-ink)]">{doc.title}</div>
+                          <span className="line-clamp-2 text-[12px] text-[color:var(--ps-ink-secondary)]">
+                            <MathRichText text={summarizeDocument(doc.raw_content)} inline compact />
+                          </span>
+                          {imageEvidence.totalCount > 0 && (
+                            <div className="mt-2 rounded-lg border border-dashed border-[var(--ps-border)] px-2.5 py-1.5">
+                              <div className="mb-1 text-[11px] text-[var(--ps-ink-muted)]">
+                                图像线索 · {imageEvidence.totalCount} 张
+                              </div>
+                              <div className="space-y-1">
+                                {imageEvidence.items.map((item) => (
+                                  <a
+                                    key={`${doc.id}-${item.url}`}
+                                    href={item.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(event) => event.stopPropagation()}
+                                    className="block text-[11.5px] leading-5 text-[var(--ps-accent)] hover:underline"
+                                  >
+                                    {item.label}
+                                  </a>
+                                ))}
+                              </div>
                             </div>
-                            <div className="space-y-1.5">
-                              {imageEvidence.items.map((item) => (
-                                <a
-                                  key={`${doc.id}-${item.url}`}
-                                  href={item.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  onClick={(event) => event.stopPropagation()}
-                                  className={cn(
-                                    "block text-[11px] leading-5 underline-offset-2 hover:underline",
-                                    isDarkMode ? "text-[#C4B5FD]" : "text-[#6B46C1]",
-                                  )}
-                                >
-                                  {item.label}
-                                </a>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })()
-                ))}
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="py-10 text-center space-y-2">
+                <h2 className="font-display text-[17px] font-semibold text-[var(--ps-ink)]">
+                  原文证据面板
+                </h2>
+                <p className="text-[13px] leading-[1.6] text-[var(--ps-ink-muted)]">
+                  点击左侧图谱中的任意主题节点，查看关联资料与来源证据锚点；点击叶子文档节点可直接跳转阅读。
+                </p>
               </div>
             )}
-          </div>
+          </aside>
         </div>
-      )}
+      </div>
     </div>
   );
 };
 
 // 5. Exported Wrapper with Provider
-export default function InsightTree({
-  onBack,
-  onOpenDocument,
-}: {
-  onBack?: () => void;
-  onOpenDocument?: (document: DocumentItem) => void;
-}) {
-  const theme = useAppStore((state) => state.theme);
-  const isDarkMode = theme === 'dark';
-  
+export default function InsightTree(props: InsightTreeProps) {
   return (
-    <div className={`w-full h-screen overflow-hidden transition-colors duration-700 ${isDarkMode ? 'bg-[#151518]' : 'bg-[#F9F8F6]'}`}>
-      <ReactFlowProvider>
-        <InsightTreeFlow onBack={onBack} onOpenDocument={onOpenDocument} />
-      </ReactFlowProvider>
-    </div>
+    <ReactFlowProvider>
+      <InsightTreeFlow {...props} />
+    </ReactFlowProvider>
   );
 }

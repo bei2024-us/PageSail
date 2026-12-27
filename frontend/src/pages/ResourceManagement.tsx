@@ -1,3 +1,5 @@
+import { SectionSubNav, RESOURCE_TABS } from '../components/SectionSubNav';
+import { FontPackManagerCard } from '../components/FontPackManagerCard';
 import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
@@ -132,18 +134,16 @@ const formatEmbeddingTaskMessage = (snapshot: LocalEmbeddingTaskSnapshot): strin
 };
 
 export default function ResourceManagement({
-  onNavigate,
   onBack,
+  onNavigate = onBack,
 }: {
-  onNavigate: (view: AppView) => void;
+  onNavigate?: (view: AppView) => void;
   onBack: () => void;
 }) {
-  const { theme, documents, fetchDocuments } = useAppStore(useShallow((state) => ({
-    theme: state.theme,
+  const { documents, fetchDocuments } = useAppStore(useShallow((state) => ({
     documents: state.documents,
     fetchDocuments: state.fetchDocuments,
   })));
-  const isDarkMode = theme === 'dark';
 
   const [vectorChunkCount, setVectorChunkCount] = useState(0);
   const [embeddingModelState, setEmbeddingModelState] = useState<LocalEmbeddingModelState>(() =>
@@ -285,97 +285,86 @@ export default function ResourceManagement({
       initial={{ opacity: 0.85 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.12 }}
-      className={cn(
-        'min-h-screen font-sans transition-colors duration-700',
-        isDarkMode ? 'bg-[#151518] text-[#E0E0E0]' : 'bg-[#F9F8F6] text-[#2C2C2C]',
-      )}
+      className="min-h-screen bg-[var(--ps-bg)] font-sans text-[color:var(--ps-ink)]"
     >
-      <header
-        className={cn(
-          'section-header sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
-          isDarkMode ? 'border-white/5 bg-[#151518]/78' : 'border-black/5 bg-[#F9F8F6]/82',
-        )}
-        >
-          <button
-            onClick={handleBack}
-            className={cn('rounded-full p-2 -ml-2 transition-colors', isDarkMode ? 'hover:bg-white/10' : 'hover:bg-black/5')}
-          >
-          <ArrowLeft className={cn('h-6 w-6', isDarkMode ? 'text-gray-300' : 'text-gray-600')} />
-        </button>
-        <div className="text-center">
-          <div className={cn('text-[11px] font-medium tracking-[0.3em] uppercase', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
-            Resource Center
-          </div>
-          <h1 className={cn('mt-2 text-lg font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>资源管理</h1>
-        </div>
-        <div className="w-10" />
-      </header>
+      <SectionSubNav
+        eyebrow="Resources"
+        title="资源与模型"
+        description="管理本机缓存、MiniLM 端侧语义模型与已移除文档。"
+        tabs={RESOURCE_TABS}
+        activeView="resources"
+        onNavigate={onNavigate}
+        actions={
+          <button type="button" aria-label="返回" onClick={handleBack} className="ps-btn-ghost px-3 py-2 text-sm md:hidden">
+            <ArrowLeft size={16} />返回
+          </button>
+        }
+      />
 
-      <main className="resource-grid mx-auto flex max-w-4xl flex-col gap-6 px-5 pb-16 pt-6">
-        <section
-          className={cn(
-            'rounded-[28px] border px-5 py-5 backdrop-blur-xl',
-            isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-white/85',
-          )}
-        >
-          <div className="flex items-start gap-4">
-            <div
-              className={cn(
-                'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl',
-                isDarkMode ? 'bg-[#2D1B4E]/38 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-              )}
-            >
-              <HardDrive className="h-5 w-5" />
+      <main className="mx-auto flex max-w-[1080px] flex-col gap-5 px-4 pb-16 pt-5 sm:px-6 lg:px-10">
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="资源关键指标">
+          <div className="ps-card p-5 space-y-2">
+            <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
+              <HardDrive className="w-4 h-4 text-[color:var(--ps-accent)]" />
+              本机缓存文档
             </div>
-            <div>
-              <h2 className={cn('text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
-                本地资源总览
-              </h2>
-              <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
-                集中管理当前设备的音频、向量、文章恢复与端侧语义模型状态。具体治理动作分别收口到独立页面。
-              </p>
+            <p className="text-[28px] font-semibold tabular-nums text-[color:var(--ps-ink)]">
+              {documents.length}
+            </p>
+            <p className="text-[12.5px] text-[color:var(--ps-ink-muted)]">
+              离线阅读可用
+            </p>
+          </div>
+          <div className="ps-card p-5 space-y-2">
+            <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
+              <Cpu className="w-4 h-4 text-[color:var(--ps-success)]" />
+              MiniLM 本地向量
             </div>
+            <p className="text-[28px] font-semibold tabular-nums text-[color:var(--ps-ink)]">
+              {vectorChunkCount} 块
+            </p>
+            <p className="text-[12.5px] text-[color:var(--ps-ink-muted)] tabular-nums">
+              {formatBytes(embeddingModelState.cacheBytes)} 模型缓存
+            </p>
+          </div>
+          <div className="ps-card p-5 space-y-2">
+            <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
+              <ArchiveRestore className="w-4 h-4 text-[color:var(--ps-warm)]" />
+              已移除可恢复
+            </div>
+            <p className="text-[28px] font-semibold tabular-nums text-[color:var(--ps-ink)]">
+              {hiddenDocumentRecords.length}
+            </p>
+            <p className="text-[12.5px] text-[color:var(--ps-ink-muted)]">
+              可随时同步回本机
+            </p>
           </div>
         </section>
 
-        <section
-          className={cn(
-            'rounded-[28px] border p-5 backdrop-blur-xl',
-            isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
-          )}
-        >
-          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+        <section className="ps-card min-w-0 p-4 sm:p-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex items-start gap-4">
-              <div
-                className={cn(
-                  'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl',
-                  isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-                )}
-              >
+              <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
                 <Cpu className="h-5 w-5" />
               </div>
               <div>
-                <div className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
-                  Embedding Model
+                <div className="ps-tag bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
+                  MiniLM
                 </div>
-                <h2 className={cn('mt-2 text-xl font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+                <h2 className="mt-1 font-display text-lg font-semibold">
                   端侧语义模型
                 </h2>
-                <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
-                  本地 embedding 模型缓存、运行模式与语义向量回填状态集中展示在此处。
+                <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
+                  下载 MiniLM 并回填语义向量，供本机离线检索使用。
                 </p>
               </div>
             </div>
-            <div className="flex flex-shrink-0 flex-wrap items-center gap-2 md:justify-end">
+            <div className="flex flex-wrap items-center gap-2 md:justify-end">
               <button
                 type="button"
                 onClick={handleDownloadEmbeddingModel}
                 disabled={embeddingModelDownloading || isEmbeddingBackfillLoading}
-                className={cn(
-                  'inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium text-white transition-colors',
-                  (embeddingModelDownloading || isEmbeddingBackfillLoading) ? 'cursor-not-allowed opacity-60' : '',
-                  'bg-[#6B46C1] hover:bg-[#5B3AAE]',
-                )}
+                className="ps-btn-primary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <DownloadCloud className="h-4 w-4" />
                 {embeddingModelDownloading
@@ -388,11 +377,7 @@ export default function ResourceManagement({
                 type="button"
                 onClick={handleBackfillEmbeddingModel}
                 disabled={!canBackfillEmbeddingModel}
-                className={cn(
-                  'inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium transition-colors',
-                  isDarkMode ? 'bg-white/6 text-gray-200 hover:bg-white/10' : 'bg-[#F4F0FF] text-[#6B46C1] hover:bg-[#EBDDFF]',
-                  !canBackfillEmbeddingModel && 'cursor-not-allowed opacity-60',
-                )}
+                className="ps-btn-secondary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <RefreshCw className={cn('h-4 w-4', isEmbeddingBackfillLoading && 'animate-spin')} />
                 {isEmbeddingBackfillLoading
@@ -405,13 +390,9 @@ export default function ResourceManagement({
                 type="button"
                 onClick={() => void handleClearEmbeddingModelCache()}
                 disabled={embeddingModelDownloading || isEmbeddingBackfillLoading}
-                className={cn(
-                  'inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium transition-colors',
-                  isDarkMode ? 'bg-white/6 text-gray-200 hover:bg-white/10' : 'bg-[#F4F0FF] text-[#6B46C1] hover:bg-[#EBDDFF]',
-                  (embeddingModelDownloading || isEmbeddingBackfillLoading) && 'cursor-not-allowed opacity-60',
-                )}
+                className="ps-btn-ghost shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="text-[color:var(--ps-danger)] h-4 w-4" />
                 删除模型
               </button>
             </div>
@@ -431,121 +412,104 @@ export default function ResourceManagement({
             ].map(([label, value]) => (
               <div
                 key={label}
-                className={cn(
-                  'rounded-2xl border px-4 py-3',
-                  isDarkMode ? 'border-white/6 bg-white/[0.02]' : 'border-black/5 bg-[#FAFAFA]',
-                )}
+                className="ps-card-subtle px-4 py-3"
               >
-                <p className={cn('text-[11px] uppercase tracking-[0.2em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+                <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                   {label}
                 </p>
-                <p className={cn('mt-2 break-words text-sm font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-800')}>
+                <p className="font-mono-data tabular-nums mt-2 break-words text-sm font-semibold">
                   {value}
                 </p>
               </div>
             ))}
           </div>
 
-          <div className={cn('mt-4 rounded-2xl border px-4 py-3 text-sm leading-6', isDarkMode ? 'border-white/6 bg-white/[0.02] text-gray-400' : 'border-black/5 bg-[#FAFAFA] text-gray-600')}>
+          <div className="mt-4 ps-card-subtle px-4 py-3 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
             模型版本 {embeddingModelState.profile.embeddingVersion} · 待回填 {embeddingBackfillPendingCount} 个
             {embeddingModelState.errorMessage ? (
-              <p className={cn('mt-2 break-words', isDarkMode ? 'text-[#FCA5A5]' : 'text-[#B42318]')}>
+              <p className="mt-2 break-words text-[color:var(--ps-danger)]">
                 {embeddingModelState.errorMessage}
               </p>
             ) : null}
             {displayedEmbeddingActionMessage ? (
-              <p className={cn('mt-2 break-words', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>
+              <p className="mt-2 break-words text-[color:var(--ps-ink-secondary)]">
                 {displayedEmbeddingActionMessage}
               </p>
             ) : null}
           </div>
         </section>
 
+        <FontPackManagerCard compact />
+
         <section className="grid gap-4 md:grid-cols-2">
           <button
             onClick={() => onNavigate('audio-resources')}
-            className={cn(
-              'rounded-[28px] border p-5 text-left backdrop-blur-xl transition-colors',
-              isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82 hover:bg-[#232326]' : 'border-black/5 bg-white/88 hover:bg-[#FAF6FF]',
-            )}
+            className="ps-card min-w-0 p-4 sm:p-6 text-left transition-colors hover:shadow-sm"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <div className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+                <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                   Audio Control
                 </div>
-                <h2 className={cn('mt-2 text-xl font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+                <h2 className="mt-1 font-display text-lg font-semibold">
                   音频资源管理
                 </h2>
-                <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+                <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
                   进入独立页面，管理已下载音频、删除单条缓存或清空全部缓存。
                 </p>
               </div>
-              <ChevronRight className={cn('mt-1 h-5 w-5 flex-shrink-0', isDarkMode ? 'text-gray-400' : 'text-gray-500')} />
+              <ChevronRight className="mt-1 h-5 w-5 flex-shrink-0 text-[color:var(--ps-ink-muted)]" />
             </div>
           </button>
 
           <button
             onClick={() => onNavigate('restore')}
-            className={cn(
-              'rounded-[28px] border p-5 text-left backdrop-blur-xl transition-colors',
-              isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82 hover:bg-[#232326]' : 'border-black/5 bg-white/88 hover:bg-[#FAF6FF]',
-            )}
+            className="ps-card min-w-0 p-4 sm:p-6 text-left transition-colors hover:shadow-sm"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <div className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+                <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                   Vector Control
                 </div>
-                <h2 className={cn('mt-2 text-xl font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+                <h2 className="mt-1 font-display text-lg font-semibold">
                   向量缓存治理
                 </h2>
-                <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+                <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
                   进入独立页面，处理向量同步、清理、恢复与细粒度治理。
                 </p>
               </div>
-              <ChevronRight className={cn('mt-1 h-5 w-5 flex-shrink-0', isDarkMode ? 'text-gray-400' : 'text-gray-500')} />
+              <ChevronRight className="mt-1 h-5 w-5 flex-shrink-0 text-[color:var(--ps-ink-muted)]" />
             </div>
           </button>
         </section>
 
-        <section
-          className={cn(
-            'rounded-[28px] border p-5 backdrop-blur-xl',
-            isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
-          )}
-        >
-          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+        <section className="ps-card min-w-0 p-4 sm:p-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div>
-              <div className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+              <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                 Local Shelf
               </div>
-              <h2 className={cn('mt-2 text-xl font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+              <h2 className="mt-1 font-display text-lg font-semibold">
                 本机已移除文章
               </h2>
-              <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+              <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
                 这些文章只在当前设备隐藏，云端原文与云端播客仍保留。恢复需要联网同步该文章向量；音频不会自动恢复，播放时按需重新下载。
               </p>
             </div>
-            <div
-              className={cn(
-                'flex h-11 w-11 items-center justify-center rounded-2xl',
-                isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-              )}
-            >
+            <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
               <ArchiveRestore className="h-5 w-5" />
             </div>
           </div>
 
           {hiddenActionMessage ? (
-            <div className={cn('mt-4 rounded-2xl border px-4 py-3 text-sm leading-6', isDarkMode ? 'border-white/8 bg-white/[0.03] text-gray-300' : 'border-black/5 bg-[#FAFAFC] text-gray-600')}>
+            <div className="mt-4 ps-card-subtle px-4 py-3 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
               {hiddenActionMessage}
             </div>
           ) : null}
 
           <div className="mt-4 space-y-3">
             {hiddenDocumentRecords.length === 0 ? (
-              <div className={cn('rounded-2xl border border-dashed px-4 py-4 text-sm leading-6', isDarkMode ? 'border-white/10 text-gray-500' : 'border-black/8 text-gray-400')}>
+              <div className="ps-card-subtle border border-dashed border-[var(--ps-border-strong)] px-4 py-4 text-sm leading-6 text-[color:var(--ps-ink-muted)]">
                 当前没有从本机移除的文章。
               </div>
             ) : (
@@ -554,16 +518,13 @@ export default function ResourceManagement({
                 return (
                   <div
                     key={record.docId}
-                    className={cn(
-                      'flex flex-col gap-3 rounded-2xl border p-4 md:flex-row md:items-center md:justify-between',
-                      isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-[#FAFAFC]',
-                    )}
+                    className="flex flex-col gap-3 ps-card-subtle p-4 md:flex-row md:items-center md:justify-between"
                   >
                     <div className="min-w-0">
-                      <div className={cn('truncate text-base font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+                      <div className="truncate text-base font-medium">
                         {resolveHiddenDocumentTitle(record.docId)}
                       </div>
-                      <div className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+                      <div className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
                         移除于 {formatDateTime(record.hiddenAt)} · {record.docId}
                       </div>
                     </div>
@@ -571,10 +532,7 @@ export default function ResourceManagement({
                       type="button"
                       onClick={() => void handleRestoreHiddenDocument(record)}
                       disabled={isRestoring}
-                      className={cn(
-                        'inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-                        isDarkMode ? 'bg-[#2D1B4E]/40 text-[#EADFFF] hover:bg-[#2D1B4E]/55' : 'bg-[#F4EEFF] text-[#6B46C1] hover:bg-[#EBDDFF]',
-                      )}
+                      className="ps-btn-secondary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <ArchiveRestore className="h-4 w-4" />
                       {isRestoring ? '同步中...' : '恢复并同步向量'}

@@ -29,6 +29,7 @@ from app.schemas.document import (
 )
 from app.schemas.study_guide import DocumentPurpose
 from app.services.parser_provider import ParsedBlockAnchor
+from app.services.pdf_text_repair_service import repair_pdf_replacement_chars
 
 
 @dataclass(frozen=True)
@@ -951,6 +952,8 @@ def run_document_parse_task(
             mineru_parse_fn=deps.parse_local_document, keep_zip=True,
         )
         normalized_markdown = deps.normalize_mineru_markdown(parsed.markdown_text)
+        if document_type == "pdf" and "\ufffd" in normalized_markdown:
+            normalized_markdown = repair_pdf_replacement_chars(normalized_markdown, path)
         block_anchors = parsed.block_anchors
         blocks_meta = [anchor.to_dict() for anchor in block_anchors]
         provider_ids = {"provider": parsed.provider, "provider_task_id": parsed.provider_task_id,

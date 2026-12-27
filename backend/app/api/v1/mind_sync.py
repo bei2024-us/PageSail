@@ -355,13 +355,48 @@ def _extract_terms(text: str) -> list[str]:
     return terms
 
 
-def _pick_summary_sentence(raw_content: str) -> str:
-    if not raw_content:
-        return "该文以问题拆解为主，值得后续复盘。"
+def _strip_inline_markdown(text: str) -> str:
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(\*\*|__)(.*?)\1", r"\2", text)
+    text = re.sub(r"(\*|_)(.*?)\1", r"\2", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    return text
 
-    normalized = re.sub(r"\s+", " ", raw_content).strip()
+
+def _normalize_comparable(text: str) -> str:
+    return re.sub(r"[\s，。！？；：、“”‘’（）《》【】,.!?;:()\[\]\-—…·`*_~#>|]", "", text).lower()
+
+
+def _pick_summary_sentence(raw_content: str, title: str = "") -> str:
+    fallback = "该文以问题拆解为主，值得后续复盘。"
+    if not raw_content:
+        return fallback
+
+    comparable_title = _normalize_comparable(title)
+    heading_candidates: list[str] = []
+    body_candidates: list[str] = []
+    for raw_line in raw_content.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        is_heading = bool(re.match(r"^#{1,6}\s+", line))
+        cleaned = re.sub(r"^#{1,6}\s+", "", line)
+        cleaned = re.sub(r"^>\s*", "", cleaned)
+        cleaned = re.sub(r"^[-*+]\s+", "", cleaned)
+        cleaned = re.sub(r"^\d+\.\s+", "", cleaned)
+        cleaned = re.sub(r"\s+", " ", _strip_inline_markdown(cleaned)).strip()
+        if not cleaned:
+            continue
+        if is_heading:
+            if not comparable_title or _normalize_comparable(cleaned) != comparable_title:
+                heading_candidates.append(cleaned)
+        else:
+            body_candidates.append(cleaned)
+
+    normalized = " ".join(body_candidates) or " ".join(heading_candidates)
     if not normalized:
-        return "该文以问题拆解为主，值得后续复盘。"
+        return fallback
 
     parts = [segment.strip() for segment in re.split(r"[。！？.!?]", normalized) if segment.strip()]
     sentence = parts[0] if parts else normalized
@@ -420,7 +455,7 @@ def _build_theme_and_script(docs: list[dict], force_regenerate: bool) -> tuple[s
     top_titles = [_safe_script_title(item.get("title", "未命名文章")) for item in docs[:3]]
     title_line = "；".join(top_titles)
     highlight_line = "；".join(
-        f"{_safe_script_title(item.get('title', '未命名文章'))}：{_pick_summary_sentence(item.get('raw_content', ''))}"
+        f"{_safe_script_title(item.get('title', '未命名文章'))}：{_pick_summary_sentence(item.get('raw_content', ''), item.get('title', ''))}"
         for item in docs[:2]
     )
 
