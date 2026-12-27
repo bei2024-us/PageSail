@@ -58,6 +58,8 @@ import { describeNativeShareError } from '../lib/shareFile';
 import {
   buildStandaloneExcerptInput,
   buildTempViewLookupOptions,
+  createWebTempReadingSession,
+  deleteReadLaterEntry,
   exportSessionToFile,
   formatByteSize,
   isImageMime,
@@ -538,9 +540,25 @@ export default function TempReadingWorkbench({
     try {
       const file = await exportSessionToFile(session);
       await enqueuePendingFileUpload(file);
+      let removedFromInbox = false;
+      if (session.openMode === 'read_later' && session.nativeId) {
+        try {
+          await deleteReadLaterEntry(session.nativeId, session.webFile ? 'web' : 'native');
+          removedFromInbox = true;
+        } catch (cleanupErr) {
+          console.warn('[TempReadingWorkbench] Failed to remove promoted read-later entry', cleanupErr);
+        }
+      }
       useAppStore.getState().refreshPendingUploadCount();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('pagesail:flush-pending-uploads'));
+      }
       setConfirmPromote(false);
-      setNotice('已加入书架上传队列，联网后将上传云端解析并加入书架。');
+      setNotice(
+        removedFromInbox
+          ? '已转入书架上传队列，并已从本机收件箱移除。'
+          : '已加入书架上传队列，联网后将上传云端解析并加入书架。',
+      );
     } catch (e) {
       setNotice(describeNativeShareError(e));
     } finally {

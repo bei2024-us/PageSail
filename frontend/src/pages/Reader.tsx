@@ -2024,6 +2024,9 @@ export default function Reader({
           const isOnline = !(typeof navigator !== 'undefined' && navigator.onLine === false);
           const openMode: OpenMode = effectiveOpenModeRef.current;
           const readingMode: ReadingMode = effectiveReadingModeRef.current;
+          if (readingMode !== 'sky') {
+            return;
+          }
           const skyCacheKey =
             readingMode === 'sky'
               ? buildSkyModeCacheKey({
@@ -2409,7 +2412,11 @@ export default function Reader({
       window.clearTimeout(reset.timerToClear);
     }
     if (effectiveReadingMode === 'immersive') {
+      setRagHits([]);
+      setRagTrace(null);
+      setRagError(null);
       setRagLoading(false);
+      closeInsight();
     }
   }, [effectiveReadingMode, effectiveOpenMode]);
 
@@ -2529,7 +2536,7 @@ export default function Reader({
 
   const renderParagraphWithRagWave = (markdownText: string, plainText: string, paragraphId: string) => {
     const isActive = activeParagraphId === paragraphId;
-    if (!isActive || ragLoading || !!ragError || ragHits.length === 0) {
+    if (effectiveReadingMode !== 'sky' || !isActive || ragLoading || !!ragError || ragHits.length === 0) {
       return renderInlineMarkdown(markdownText, `${paragraphId}-plain`);
     }
 
@@ -2704,13 +2711,23 @@ export default function Reader({
           thead: ({ children }) => <thead className={isDarkMode ? "bg-white/6" : "bg-black/[0.04]"}>{children}</thead>,
           tbody: ({ children }) => <tbody>{children}</tbody>,
           tr: ({ children }) => <tr className={isDarkMode ? "border-b border-white/6" : "border-b border-black/6"}>{children}</tr>,
-          th: ({ children }) => (
-            <th className={cn("min-w-[4.5rem] whitespace-nowrap px-3 py-2 text-left font-medium", isDarkMode ? "text-gray-100" : "text-gray-900")}>
+          th: ({ children, colSpan, rowSpan, align }) => (
+            <th
+              colSpan={colSpan}
+              rowSpan={rowSpan}
+              align={align}
+              className={cn("min-w-[4.5rem] whitespace-nowrap border px-3 py-2 text-left font-medium", isDarkMode ? "border-white/10 text-gray-100" : "border-black/10 text-gray-900")}
+            >
               {children}
             </th>
           ),
-          td: ({ children }) => (
-            <td className={cn("min-w-[5.5rem] max-w-[16rem] break-words px-3 py-2 align-top", isDarkMode ? "text-gray-300" : "text-gray-700")}>
+          td: ({ children, colSpan, rowSpan, align }) => (
+            <td
+              colSpan={colSpan}
+              rowSpan={rowSpan}
+              align={align}
+              className={cn("min-w-[5.5rem] max-w-[16rem] break-words border px-3 py-2 align-top", isDarkMode ? "border-white/10 text-gray-300" : "border-black/10 text-gray-700")}
+            >
               {children}
             </td>
           ),
@@ -3796,7 +3813,7 @@ export default function Reader({
                   >
           {renderedReadingBlocks.map((block, blockIndex) => {
             const isWormholeHit = wormholeParagraphId === block.id;
-            const shouldShowRagVisibility = activeParagraphId === block.id;
+            const shouldShowRagVisibility = effectiveReadingMode === 'sky' && activeParagraphId === block.id;
             return (
               <Fragment key={block.id}>
               <ReaderBlockView

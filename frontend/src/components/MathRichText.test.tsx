@@ -58,3 +58,16 @@ test('MathRichText renders standalone single-line $$...$$ as katex-display', () 
   const html = render('$$\\mathbf{M} = \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$$');
   assert.match(html, /class="katex-display"/);
 });
+
+test('MathRichText safely renders raw HTML sup/table with colSpan/rowSpan and strips script', () => {
+  const html = render([
+    'Author<sup>1</sup><script>alert(1)</script>',
+    '',
+    '<table><tr><td rowspan="2">A</td><td colspan="2">B</td></tr><tr><td>C</td><td>D</td></tr></table>',
+  ].join('\n'));
+  assert.match(html, /<sup>1<\/sup>/);
+  assert.match(html, /<td[^>]*rowSpan="2"[^>]*>A<\/td>/i);
+  assert.match(html, /<td[^>]*colSpan="2"[^>]*>B<\/td>/i);
+  assert.doesNotMatch(html, /<script/i);
+  assert.doesNotMatch(html, /alert\(1\)/);
+});

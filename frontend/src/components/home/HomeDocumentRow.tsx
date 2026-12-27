@@ -46,8 +46,9 @@ export function HomeDocumentRow({
       ? Math.max(4, Math.min(100, Math.round(((progress.paragraphIndex + 1) / progress.totalParagraphs) * 100)))
       : null;
 
+  const isWebLink = Boolean(doc.source_url && /^https?:\/\//i.test(doc.source_url));
   const Icon =
-    doc.document_type === 'voice_note' ? Mic : doc.source_url ? Link2 : FileText;
+    doc.document_type === 'voice_note' ? Mic : isWebLink ? Link2 : FileText;
 
   return (
     <div

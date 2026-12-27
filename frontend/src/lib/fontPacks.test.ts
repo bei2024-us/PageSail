@@ -3,13 +3,16 @@ import test from 'node:test';
 import {
   ACTIVE_FONT_STORAGE_KEY,
   BUILTIN_AND_CATALOG_FONT_PACKS,
+  LATIN_FONT_STORAGE_KEY,
   LOCAL_FONTS_STORAGE_KEY,
   applyFontPackToDocument,
   buildFontCssValue,
   formatFontBytes,
   getAllFontPackDefinitions,
   loadActiveFontPackId,
+  loadActiveLatinFontId,
   saveActiveFontPackId,
+  saveActiveLatinFontId,
   saveLocalFontPacks,
 } from './fontPacks';
 
@@ -105,4 +108,33 @@ test('formatFontBytes formats KB and MB cleanly', () => {
   assert.equal(formatFontBytes(null), '—');
   assert.equal(formatFontBytes(512 * 1024), '512 KB');
   assert.equal(formatFontBytes(1.5 * 1024 * 1024), '1.5 MB');
+});
+
+test('latin font pairing defaults to times and overrides css variable cleanly', () => {
+  const storage = createMemoryStorage();
+  assert.equal(loadActiveLatinFontId(storage), 'times');
+  saveActiveLatinFontId('georgia', storage);
+  assert.equal(loadActiveLatinFontId(storage), 'georgia');
+  assert.equal(storage.raw.get(LATIN_FONT_STORAGE_KEY), 'georgia');
+
+  const props = new Map<string, string>();
+  const mockRoot = {
+    dataset: {} as DOMStringMap,
+    style: {
+      setProperty: (k: string, v: string) => {
+        props.set(k, v);
+      },
+      removeProperty: (k: string) => {
+        props.delete(k);
+      },
+    },
+  } as unknown as HTMLElement;
+
+  applyFontPackToDocument(BUILTIN_AND_CATALOG_FONT_PACKS[0], mockRoot, 'georgia');
+  assert.match(props.get('--ps-font-latin-override') || '', /Georgia/);
+  assert.equal(mockRoot.dataset.latinFont, 'georgia');
+
+  applyFontPackToDocument(BUILTIN_AND_CATALOG_FONT_PACKS[0], mockRoot, 'times');
+  assert.equal(props.has('--ps-font-latin-override'), false);
+  assert.equal(mockRoot.dataset.latinFont, 'times');
 });

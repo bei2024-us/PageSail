@@ -22,9 +22,41 @@ export type FontPackStatus = FontPackDefinition & {
 
 export const FONT_CACHE_NAME = 'pagesail-font-packs-v1';
 export const ACTIVE_FONT_STORAGE_KEY = 'pagesail.font-pack.active.v1';
+export const LATIN_FONT_STORAGE_KEY = 'pagesail.font-latin.active.v1';
 export const LOCAL_FONTS_STORAGE_KEY = 'pagesail.font-pack.local.v1';
 export const MAX_LOCAL_FONT_BYTES = 25 * 1024 * 1024;
 
+export type LatinFontId = 'times' | 'georgia' | 'inter';
+
+export type LatinFontOption = {
+  id: LatinFontId;
+  label: string;
+  sample: string;
+  cssStack: string;
+};
+
+export const LATIN_FONT_OPTIONS: readonly LatinFontOption[] = [
+  {
+    id: 'times',
+    label: 'Times New Roman / Tinos',
+    sample: 'Trace2Skill',
+    cssStack: '"Times New Roman", "Tinos", Georgia',
+  },
+  {
+    id: 'georgia',
+    label: 'Georgia',
+    sample: 'Trace2Skill',
+    cssStack: 'Georgia, "Tinos", serif',
+  },
+  {
+    id: 'inter',
+    label: 'Inter（现代无衬线）',
+    sample: 'Trace2Skill',
+    cssStack: '"Inter", ui-sans-serif, system-ui',
+  },
+];
+
+const DEFAULT_LATIN_STACK = LATIN_FONT_OPTIONS[0].cssStack;
 const DEFAULT_SERIF_FALLBACK = '"Noto Serif SC", "Songti SC", "STSong", Georgia, serif';
 const DEFAULT_SANS_FALLBACK = '"Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif';
 
@@ -180,18 +212,72 @@ export function saveActiveFontPackId(
   }
 }
 
-export function buildFontCssValue(pack: FontPackDefinition): string {
-  if (pack.source === 'builtin') {
-    return pack.fallbackStack;
+export function loadActiveLatinFontId(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null,
+): LatinFontId {
+  const s = getStorage(storage);
+  if (!s) return 'times';
+  try {
+    const val = s.getItem(LATIN_FONT_STORAGE_KEY)?.trim();
+    if (val === 'times' || val === 'georgia' || val === 'inter') {
+      return val;
+    }
+  } catch {
+    // ignore
   }
-  return `"${pack.familyName}", ${pack.fallbackStack}`;
+  return 'times';
+}
+
+export function saveActiveLatinFontId(
+  id: LatinFontId,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null,
+): void {
+  const s = getStorage(storage);
+  if (!s) return;
+  try {
+    s.setItem(LATIN_FONT_STORAGE_KEY, id);
+  } catch {
+    // ignore
+  }
+}
+
+export function resolveLatinFontStack(id: LatinFontId): string {
+  return LATIN_FONT_OPTIONS.find((opt) => opt.id === id)?.cssStack ?? DEFAULT_LATIN_STACK;
+}
+
+export function applyLatinFontToDocument(
+  id: LatinFontId,
+  root: HTMLElement | null = typeof document !== 'undefined' ? document.documentElement : null,
+): void {
+  if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
+  if (id === 'times') {
+    root.style.removeProperty('--ps-font-latin-override');
+  } else {
+    root.style.setProperty('--ps-font-latin-override', resolveLatinFontStack(id));
+  }
+  if (root.dataset) {
+    root.dataset.latinFont = id;
+  }
+}
+
+export function buildFontCssValue(
+  pack: FontPackDefinition,
+  latinFontId: LatinFontId = loadActiveLatinFontId(),
+): string {
+  const latin = resolveLatinFontStack(latinFontId);
+  if (pack.source === 'builtin') {
+    return `${latin}, ${pack.fallbackStack}`;
+  }
+  return `${latin}, "${pack.familyName}", ${pack.fallbackStack}`;
 }
 
 export function applyFontPackToDocument(
   pack: FontPackDefinition | null | undefined,
   root: HTMLElement | null = typeof document !== 'undefined' ? document.documentElement : null,
+  latinFontId: LatinFontId = loadActiveLatinFontId(),
 ): void {
   if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
+  applyLatinFontToDocument(latinFontId, root);
   if (!pack || pack.id === 'builtin-default' || pack.source === 'builtin') {
     root.style.removeProperty('--ps-font-reading');
     root.style.removeProperty('--ps-font-display-override');
@@ -200,7 +286,7 @@ export function applyFontPackToDocument(
     }
     return;
   }
-  const value = buildFontCssValue(pack);
+  const value = buildFontCssValue(pack, latinFontId);
   root.style.setProperty('--ps-font-reading', value);
   if (pack.applyToDisplay) {
     root.style.setProperty('--ps-font-display-override', value);
@@ -404,11 +490,23 @@ export async function selectFontPack(packId: string): Promise<FontPackDefinition
   return loaded;
 }
 
+export function selectLatinFont(
+  id: LatinFontId,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null,
+): void {
+  saveActiveLatinFontId(id, storage);
+  const activeId = loadActiveFontPackId(storage);
+  const pack = getAllFontPackDefinitions(storage).find((p) => p.id === activeId) ?? BUILTIN_AND_CATALOG_FONT_PACKS[0];
+  applyFontPackToDocument(pack, undefined, id);
+}
+
 export async function hydrateActiveFontPackOnStartup(): Promise<void> {
+  const latinId = loadActiveLatinFontId();
+  applyLatinFontToDocument(latinId);
   const activeId = loadActiveFontPackId();
   if (activeId === 'builtin-default') return;
   const loaded = await ensureFontPackLoaded(activeId).catch(() => null);
   if (!loaded) {
-    applyFontPackToDocument(BUILTIN_AND_CATALOG_FONT_PACKS[0]);
+    applyFontPackToDocument(BUILTIN_AND_CATALOG_FONT_PACKS[0], undefined, latinId);
   }
 }

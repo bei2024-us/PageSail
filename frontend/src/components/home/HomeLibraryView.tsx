@@ -37,13 +37,18 @@ interface HomeLibraryViewProps {
   docs: DocumentItem[];
   onOpen: (id: string) => void;
   onManage: (doc: DocumentItem, anchor: DOMRect) => void;
+  onBatchDelete: (
+    docs: DocumentItem[],
+    mode: 'cloud' | 'local',
+    onProgress?: (done: number, total: number) => void,
+  ) => Promise<{ succeededIds: string[]; failed: number }>;
   onCreate: () => void;
   onSearch: (history: boolean, folderId?: string) => void;
   onNavigate: (view: AppView) => void;
   onSelectCategory: (cat: string) => void;
 }
 
-type FolderDialogMode = '新建文件夹' | '重命名' | '删除文件夹' | '移至文件夹' | '整理文件夹' | null;
+type FolderDialogMode = '新建文件夹' | '重命名' | '删除文件夹' | '移至文件夹' | '整理文件夹' | '批量删除' | null;
 
 const EMPTY_FILING: Filing = { folders: [], locations: {} };
 const lab = import.meta.env.VITE_READER_LAB === 'true';
@@ -74,6 +79,7 @@ export function HomeLibraryView({
   docs,
   onOpen,
   onManage,
+  onBatchDelete,
   onCreate,
   onSearch,
   onNavigate,
@@ -89,6 +95,8 @@ export function HomeLibraryView({
   const [selected, setSelected] = useState<string[] | null>(null);
   const [limit, setLimit] = useState(40);
   const [toast, setToast] = useState('');
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const returnToMoveRef = useRef(false);
 
   useEffect(() => {
@@ -337,15 +345,26 @@ export function HomeLibraryView({
                 已选 {selected.length} 项
               </span>
             </div>
-            <button
-              type="button"
-              disabled={selected.length === 0}
-              onClick={() => openDialog('移至文件夹')}
-              className="ps-btn-primary h-7.5 px-3 text-[12px]"
-            >
-              <FolderInput className="w-3.5 h-3.5" />
-              <span>移动至文件夹</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={selected.length === 0}
+                onClick={() => openDialog('移至文件夹')}
+                className="ps-btn-primary h-7.5 px-3 text-[12px]"
+              >
+                <FolderInput className="w-3.5 h-3.5" />
+                <span>移动至文件夹</span>
+              </button>
+              <button
+                type="button"
+                disabled={selected.length === 0}
+                onClick={() => openDialog('批量删除')}
+                className="ps-btn-secondary h-7.5 px-3 text-[12px] text-[var(--ps-danger)] border-[var(--ps-danger)]/35 hover:bg-[var(--ps-danger-soft)] hover:border-[var(--ps-danger)]"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>批量删除</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -383,8 +402,9 @@ export function HomeLibraryView({
               {displayedList.slice(0, limit).map((doc) => {
                 const title = formatReadableDocumentTitle(doc.title, doc.source_url);
                 const category = resolveDocumentCategory(doc);
+                const isWebLink = Boolean(doc.source_url && /^https?:\/\//i.test(doc.source_url));
                 const Icon =
-                  doc.document_type === 'voice_note' ? Mic : doc.source_url ? Link2 : FileText;
+                  doc.document_type === 'voice_note' ? Mic : isWebLink ? Link2 : FileText;
                 const progress = progressByDoc.get(doc.id);
                 const percent =
                   progress && progress.totalParagraphs > 0
@@ -513,6 +533,95 @@ export function HomeLibraryView({
                 </button>
               </div>
             )}
+
+            {dialogMode === '批量删除' && (() => {
+              const targetIds = new Set(selected || []);
+              const targetDocs = docs.filter((d) => targetIds.has(d.id));
+              const previewTitles = targetDocs.slice(0, 3).map((d) => formatReadableDocumentTitle(d.title, d.source_url));
+              const runBatch = async (mode: 'cloud' | 'local') => {
+                if (batchDeleting || targetDocs.length === 0) return;
+                setError('');
+                setBatchDeleting(true);
+                setBatchProgress({ done: 0, total: targetDocs.length });
+                try {
+                  const res = await onBatchDelete(targetDocs, mode, (done, total) => {
+                    setBatchProgress({ done, total });
+                  });
+                  if (res.succeededIds.length > 0 && !damaged) {
+                    const nextLocations = { ...filing.locations };
+                    for (const id of res.succeededIds) {
+                      delete nextLocations[id];
+                    }
+                    try {
+                      window.localStorage.setItem(storageKey, JSON.stringify({ ...filing, locations: nextLocations }));
+                      refresh((n) => n + 1);
+                    } catch {
+                      // non-fatal folder map cleanup
+                    }
+                  }
+                  const label = mode === 'cloud' ? '彻底删除' : '从本机移除';
+                  if (res.failed > 0) {
+                    setToast(`已${label} ${res.succeededIds.length} 份，${res.failed} 份失败`);
+                  } else {
+                    setToast(`已${label} ${res.succeededIds.length} 份资料`);
+                  }
+                  setDialogMode(null);
+                  setSelected(null);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : '批量删除失败');
+                } finally {
+                  setBatchDeleting(false);
+                  setBatchProgress(null);
+                }
+              };
+              return (
+                <div className="space-y-4">
+                  <div className="space-y-2 text-[13px] leading-relaxed text-[var(--ps-ink-secondary)]">
+                    <p>即将处理选中的 <strong className="text-[var(--ps-ink)] tabular-nums">{targetDocs.length}</strong> 份资料：</p>
+                    <ul className="space-y-1 rounded-[10px] bg-[var(--ps-bg-subtle)] px-3 py-2 text-[12.5px] text-[var(--ps-ink)]">
+                      {previewTitles.map((t, i) => (
+                        <li key={i} className="truncate">· {t}</li>
+                      ))}
+                      {targetDocs.length > 3 && (
+                        <li className="text-[var(--ps-ink-muted)]">等共 {targetDocs.length} 份</li>
+                      )}
+                    </ul>
+                    {batchProgress && (
+                      <p className="text-[12.5px] font-medium text-[var(--ps-accent)] tabular-nums">
+                        正在处理 {batchProgress.done} / {batchProgress.total}…
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid gap-2">
+                    <button
+                      type="button"
+                      disabled={batchDeleting || targetDocs.length === 0}
+                      onClick={() => void runBatch('cloud')}
+                      className="ps-btn-primary h-9 px-3.5 text-[13px] bg-[var(--ps-danger)] hover:bg-[var(--ps-danger)]/90 text-white"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>彻底删除所选 {targetDocs.length} 份（云端 + 本机）</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchDeleting || targetDocs.length === 0}
+                      onClick={() => void runBatch('local')}
+                      className="ps-btn-secondary h-9 px-3.5 text-[13px]"
+                    >
+                      <span>仅从本机移除（保留云端，可恢复）</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchDeleting}
+                      onClick={() => setDialogMode(null)}
+                      className="ps-btn-ghost h-8.5 px-3.5 text-[12.5px]"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {dialogMode === '删除文件夹' && (
               <div className="space-y-4">

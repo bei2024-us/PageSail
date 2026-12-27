@@ -4,6 +4,7 @@ import { useAppStore, type AudioKind } from '../store/useAppStore';
 
 export type AppView =
   | 'home'
+  | 'inbox'
   | 'reader'
   | 'player'
   | 'archive'
@@ -67,6 +68,7 @@ export const getBackTarget = (
   }
 
   if (
+    currentView === 'inbox' ||
     currentView === 'reader' ||
     currentView === 'archive' ||
     currentView === 'tree' ||

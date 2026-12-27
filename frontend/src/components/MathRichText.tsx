@@ -1,10 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, type ComponentProps } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import { cn } from '../lib/utils';
 import { normalizeMathText } from '../lib/mathText';
+import { readerSanitizeSchema } from '../lib/readerSanitizeSchema';
 import { sanitizeExternalHref } from '../lib/safeUrl';
 
 export type MathRichTextProps = {
@@ -17,7 +20,12 @@ export type MathRichTextProps = {
 
 const BLOCK_REMARK_PLUGINS = [remarkGfm, remarkMath];
 const INLINE_REMARK_PLUGINS = [remarkGfm, remarkMath];
-const REHYPE_PLUGINS: [typeof rehypeKatex, { strict: boolean; throwOnError: boolean }][] = [
+const BLOCK_REHYPE_PLUGINS: ComponentProps<typeof ReactMarkdown>['rehypePlugins'] = [
+  rehypeRaw,
+  [rehypeSanitize, readerSanitizeSchema],
+  [rehypeKatex, { strict: false, throwOnError: false }],
+];
+const INLINE_REHYPE_PLUGINS: [typeof rehypeKatex, { strict: boolean; throwOnError: boolean }][] = [
   [rehypeKatex, { strict: false, throwOnError: false }],
 ];
 
@@ -64,7 +72,7 @@ export const MathRichText: React.FC<MathRichTextProps> = ({
       <span className={cn(compact && '[&_.katex]:text-[0.95em]', className)}>
         <ReactMarkdown
           remarkPlugins={INLINE_REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
+          rehypePlugins={INLINE_REHYPE_PLUGINS}
           components={components?.img ? { ...INLINE_COMPONENTS, img: components.img } : INLINE_COMPONENTS}
         >
           {normalized}
@@ -84,7 +92,7 @@ export const MathRichText: React.FC<MathRichTextProps> = ({
     >
       <ReactMarkdown
         remarkPlugins={BLOCK_REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
+        rehypePlugins={BLOCK_REHYPE_PLUGINS}
         components={{
           ...components,
           a: ({ href, children }) => {

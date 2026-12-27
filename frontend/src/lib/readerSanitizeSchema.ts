@@ -1,6 +1,6 @@
 import { defaultSchema } from 'rehype-sanitize';
 
-const semanticClass = /^(?:math|math-display|math-inline|footnotes|data-footnote-backref|sr-only|contains-task-list|task-list-item)$/;
+const semanticClass = /^(?:math|math-display|math-inline|footnotes|data-footnote-backref|sr-only|contains-task-list|task-list-item|mineru-algorithm)$/;
 const codeClass = /^(?:language-.+|math-display|math-inline)$/;
 
 export const readerSanitizeSchema = {

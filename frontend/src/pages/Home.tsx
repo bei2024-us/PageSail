@@ -1136,6 +1136,66 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     }
   };
 
+  const handleBatchDeleteDocuments = async (
+    targetDocs: DocumentItem[],
+    mode: 'cloud' | 'local',
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ succeededIds: string[]; failed: number }> => {
+    const succeededIds: string[] = [];
+    let failed = 0;
+    const total = targetDocs.length;
+    setIsDocumentActionLoading(true);
+    try {
+      for (let i = 0; i < total; i += 1) {
+        const doc = targetDocs[i];
+        try {
+          if (mode === 'local') {
+            await removeDocumentFromThisDevice(doc, {
+              hideDocumentLocally,
+              readHiddenDocumentIds,
+              setHiddenDocumentIds,
+              clearLocalDocumentResources,
+            });
+            succeededIds.push(doc.id);
+          } else {
+            const result = await deleteDocumentFromCloud(doc, {
+              deleteRemoteDocument: deleteDocument,
+              restoreDocumentLocally,
+              readHiddenDocumentIds,
+              setHiddenDocumentIds,
+              clearLocalDocumentResources: async (deletedDocument) => {
+                await clearLocalDocumentResources(deletedDocument);
+                removeReadingProgress(deletedDocument.id);
+                removeReaderAnnotationsByDoc(deletedDocument.id);
+                clearPendingVectorSyncForDocs([deletedDocument.id]);
+              },
+              fetchDocumentsSilently: async () => {},
+              enterAutoNetworkBackoff,
+            });
+            if (result.errorMessage) {
+              failed += 1;
+            } else {
+              succeededIds.push(doc.id);
+            }
+          }
+        } catch {
+          failed += 1;
+        }
+        onProgress?.(i + 1, total);
+      }
+      if (mode === 'cloud' && succeededIds.length > 0 && canAttemptAutoNetwork()) {
+        try {
+          await fetchDocuments({ silent: true });
+        } catch {
+          // keep current view hydrated
+        }
+      }
+      return { succeededIds, failed };
+    } finally {
+      setIsDocumentActionLoading(false);
+    }
+  };
+
   const handleRestoreLocalDocument = async (docId: string) => {
     restoreDocumentLocally(docId);
     setHiddenDocumentIds(readHiddenDocumentIds());
@@ -1574,6 +1634,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
     window.addEventListener('online', triggerReplay);
     window.addEventListener('focus', triggerReplay);
+    window.addEventListener('pagesail:flush-pending-uploads', triggerReplay);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const timer = window.setInterval(() => {
@@ -1587,6 +1648,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       window.clearTimeout(resumeTimer);
       window.removeEventListener('online', triggerReplay);
       window.removeEventListener('focus', triggerReplay);
+      window.removeEventListener('pagesail:flush-pending-uploads', triggerReplay);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearInterval(timer);
     };
@@ -2471,6 +2533,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           setManageAnchor(anchor);
           setManagedDocument(doc);
         }}
+        onBatchDelete={handleBatchDeleteDocuments}
         onCreate={() => setFabPanel('text')}
         onSearch={(history, folderId) => {
           setHistoryFirst(history);

@@ -35,7 +35,8 @@ html[data-aesthetic='editorial'][data-theme='light'] {
   --ps-radius-card: 16px;
   --ps-radius-panel: 14px;
   --ps-radius-control: 10px;
-  --ps-font-display: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
   --ps-font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --ps-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --ps-hero-scrim: linear-gradient(90deg, rgba(250, 247, 242, 0.96) 0%, rgba(250, 247, 242, 0.90) 42%, rgba(250, 247, 242, 0.30) 74%, rgba(250, 247, 242, 0.06) 100%);
@@ -190,7 +191,8 @@ html[data-aesthetic='maritime'][data-theme='light'] {
   --ps-radius-card: 14px;
   --ps-radius-panel: 12px;
   --ps-radius-control: 9px;
-  --ps-font-display: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
   --ps-hero-scrim: linear-gradient(90deg, rgba(244, 239, 228, 0.96) 0%, rgba(244, 239, 228, 0.89) 42%, rgba(244, 239, 228, 0.28) 74%, rgba(244, 239, 228, 0.05) 100%);
   --ps-selection-bg: #D9E4F1;
   --ps-selection-ink: #162B47;
@@ -228,7 +230,8 @@ html[data-aesthetic='maritime'][data-theme='dark'] {
   --ps-radius-card: 14px;
   --ps-radius-panel: 12px;
   --ps-radius-control: 9px;
-  --ps-font-display: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
   --ps-hero-scrim: linear-gradient(90deg, rgba(20, 29, 37, 0.96) 0%, rgba(20, 29, 37, 0.90) 44%, rgba(20, 29, 37, 0.42) 76%, rgba(20, 29, 37, 0.22) 100%);
   --ps-selection-bg: rgba(125, 167, 217, 0.28);
   --ps-selection-ink: #F7F3EA;

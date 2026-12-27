@@ -1,14 +1,18 @@
 import { Check, Download, Loader2, Trash2, Type, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  LATIN_FONT_OPTIONS,
   downloadFontPack,
   formatFontBytes,
   importLocalFontFile,
   listFontPackStatuses,
   loadActiveFontPackId,
+  loadActiveLatinFontId,
   removeFontPack,
   selectFontPack,
+  selectLatinFont,
   type FontPackStatus,
+  type LatinFontId,
 } from '../lib/fontPacks';
 import { cn } from '../lib/utils';
 
@@ -19,6 +23,7 @@ type FontPackManagerCardProps = {
 export function FontPackManagerCard({ compact = false }: FontPackManagerCardProps) {
   const [packs, setPacks] = useState<FontPackStatus[]>([]);
   const [activeId, setActiveId] = useState<string>(() => loadActiveFontPackId());
+  const [latinFontId, setLatinFontId] = useState<LatinFontId>(() => loadActiveLatinFontId());
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [progress, setProgress] = useState<number>(0);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -166,6 +171,41 @@ export function FontPackManagerCard({ compact = false }: FontPackManagerCardProp
           {message.text}
         </div>
       )}
+
+      <div className="space-y-2 rounded-[12px] border border-[var(--ps-border)] bg-[var(--ps-bg-subtle)]/40 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[12.5px] font-medium text-[var(--ps-ink)]">英文字体搭配</p>
+          <p className="text-[11.5px] text-[var(--ps-ink-muted)]">优先用于英文标题与正文，中文自动匹配所选字库</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {LATIN_FONT_OPTIONS.map((opt) => {
+            const active = latinFontId === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  selectLatinFont(opt.id);
+                  setLatinFontId(opt.id);
+                  setMessage({ kind: 'ok', text: `已切换英文字体为「${opt.label}」。` });
+                }}
+                className={cn(
+                  'flex items-center justify-between gap-2 rounded-[9px] border px-3 py-2 text-left transition-colors',
+                  active
+                    ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)]/60 text-[var(--ps-accent)]'
+                    : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[var(--ps-ink-secondary)] hover:border-[var(--ps-border-strong)]',
+                )}
+              >
+                <span className="text-[12px] font-medium truncate">{opt.label}</span>
+                <span className="text-[14px] shrink-0" style={{ fontFamily: opt.cssStack }}>
+                  {opt.sample}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <div className={cn('grid gap-3', compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2')}>
         {packs.map((pack) => {

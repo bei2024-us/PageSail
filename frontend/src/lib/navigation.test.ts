@@ -45,4 +45,5 @@ test('settings view navigates back to home', () => {
 test('reader and resources views navigate back to home', () => {
   assert.equal(getBackTarget('reader', null), 'home');
   assert.equal(getBackTarget('resources', null), 'home');
+  assert.equal(getBackTarget('inbox', null), 'home');
 });

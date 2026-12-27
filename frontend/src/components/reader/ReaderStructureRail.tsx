@@ -75,12 +75,12 @@ export function ReaderStructureRail({
         )}
 
         {/* Outline contents (embeds ReaderOutlineContents preserving its unit test contract) */}
-        <div className="flex-1 min-h-0 space-y-2">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {outlineContent}
         </div>
 
         {/* Quiet reading metadata */}
-        <div className="pt-4 border-t border-[var(--ps-border)] text-[11.5px] text-[var(--ps-ink-muted)] tabular-nums">
+        <div className="shrink-0 pt-3 border-t border-[var(--ps-border)] text-[11.5px] text-[var(--ps-ink-muted)] tabular-nums">
           约 {wordCount} 字 · 预计 {estMinutes} 分钟
         </div>
       </aside>

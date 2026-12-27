@@ -272,7 +272,33 @@
 }
 
 .ps-reader-body {
-  font-family: var(--ps-font-reading, var(--ps-font-display));
+  font-family: var(--ps-font-reading, var(--ps-font-display-override, var(--ps-font-display)));
+}
+.ps-reader-body sup,
+.ps-reader-body sub {
+  font-size: 0.72em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+.ps-reader-body sup {
+  top: -0.45em;
+}
+.ps-reader-body sub {
+  bottom: -0.2em;
+}
+.mineru-algorithm {
+  white-space: pre-wrap;
+  font-family: var(--ps-font-mono);
+  font-size: 0.88em;
+  line-height: 1.65;
+  background-color: var(--ps-bg-subtle);
+  border: 1px solid var(--ps-border);
+  border-radius: 12px;
+  padding: 0.875rem 1rem;
+  overflow-x: auto;
+  color: var(--ps-ink);
+  margin-block: 0.75rem;
 }
 .ps-reader-measure p {
   text-wrap: pretty;

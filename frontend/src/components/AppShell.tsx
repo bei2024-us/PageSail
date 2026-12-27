@@ -29,7 +29,6 @@ interface AppShellProps {
   onOpenSearch: () => void;
   onOpenCapture: () => void;
   onOpenAbout: () => void;
-  onOpenReadLater: () => void;
   children: ReactNode;
 }
 
@@ -50,7 +49,6 @@ export function AppShell({
   onOpenSearch,
   onOpenCapture,
   onOpenAbout,
-  onOpenReadLater,
   children,
 }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -120,8 +118,8 @@ export function AppShell({
       id: 'inbox',
       label: '收件箱与临时阅览',
       icon: Inbox,
-      active: false,
-      onClick: onOpenReadLater,
+      active: currentView === 'inbox',
+      onClick: () => onNavigate('inbox'),
       badge: pendingUploadCount > 0 ? pendingUploadCount : undefined,
     },
     {
@@ -377,9 +375,14 @@ export function AppShell({
             </button>
             <button
               type="button"
-              onClick={onOpenReadLater}
+              onClick={() => onNavigate('inbox')}
               aria-label="收件箱与临时阅览"
-              className="relative grid place-items-center w-9 h-9 rounded-full text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]"
+              className={cn(
+                'relative grid place-items-center w-9 h-9 rounded-full',
+                currentView === 'inbox'
+                  ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
+                  : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]',
+              )}
             >
               <Inbox className="w-[18px] h-[18px]" />
               {pendingUploadCount > 0 && (

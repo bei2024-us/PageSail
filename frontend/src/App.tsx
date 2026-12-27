@@ -38,7 +38,7 @@ import {
 } from './lib/navigation';
 
 const TempReadingWorkbench = lazy(() => import('./components/TempReadingWorkbench'));
-const ReadLaterInbox = lazy(() => import('./components/ReadLaterInbox'));
+const InboxPage = lazy(() => import('./pages/InboxPage'));
 const QuickLookupSheet = lazy(() => import('./components/QuickLookupSheet'));
 const sessionKey = (session: TempReadingSession) =>
   `${session.openMode}:${session.sessionId}:${session.nativeId ?? ''}`;
@@ -87,7 +87,6 @@ export default function App() {
     ensureDocumentDetail: state.ensureDocumentDetail,
   })));
   const [tempSession, setTempSession] = useState<TempReadingSession | null>(null);
-  const [isReadLaterOpen, setIsReadLaterOpen] = useState(false);
   const [quickLookup, setQuickLookup] = useState<QuickLookupPayload | null>(null);
   const activeSession = useRef<TempReadingSession | null>(null);
   const visibleDocuments = useMemo(() => {
@@ -108,7 +107,6 @@ export default function App() {
       void cleanupTempReadingSession(prev);
     }
     setTempSession(next);
-    setIsReadLaterOpen(false);
   }, []);
 
   useLayoutEffect(() => {
@@ -116,7 +114,9 @@ export default function App() {
       const detail = (event as CustomEvent<TempReadingSession>).detail;
       if (detail) replaceSession(detail);
     };
-    const onOpenInbox = () => setIsReadLaterOpen(true);
+    const onOpenInbox = () => {
+      navigateToRef.current?.('inbox');
+    };
     const onOpenQuickLookup = (event: Event) => {
       const detail = (event as CustomEvent<QuickLookupPayload>).detail;
       if (detail?.text?.trim()) {
@@ -146,6 +146,7 @@ export default function App() {
     }
   };
   const currentViewRef = useRef<AppView>('home');
+  const navigateToRef = useRef<((nextView: AppView) => void) | null>(null);
   const pendingViewRef = useRef<AppView | null>(null);
   const navTransitionRef = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(false);
@@ -318,6 +319,10 @@ export default function App() {
     void showView(nextView, goingBack ? 'nav-back' : 'nav-forward');
   }, [showView]);
 
+  useLayoutEffect(() => {
+    navigateToRef.current = navigateTo;
+  }, [navigateTo]);
+
   const backToTarget = useCallback((from: AppView, target: AppView, reason: 'history' | 'button' | 'fallback') => {
     return runTransition(async () => {
       if (from === 'reader') {
@@ -477,13 +482,6 @@ export default function App() {
         }} />
       </div>
       <Suspense fallback={null}>
-        {isReadLaterOpen && (
-          <ReadLaterInbox
-            dark={theme === 'dark'}
-            onClose={() => setIsReadLaterOpen(false)}
-            onOpenSession={replaceSession}
-          />
-        )}
         {tempSession && (
           <TempReadingWorkbench
             key={sessionKey(tempSession)}
@@ -525,7 +523,6 @@ export default function App() {
         onOpenSearch={handleOpenSearch}
         onOpenCapture={handleOpenCapture}
         onOpenAbout={() => showAbout(true)}
-        onOpenReadLater={() => setIsReadLaterOpen(true)}
       >
         <div className="page-content" data-fallback-motion={typeof document === 'undefined' || typeof document.startViewTransition !== 'function'} data-view={currentView}>
           {(currentView === 'home' || (currentView === 'reader' && readerOrigin.current === 'home')) && (
@@ -534,6 +531,11 @@ export default function App() {
             </ViewTransition>
           )}
           <Suspense fallback={<RouteFallback />}>
+            {currentView === 'inbox' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <InboxPage onOpenSession={replaceSession} />
+              </ViewTransition>
+            )}
             {currentView === 'reader' && (
               <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
                 <Reader onNavigate={navigateTo} onBack={requestBack} />
