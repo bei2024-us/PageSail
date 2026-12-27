@@ -336,12 +336,12 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
 
   const Icon = saved ? CheckCircle2 : token ? FileText : BookmarkPlus;
   const primary =
-    'flex w-full items-center justify-center gap-2 rounded-xl bg-[#6B46C1] px-3 py-3 font-semibold text-white transition active:scale-[.99] disabled:opacity-40';
+    'ps-btn-primary w-full px-3 py-3 transition active:scale-[.99] disabled:opacity-40';
   const secondary =
-    'flex w-full items-center justify-center gap-2 rounded-xl border border-current/15 bg-slate-400/10 px-3 py-2.5 font-medium transition active:scale-[.99] disabled:opacity-40';
+    'ps-btn-secondary w-full px-3 py-3 transition active:scale-[.99] disabled:opacity-40';
 
   return (
-    <div className="fixed inset-0 z-[200] grid place-items-center bg-slate-950/40 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[200] grid place-items-center bg-black/40 p-4 backdrop-blur-sm">
       <input
         ref={filePickerRef}
         hidden
@@ -358,12 +358,12 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
         aria-modal="true"
         aria-label="分享至 PageSail"
         className={
-          'max-h-[88dvh] w-full min-w-0 max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-3xl p-5 text-sm leading-6 shadow-xl sm:p-6 ' +
-          (dark ? 'bg-[#222227] text-gray-100' : 'bg-white text-slate-800')
+          'ps-card-elevated max-h-[88dvh] w-full min-w-0 max-w-md space-y-4 overflow-y-auto overscroll-contain p-5 text-sm leading-6 text-[var(--ps-ink)] sm:p-6 ' +
+          (dark ? 'scheme-dark' : 'scheme-light')
         }
       >
-        <h2 className="flex items-center gap-3 text-lg font-semibold">
-          <span className="rounded-xl bg-violet-400/15 p-2 text-violet-500">
+        <h2 className="font-display flex items-center gap-3 text-lg font-semibold">
+          <span className="rounded-xl bg-[var(--ps-accent-soft)] p-2 text-[var(--ps-accent)]">
             <Icon size={20} />
           </span>
           {saved
@@ -402,11 +402,11 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
           token &&
           (info ? (
             <div className="space-y-3">
-              <div className="rounded-xl bg-slate-400/10 p-4">
+              <div className="ps-card-subtle p-4">
                 <p className="break-all font-medium">
                   {info.name || info.extension.toUpperCase() + ' 文件'}
                 </p>
-                <p className="mt-1 text-xs leading-5 opacity-70">
+                <p className="mt-1 text-xs leading-5 text-[var(--ps-ink-secondary)]">
                   先决定本次处理方式。临时查看与稍后处理默认不上传、不入书架（上限 25 MB）。
                 </p>
               </div>
@@ -439,7 +439,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
                   <span>加入书架（联网后上传解析）</span>
                 </button>
               </div>
-              <p className="text-[11px] leading-5 opacity-65">
+              <p className="text-[11px] leading-5 text-[var(--ps-ink-secondary)]">
                 「加入书架」将把原件加入本机上传队列，联网后发送至云端解析并建立检索索引。
               </p>
             </div>
@@ -460,11 +460,11 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
 
         {!saved && !error && !token && (
           <>
-            <div className="rounded-2xl border border-current/10 bg-slate-400/5 p-3 focus-within:border-violet-400">
+            <div className="rounded-xl border border-[var(--ps-border-strong)] bg-[var(--ps-surface)] p-3 focus-within:border-[var(--ps-accent)]">
               <textarea
                 aria-label="分享内容"
                 placeholder="粘贴文章链接、摘录或笔记…"
-                className="block h-24 w-full resize-none bg-transparent outline-none"
+                className="block h-24 w-full resize-none bg-transparent text-base sm:text-sm outline-none"
                 value={text}
                 disabled={busy}
                 onChange={(e) => {
@@ -474,7 +474,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
               />
               {!text && (
                 <button
-                  className="flex items-center gap-1.5 py-1 font-medium text-violet-500"
+                  className="flex items-center gap-1.5 py-1 font-medium text-[var(--ps-accent)]"
                   disabled={busy}
                   onClick={() => void paste()}
                 >
@@ -483,12 +483,12 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
                 </button>
               )}
               {url && (
-                <div className="truncate border-t border-current/10 pt-2 text-xs font-medium">
+                <div className="truncate border-t border-[var(--ps-border)] pt-2 text-xs font-medium">
                   已识别链接 · {new URL(url).hostname}
                 </div>
               )}
             </div>
-            <p className="text-xs leading-5 opacity-70">
+            <p className="text-xs leading-5 text-[var(--ps-ink-secondary)]">
               {lab ? '体验模式 · 仅存于此浏览器。' : '保存会同步到云端。分享视频仅保存文字和链接。'}
             </p>
             <button disabled={busy || !text.trim()} onClick={() => void save(null)} className={primary}>
@@ -497,7 +497,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
             {!lab && url && (
               <button
                 disabled={busy}
-                className="w-full rounded-xl bg-violet-400/10 py-2.5 font-medium"
+                className="ps-btn-secondary w-full py-2.5"
                 onClick={() => void save(url)}
               >
                 仅提取网页正文 · {new URL(url).hostname}
@@ -546,7 +546,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
             立即阅读
           </button>
         )}
-        <button className="w-full py-2 opacity-75" onClick={() => close()}>
+        <button className="ps-btn-ghost w-full py-2" onClick={() => close()}>
           {busy && !saved ? '取消并关闭' : saved ? (docId ? '稍后再读' : '完成') : '取消'}
         </button>
       </section>

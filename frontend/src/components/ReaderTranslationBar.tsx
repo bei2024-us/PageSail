@@ -89,20 +89,21 @@ export function ReaderTranslationBar({
     <div
       ref={barRef}
       data-testid="reader-translation-bar"
-      className={cn(
-        'relative mb-5 flex items-center justify-between gap-2 rounded-2xl border px-2 py-1 font-sans text-xs transition-colors',
-        isDarkMode
-          ? 'border-white/10 bg-white/[0.04] text-gray-200'
-          : 'border-[#D6DCE8] bg-white/80 text-slate-700',
-      )}
+      className="relative mb-5 flex items-center justify-between gap-2 rounded-xl border px-2 py-1 font-sans text-xs transition-colors"
+      style={{
+        borderColor: 'var(--ps-border)',
+        backgroundColor: 'var(--ps-surface)',
+        color: 'var(--ps-ink-secondary)',
+      }}
     >
       <div
         role="group"
         aria-label="原文译文视图切换"
-        className={cn(
-          'inline-flex shrink-0 items-center rounded-full border p-0.5',
-          isDarkMode ? 'border-white/10 bg-black/20' : 'border-black/8 bg-black/[0.04]',
-        )}
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5"
+        style={{
+          borderColor: 'var(--ps-border)',
+          backgroundColor: 'var(--ps-bg-subtle)',
+        }}
       >
         {VIEW_MODES.map((item) => {
           const active = viewMode === item.value;
@@ -116,14 +117,10 @@ export function ReaderTranslationBar({
                 onViewModeChange(item.value);
               }}
               className={cn(
-                'min-h-9 rounded-full px-3 font-medium transition-colors',
+                'min-h-8 rounded-[6px] px-3 font-medium transition-colors',
                 active
-                  ? isDarkMode
-                    ? 'bg-[#332840] text-[#D6BCFA] shadow-sm'
-                    : 'bg-white text-[#6B46C1] shadow-sm'
-                  : isDarkMode
-                    ? 'text-gray-400 hover:text-gray-200'
-                    : 'text-gray-500 hover:text-gray-800',
+                  ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
+                  : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)] hover:bg-[var(--ps-surface-tint)]',
               )}
             >
               {item.label}
@@ -140,7 +137,7 @@ export function ReaderTranslationBar({
           aria-expanded={showDetails}
           aria-controls={showDetails ? panelId : undefined}
           onClick={() => setShowDetails(open => !open)}
-          className="flex h-11 min-w-0 items-center gap-1 rounded-xl px-2 hover:bg-black/5 dark:hover:bg-white/10"
+          className="ps-btn-ghost flex h-10 min-w-0 items-center gap-1 px-2"
         >
           <span className="truncate tabular-nums">
             {error || hasError ? '翻译提示' : TARGET_LANG_LABELS[targetLang]} · {progress}
@@ -148,8 +145,8 @@ export function ReaderTranslationBar({
           <ChevronDown className={cn('h-4 w-4 shrink-0', showDetails && 'rotate-180')} />
         </button>
       ) : (
-        <span className="flex h-11 min-w-0 items-center gap-1 px-2 opacity-80">
-          <Languages className="h-4 w-4 text-[#6B46C1] dark:text-[#C4B5FD]" />
+        <span className="flex h-10 min-w-0 items-center gap-1.5 px-2" style={{ color: 'var(--ps-ink-muted)' }}>
+          <Languages className="h-4 w-4" style={{ color: 'var(--ps-accent)' }} />
           <span className="truncate">翻译视图</span>
         </span>
       )}
@@ -157,21 +154,20 @@ export function ReaderTranslationBar({
       {isActive && showDetails && (
         <div
           id={panelId}
-          style={{ positionAnchor: anchorName }}
-          className={cn(
-            'reader-translation-details absolute top-full right-0 z-20 mt-1 w-full max-w-sm max-h-[min(60dvh,24rem)] overflow-y-auto overscroll-contain space-y-2 rounded-2xl border p-3 shadow-lg',
-            isDarkMode ? 'border-white/15 bg-[#1B1D22]' : 'border-[#D6DCE8] bg-white',
-          )}
+          style={{
+            positionAnchor: anchorName,
+            borderColor: 'var(--ps-border-strong)',
+            backgroundColor: 'var(--ps-surface-raised)',
+            color: 'var(--ps-ink)',
+          }}
+          className="reader-translation-details absolute top-full right-0 z-20 mt-1 w-full max-w-sm max-h-[min(60dvh,24rem)] overflow-y-auto overscroll-contain space-y-2 rounded-xl border p-3 shadow-lg"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <select
               aria-label="目标语言"
               value={targetLang}
               onChange={(e) => onTargetLangChange(e.target.value as TargetLang)}
-              className={cn(
-                'min-h-9 rounded-lg border px-2 text-base font-medium sm:text-sm',
-                isDarkMode ? 'border-white/15 bg-[#1B1D22]' : 'border-[#C7D2E2] bg-white',
-              )}
+              className="ps-select min-h-8 px-2 text-base font-medium sm:text-sm"
             >
               {TARGET_LANG_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -184,12 +180,7 @@ export function ReaderTranslationBar({
               <button
                 type="button"
                 onClick={onTogglePause}
-                className={cn(
-                  'inline-flex min-h-9 items-center gap-1 rounded-full border px-2 py-0.5 font-medium transition-colors',
-                  isDarkMode
-                    ? 'border-white/15 hover:bg-white/10'
-                    : 'border-black/10 hover:bg-black/5',
-                )}
+                className="ps-btn-secondary min-h-8 px-2.5 py-0.5 font-medium"
               >
                 {status === 'translating' ? (
                   <>
@@ -208,7 +199,8 @@ export function ReaderTranslationBar({
               <button
                 type="button"
                 onClick={onRetry}
-                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-amber-500/40 px-2 py-0.5 font-medium text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                className="ps-btn-secondary min-h-8 px-2.5 py-0.5 font-medium"
+                style={{ color: 'var(--ps-warn)', borderColor: 'color-mix(in srgb, var(--ps-warn) 40%, transparent)' }}
               >
                 <RotateCw className="h-3 w-3" />
                 重试
@@ -219,10 +211,7 @@ export function ReaderTranslationBar({
                 type="button"
                 aria-label="清除当前语言译文"
                 onClick={onClearTranslations}
-                className={cn(
-                  'inline-flex min-h-9 items-center gap-1 rounded-full border px-2 py-0.5 opacity-70 hover:opacity-100',
-                  isDarkMode ? 'border-white/12' : 'border-black/10',
-                )}
+                className="ps-btn-ghost min-h-8 px-2 py-0.5"
               >
                 <Trash2 className="h-3 w-3" />
                 清缓存
@@ -230,9 +219,9 @@ export function ReaderTranslationBar({
             )}
           </div>
           {error && (
-            <p role="alert" className="break-words text-amber-700 dark:text-amber-300">{error}</p>
+            <p role="alert" className="break-words text-xs" style={{ color: 'var(--ps-warn)' }}>{error}</p>
           )}
-          <p className="text-[11px] leading-relaxed opacity-75">
+          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ps-ink-muted)' }}>
             仅作展示与译文字面检索，向量库仍只保留单份权威原文；纯公式与代码块自动跳过。
           </p>
         </div>

@@ -1,7 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, BookOpen, Play, Square, Headphones, MessageCircle, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowLeft, BookOpen, Play, Square, Headphones, MessageCircle, RotateCcw, Check, Moon, SlidersHorizontal, Sun } from 'lucide-react';
+import { AESTHETIC_PRESETS } from '../lib/aestheticPreferences';
 import { cn } from '../lib/utils';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -42,6 +43,9 @@ const SHOW_PENDING_SETTINGS = import.meta.env.DEV;
 export default function Settings({ onBack }: { onBack: () => void }) {
   const {
     theme,
+    setAesthetic,
+    aesthetic,
+    toggleTheme,
     readingPreferences,
     updateReadingPreferences,
     resetReadingPreferences,
@@ -52,6 +56,9 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     updateTtsPreferences,
   } = useAppStore(useShallow((state) => ({
     theme: state.theme,
+    setAesthetic: state.setAesthetic,
+    aesthetic: state.aesthetic,
+    toggleTheme: state.toggleTheme,
     readingPreferences: state.readingPreferences,
     updateReadingPreferences: state.updateReadingPreferences,
     resetReadingPreferences: state.resetReadingPreferences,
@@ -92,104 +99,122 @@ export default function Settings({ onBack }: { onBack: () => void }) {
   const isDarkMode = theme === 'dark';
 
   const segmentClass = (active: boolean) =>
-    cn(
-      'flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors',
-      active
-        ? isDarkMode
-          ? 'bg-[#2C2C2E] text-gray-100 shadow-sm'
-          : 'bg-white text-gray-900 shadow-sm'
-        : 'text-gray-500',
-    );
-  const segmentGroupClass = cn('flex rounded-xl p-1', isDarkMode ? 'bg-gray-800' : 'bg-gray-100');
+    cn('min-h-9 flex-1 text-xs tabular-nums', active ? 'ps-btn-primary' : 'ps-btn-ghost');
+  const segmentGroupClass = 'flex gap-1 rounded-[var(--ps-radius-control)] bg-[var(--ps-bg-subtle)] p-1';
 
   return (
     <motion.div
       initial={{ opacity: 0.85 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.12 }}
-      className={cn(
-        'min-h-screen font-sans transition-colors duration-700',
-        isDarkMode ? 'bg-[#151518] text-[#E0E0E0]' : 'bg-[#F9F8F6] text-[#2C2C2C]',
-      )}
+      className="min-h-screen bg-[var(--ps-bg)] font-sans text-[color:var(--ps-ink)]"
     >
-      <header
-        className={cn(
-          'section-header sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
-          isDarkMode ? 'border-white/5 bg-[#151518]/78' : 'border-black/5 bg-[#F9F8F6]/82',
-        )}
-      >
-        <button
-          onClick={onBack}
-          className={cn('rounded-full p-2 -ml-2 transition-colors', isDarkMode ? 'hover:bg-white/10' : 'hover:bg-black/5')}
-        >
-          <ArrowLeft className={cn('h-6 w-6', isDarkMode ? 'text-gray-300' : 'text-gray-600')} />
+      <header className="mx-auto flex max-w-4xl items-center gap-3 px-4 pt-6 sm:px-6">
+        <button type="button" onClick={onBack} aria-label="返回" className="ps-btn-ghost size-10">
+          <ArrowLeft size={20} />
         </button>
-        <div className="text-center">
-          <div className={cn('text-[11px] font-medium tracking-[0.3em] uppercase', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
-            Preferences
-          </div>
-          <h1 className={cn('mt-2 text-lg font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>偏好设置</h1>
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-[color:var(--ps-ink-muted)]">Preferences</p>
+          <h1 className="mt-1 font-display text-2xl font-semibold">偏好设置</h1>
         </div>
-        <div className="w-10" />
       </header>
 
-      <main className="settings-grid mx-auto flex max-w-4xl flex-col gap-6 px-5 pb-16 pt-6">
-        <section
-          className={cn(
-            'rounded-[28px] border p-5 backdrop-blur-xl',
-            isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
-          )}
-        >
-          <div className="flex items-start justify-between">
+      <main className="settings-grid mx-auto flex max-w-4xl flex-col gap-5 px-4 pb-16 pt-5 sm:px-6">
+        <section className="ps-card p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+              <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">Appearance</p>
+              <h2 className="mt-1 font-display text-lg font-semibold">外观与主题风格</h2>
+            </div>
+            <div role="group" aria-label="明暗模式" className={segmentGroupClass}>
+              <button type="button" aria-pressed={!isDarkMode} onClick={() => isDarkMode && toggleTheme()}
+                className={cn(segmentClass(!isDarkMode), 'min-w-20')}>
+                <Sun size={15} />浅色
+              </button>
+              <button type="button" aria-pressed={isDarkMode} onClick={() => !isDarkMode && toggleTheme()}
+                className={cn(segmentClass(isDarkMode), 'min-w-20')}>
+                <Moon size={15} />深色
+              </button>
+            </div>
+          </div>
+          <div className="mt-5 grid gap-3 sm:grid-cols-3">
+            {AESTHETIC_PRESETS.map(({ id, name, enName, desc, swatches }) => {
+              const active = aesthetic === id;
+              return (
+                <button key={id} type="button" aria-pressed={active} onClick={() => setAesthetic(id)}
+                  className={cn(
+                    'flex flex-col rounded-[var(--ps-radius-panel)] border p-4 text-left transition-colors',
+                    active
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)]'
+                      : 'border-[var(--ps-border)] hover:border-[var(--ps-border-strong)] hover:bg-[var(--ps-surface-tint)]',
+                  )}
+                >
+                  <span aria-hidden="true" className="mb-3 flex w-full items-center gap-1">
+                    {Object.entries(swatches).map(([key, color]) => (
+                      <span key={key} className="size-5 rounded border border-[var(--ps-border)]" style={{ backgroundColor: color }} />
+                    ))}
+                    {active && <Check size={18} className="ml-auto text-[color:var(--ps-accent)]" />}
+                  </span>
+                  <span className="font-display font-semibold">{name}</span>
+                  <span className="mt-1 text-xs text-[color:var(--ps-ink-muted)]">{enName}</span>
+                  <span className="mt-2 text-xs leading-5 text-[color:var(--ps-ink-secondary)]">{desc}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-3 text-xs leading-5 text-[color:var(--ps-ink-muted)]">
+            未来可在此添加「繁花」等新主题，也可接入自定义 DIY 模板。
+          </p>
+        </section>
+
+        <section className="ps-card min-w-0 p-4 sm:p-6">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                 Reading
               </p>
-              <h2 className={cn('mt-2 text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+              <h2 className="mt-1 font-display text-lg font-semibold">
                 阅读偏好
               </h2>
-              <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+              <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
                 字体大小、行距、段落间距与阅读宽度，仅保存在本机并对所有文章生效。
               </p>
             </div>
-            <div
-              className={cn(
-                'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
-                isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-              )}
-            >
+            <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
               <BookOpen className="h-5 w-5" />
             </div>
           </div>
           <div className="reading-controls mt-4 space-y-5">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>字号</span>
-                <span className={cn('text-xs', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+                <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">字号</span>
+                <span className="text-xs text-[color:var(--ps-ink-muted)]">
                   {readingPreferences.fontSize}px
                 </span>
               </div>
               <div className="flex items-center gap-3">
-                <span className={cn('text-sm', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>A</span>
+                <span className="text-sm text-[color:var(--ps-ink-muted)]">A</span>
                 <input
                   type="range"
                   min={FONT_SIZE_MIN}
                   max={FONT_SIZE_MAX}
                   value={readingPreferences.fontSize}
                   onChange={(event) => updateReadingPreferences({ fontSize: Number(event.target.value) })}
-                  className="flex-1 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-[#6B46C1]"
+                  aria-label="字号"
+                  className="min-w-0 flex-1 cursor-pointer accent-[var(--ps-accent)]"
                 />
-                <span className={cn('text-lg', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>A</span>
+                <span className="text-lg text-[color:var(--ps-ink-muted)]">A</span>
               </div>
             </div>
 
             <div className="space-y-2">
-              <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>行距</span>
+              <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">行距</span>
               <div className={segmentGroupClass}>
                 {LINE_HEIGHT_OPTIONS.map((option, index) => (
                   <button
                     key={option}
                     onClick={() => updateReadingPreferences({ lineHeight: option })}
+                    aria-pressed={readingPreferences.lineHeight === option}
                     className={segmentClass(readingPreferences.lineHeight === option)}
                   >
                     {['紧凑', '标准', '宽松'][index]}（{option}）
@@ -199,12 +224,13 @@ export default function Settings({ onBack }: { onBack: () => void }) {
             </div>
 
             <div className="space-y-2">
-              <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>段落密度</span>
+              <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">段落密度</span>
               <div className={segmentGroupClass}>
                 {(['compact', 'standard', 'relaxed'] as ParagraphSpacing[]).map((option, index) => (
                   <button
                     key={option}
                     onClick={() => updateReadingPreferences({ paragraphSpacing: option })}
+                    aria-pressed={readingPreferences.paragraphSpacing === option}
                     className={segmentClass(readingPreferences.paragraphSpacing === option)}
                   >
                     {['紧凑', '标准', '宽松'][index]}
@@ -214,12 +240,13 @@ export default function Settings({ onBack }: { onBack: () => void }) {
             </div>
 
             <div className="space-y-2">
-              <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>阅读宽度</span>
+              <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">阅读宽度</span>
               <div className={segmentGroupClass}>
                 {(['standard', 'wide'] as ReadingWidth[]).map((option, index) => (
                   <button
                     key={option}
                     onClick={() => updateReadingPreferences({ readingWidth: option })}
+                    aria-pressed={readingPreferences.readingWidth === option}
                     className={segmentClass(readingPreferences.readingWidth === option)}
                   >
                     {['标准', '加宽'][index]}
@@ -228,12 +255,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
               </div>
             </div>
 
-            <div
-              className={cn(
-                'overflow-x-auto rounded-2xl border px-4 py-4',
-                isDarkMode ? 'border-white/6 bg-white/[0.02]' : 'border-black/5 bg-[#FAFAFA]',
-              )}
-            >
+            <div className="overflow-x-auto ps-card-subtle px-4 py-4">
               <div
                 className={cn(
                   'mx-auto transition-[max-width,width] duration-300',
@@ -245,7 +267,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
                   className={cn(
                     'font-serif tracking-[0.02em] transition-all',
                     resolveParagraphSpacingClass(readingPreferences.paragraphSpacing),
-                    isDarkMode ? 'text-gray-300' : 'text-gray-700',
+                    'text-[color:var(--ps-ink-secondary)]',
                   )}
                   style={{ fontSize: `${readingPreferences.fontSize}px`, lineHeight: readingPreferences.lineHeight }}
                 >
@@ -258,12 +280,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
 
             <button
               onClick={resetReadingPreferences}
-              className={cn(
-                'inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium transition-colors',
-                isDarkMode
-                  ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
-                  : 'border-black/10 bg-white text-gray-600 hover:bg-gray-50',
-              )}
+              className="ps-btn-secondary px-4 py-2 text-xs"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               恢复默认排版
@@ -271,41 +288,32 @@ export default function Settings({ onBack }: { onBack: () => void }) {
           </div>
         </section>
 
-        <section
-          className={cn(
-            'rounded-[28px] border p-5 backdrop-blur-xl',
-            isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
-          )}
-        >
-          <div className="flex items-start justify-between">
+        <section className="ps-card min-w-0 p-4 sm:p-6">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <p className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+              <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                 Reader QA
               </p>
-              <h2 className={cn('mt-2 text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+              <h2 className="mt-1 font-display text-lg font-semibold">
                 AI 回答偏好
               </h2>
-              <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+              <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
                 控制 Reader 问答的回答长度和证据展开程度，来源行仍会保留。
               </p>
             </div>
-            <div
-              className={cn(
-                'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
-                isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-              )}
-            >
-              <Sparkles className="h-5 w-5" />
+            <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
+              <SlidersHorizontal className="h-5 w-5" />
             </div>
           </div>
           <div className="mt-4 space-y-5">
             <div className="space-y-2">
-              <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>回答长度</span>
+              <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">回答长度</span>
               <div className={segmentGroupClass}>
                 {ANSWER_LENGTH_OPTIONS.map((option) => (
                   <button
                     key={option.value}
                     onClick={() => updateReaderQaPreferences({ answerLength: option.value })}
+                    aria-pressed={readerQaPreferences.answerLength === option.value}
                     className={segmentClass(readerQaPreferences.answerLength === option.value)}
                     title={option.helper}
                   >
@@ -316,12 +324,13 @@ export default function Settings({ onBack }: { onBack: () => void }) {
             </div>
 
             <div className="space-y-2">
-              <span className={cn('text-sm font-medium', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>证据密度</span>
+              <span className="text-sm font-medium text-[color:var(--ps-ink-secondary)]">证据密度</span>
               <div className={segmentGroupClass}>
                 {EVIDENCE_DENSITY_OPTIONS.map((option) => (
                   <button
                     key={option.value}
                     onClick={() => updateReaderQaPreferences({ evidenceDensity: option.value })}
+                    aria-pressed={readerQaPreferences.evidenceDensity === option.value}
                     className={segmentClass(readerQaPreferences.evidenceDensity === option.value)}
                     title={option.helper}
                   >
@@ -331,12 +340,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
               </div>
             </div>
 
-            <div
-              className={cn(
-                'rounded-2xl border px-4 py-3 text-sm leading-6',
-                isDarkMode ? 'border-white/6 bg-white/[0.02] text-gray-400' : 'border-black/5 bg-[#FAFAFA] text-gray-600',
-              )}
-            >
+            <div className="ps-card-subtle px-4 py-3 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
               当前：{ANSWER_LENGTH_OPTIONS.find((option) => option.value === readerQaPreferences.answerLength)?.label}
               回答 · {EVIDENCE_DENSITY_OPTIONS.find((option) => option.value === readerQaPreferences.evidenceDensity)?.label}
               证据
@@ -344,12 +348,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
 
             <button
               onClick={resetReaderQaPreferences}
-              className={cn(
-                'inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium transition-colors',
-                isDarkMode
-                  ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
-                  : 'border-black/10 bg-white text-gray-600 hover:bg-gray-50',
-              )}
+              className="ps-btn-secondary px-4 py-2 text-xs"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               恢复默认回答偏好
@@ -357,30 +356,20 @@ export default function Settings({ onBack }: { onBack: () => void }) {
           </div>
         </section>
 
-        <section
-          className={cn(
-            'rounded-[28px] border p-6 backdrop-blur-xl',
-            isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
-          )}
-        >
-          <div className="flex items-start gap-3">
+        <section className="ps-card min-w-0 p-4 sm:p-6">
+          <div className="flex items-start justify-between gap-3">
             <div>
-              <p className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+              <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                 TTS & Podcast
               </p>
-              <h2 className={cn('mt-1 text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+              <h2 className="mt-1 font-display text-lg font-semibold">
                 朗读与播客
               </h2>
-              <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+              <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
                 选择两位主持人的音色，用于新生成的伴读和思想织锦。
               </p>
             </div>
-            <div
-              className={cn(
-                'order-first flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl',
-                isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-              )}
-            >
+            <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
               <Headphones size={18} />
             </div>
           </div>
@@ -399,14 +388,14 @@ export default function Settings({ onBack }: { onBack: () => void }) {
               const label = '主持人 ' + (host === 'hostA' ? 'A' : 'B');
               const listening = playingPreview === host;
               const selected = podcastVoices.find(v => v.id === ttsPreferences[host])!;
-              return <div key={host} className="space-y-2 border-t border-black/5 pt-4 [.dark_&]:border-white/10">
+              return <div key={host} className="space-y-2 border-t border-[var(--ps-border)] pt-4">
                 <div className="text-sm font-medium">{label}</div>
-                <div className="flex items-center gap-2">
-                  <div className="min-w-0 flex-1 rounded-[14px] border-[1.5px] border-[#6B46C1] bg-[#F4F0FF] px-3 py-2.5 text-[#6B46C1] [.dark_&]:bg-[#332840] [.dark_&]:text-[#D6BCFA]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="ps-card-subtle min-w-0 basis-full px-3 py-2 sm:flex-1">
                     <VoiceLabel name={selected.name + ' ' + selected.id} gender={selected.gender} />
                   </div>
                   <button type="button" aria-label={(listening ? '停止试听' : '试听') + label} aria-pressed={listening}
-                    className="grid size-[34px] shrink-0 place-items-center rounded-full bg-[#F4F0FF] text-[#6B46C1] [.dark_&]:bg-white/8 [.dark_&]:text-[#D6BCFA]"
+                    className={cn('size-10 shrink-0', listening ? 'ps-btn-primary' : 'ps-btn-secondary')}
                     onClick={() => void playPreview(host, ttsPreferences[host])}>
                     {listening ? <Square size={14} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-px" />}
                   </button>
@@ -416,7 +405,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
                 </div>
               </div>;
             })}
-            {previewError && <p role="status" className="text-xs">{previewError}</p>}
+            {previewError && <p role="status" className="text-xs text-[color:var(--ps-danger)]">{previewError}</p>}
 
             <button
               onClick={() => {
@@ -424,12 +413,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
                 const { hostA, hostB } = DEFAULT_TTS_PREFERENCES;
                 updateTtsPreferences({ hostA, hostB });
               }}
-              className={cn(
-                'inline-flex w-full items-center gap-2 rounded-full border px-4 py-2 text-xs font-medium transition-colors',
-                isDarkMode
-                  ? 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
-                  : 'border-black/10 bg-white text-gray-600 hover:bg-gray-50',
-              )}
+              className="ps-btn-secondary px-4 py-2 text-xs"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               恢复默认主持人
@@ -442,44 +426,31 @@ export default function Settings({ onBack }: { onBack: () => void }) {
         {SHOW_PENDING_SETTINGS && PENDING_SECTIONS.map(({ key, title, eyebrow, description, icon: Icon, placeholder }) => (
           <section
             key={key}
-            className={cn(
-              'rounded-[28px] border p-5 backdrop-blur-xl',
-              isDarkMode ? 'border-white/8 bg-[#1C1C1E]/82' : 'border-black/5 bg-white/88',
-            )}
+            className="ps-card min-w-0 p-4 sm:p-6"
           >
-            <div className="flex items-start justify-between">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <p className={cn('text-[11px] uppercase tracking-[0.28em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+                <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
                   {eyebrow}
                 </p>
-                <h2 className={cn('mt-2 text-base font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+                <h2 className="mt-1 font-display text-lg font-semibold">
                   {title}
                 </h2>
-                <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-600')}>
+                <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
                   {description}
                 </p>
               </div>
-              <div
-                className={cn(
-                  'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
-                  isDarkMode ? 'bg-white/6 text-[#D6BCFA]' : 'bg-[#F4F0FF] text-[#6B46C1]',
-                )}
-              >
+              <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
                 <Icon className="h-5 w-5" />
               </div>
             </div>
-            <div
-              className={cn(
-                'mt-4 rounded-2xl border px-4 py-3 text-sm leading-6',
-                isDarkMode ? 'border-white/6 bg-white/[0.02] text-gray-400' : 'border-black/5 bg-[#FAFAFA] text-gray-600',
-              )}
-            >
+            <div className="mt-4 ps-card-subtle px-4 py-3 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
               {placeholder}
             </div>
           </section>
         ))}
 
-        <p className={cn('px-2 text-xs leading-5', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>
+        <p className="px-2 text-xs leading-5 text-[color:var(--ps-ink-muted)]">
           所有偏好仅保存在当前设备（localStorage），不上传云端、不跨设备同步；清除浏览器数据会重置为默认值。
         </p>
       </main>

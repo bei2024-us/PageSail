@@ -1,10 +1,11 @@
 import { useShallow } from 'zustand/react/shallow';
 import { GlobalAudioBridge } from './components/GlobalAudioBridge';
-import { classic } from './lib/quietMode';
 import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, addTransitionType, ViewTransition, lazy, Suspense } from 'react';
-import { TabletSidebar } from './components/TabletSidebar';
+import { AppShell } from './components/AppShell';
 import { AboutDialog } from './components/AboutDialog';
 import { ShareInbox } from './components/ShareInbox';
+import { applyAestheticToDocument } from './lib/aestheticPreferences';
+import { dispatchOpenAppCapture, dispatchOpenAppSearch } from './lib/appShellEvents';
 import {
   cleanupTempReadingSession,
   dispatchHandoffShareText,
@@ -59,8 +60,8 @@ const routeClasses = {
 
 function RouteFallback() {
   return (
-    <div className="min-h-screen bg-slate-50 px-5 py-6 text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-      <div className="mx-auto h-2 w-24 rounded-full bg-slate-200 dark:bg-slate-800" />
+    <div className="min-h-screen px-5 py-8" style={{ backgroundColor: 'var(--ps-bg)', color: 'var(--ps-ink-muted)' }}>
+      <div className="mx-auto h-2 w-24 rounded" style={{ backgroundColor: 'var(--ps-surface-tint)' }} />
     </div>
   );
 }
@@ -69,6 +70,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<AppView>('home');
   const {
     theme,
+    aesthetic,
     syncSystemTheme,
     documents,
     setDrawerOpen,
@@ -76,6 +78,7 @@ export default function App() {
     ensureDocumentDetail,
   } = useAppStore(useShallow((state) => ({
     theme: state.theme,
+    aesthetic: state.aesthetic,
     syncSystemTheme: state.syncSystemTheme,
     documents: state.documents,
     setDrawerOpen: state.setDrawerOpen,
@@ -131,7 +134,6 @@ export default function App() {
       setActiveTempReadingOpenMode('library');
     };
   }, [replaceSession]);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const showAbout = (open: boolean) => {
     if (open && !aboutOpen) {
@@ -159,8 +161,8 @@ export default function App() {
   }, [currentView, tempSession?.openMode]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-  }, [theme]);
+    applyAestheticToDocument(aesthetic, theme);
+  }, [aesthetic, theme]);
 
   useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -432,6 +434,35 @@ export default function App() {
     }
   }, [currentView, setDrawerOpen]);
 
+  const handleOpenSearch = useCallback(() => {
+    if (currentViewRef.current !== 'home') {
+      navigateTo('home');
+      window.setTimeout(() => dispatchOpenAppSearch({ history: false }), 60);
+      return;
+    }
+    dispatchOpenAppSearch({ history: false });
+  }, [navigateTo]);
+
+  const handleOpenCapture = useCallback(() => {
+    if (currentViewRef.current !== 'home') {
+      navigateTo('home');
+      window.setTimeout(() => dispatchOpenAppCapture(), 60);
+      return;
+    }
+    dispatchOpenAppCapture();
+  }, [navigateTo]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        handleOpenSearch();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleOpenSearch]);
+
   return (
     <>
       <div className="relative z-[202]">
@@ -483,70 +514,79 @@ export default function App() {
         )}
       </Suspense>
       <GlobalAudioBridge currentView={currentView} />
-      {(classic || currentView !== 'home') && !['reader', 'player', 'tree'].includes(currentView) && <TabletSidebar collapsed={sidebarCollapsed} onCollapse={setSidebarCollapsed} view={currentView} navigate={navigateTo} about={() => showAbout(true)} />}
-      <div className="page-content" data-fallback-motion={typeof document === 'undefined' || typeof document.startViewTransition !== 'function'} data-view={currentView}>
-        {(currentView === 'home' || (currentView === 'reader' && readerOrigin.current === 'home')) && (
-          <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-            <Home active={currentView === 'home'} onNavigate={navigateTo} isAboutOpen={aboutOpen} setIsAboutOpen={showAbout} />
-          </ViewTransition>
-        )}
-        <Suspense fallback={<RouteFallback />}>
-          {currentView === 'reader' && (
+      <AppShell
+        currentView={currentView}
+        onNavigate={navigateTo}
+        onOpenSearch={handleOpenSearch}
+        onOpenCapture={handleOpenCapture}
+        onOpenAbout={() => showAbout(true)}
+        onOpenReadLater={() => setIsReadLaterOpen(true)}
+      >
+        <div className="page-content" data-fallback-motion={typeof document === 'undefined' || typeof document.startViewTransition !== 'function'} data-view={currentView}>
+          {(currentView === 'home' || (currentView === 'reader' && readerOrigin.current === 'home')) && (
             <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <Reader onNavigate={navigateTo} onBack={requestBack} />
+              <Home active={currentView === 'home'} onNavigate={navigateTo} isAboutOpen={aboutOpen} setIsAboutOpen={showAbout} />
             </ViewTransition>
           )}
-          {currentView === 'player' && (
-            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <Player onNavigate={navigateTo} onBack={requestBack} />
-            </ViewTransition>
-          )}
-          {currentView === 'tree' && (
-            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <InsightTree
-                onBack={requestBack}
-                onOpenDocument={(doc) => {
-                  void ensureDocumentDetail(doc).then((detailedDocument) => {
-                    if (!detailedDocument) {
-                      return;
-                    }
-                    setCurrentReadingDocument(detailedDocument);
-                    navigateTo('reader');
-                  }).catch((error) => {
-                    console.warn('[App] ensureDocumentDetail failed in onOpenDocument', error);
-                  });
-                }}
-              />
-            </ViewTransition>
-          )}
-          {currentView === 'archive' && (
-            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <MindSyncArchive onNavigate={navigateTo} onBack={requestBack} />
-            </ViewTransition>
-          )}
-          {currentView === 'restore' && (
-            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <VectorRestoreCenter onBack={requestBack} />
-            </ViewTransition>
-          )}
-          {currentView === 'resources' && (
-            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <ResourceManagement onNavigate={navigateTo} onBack={requestBack} />
-            </ViewTransition>
-          )}
-          {currentView === 'audio-resources' && (
-            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <AudioResourceManagement onBack={requestBack} />
-            </ViewTransition>
-          )}
-          {currentView === 'settings' && (
-            <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-              <Settings onBack={requestBack} />
-            </ViewTransition>
-          )}
-        </Suspense>
-        <AboutDialog open={aboutOpen} isDarkMode={theme === 'dark'} onClose={() => showAbout(false)} />
-      </div>
+          <Suspense fallback={<RouteFallback />}>
+            {currentView === 'reader' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <Reader onNavigate={navigateTo} onBack={requestBack} />
+              </ViewTransition>
+            )}
+            {currentView === 'player' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <Player onNavigate={navigateTo} onBack={requestBack} />
+              </ViewTransition>
+            )}
+            {currentView === 'tree' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <InsightTree
+                  onNavigate={navigateTo}
+                  onBack={requestBack}
+                  onOpenDocument={(doc) => {
+                    void ensureDocumentDetail(doc).then((detailedDocument) => {
+                      if (!detailedDocument) {
+                        return;
+                      }
+                      setCurrentReadingDocument(detailedDocument);
+                      navigateTo('reader');
+                    }).catch((error) => {
+                      console.warn('[App] ensureDocumentDetail failed in onOpenDocument', error);
+                    });
+                  }}
+                />
+              </ViewTransition>
+            )}
+            {currentView === 'archive' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <MindSyncArchive onNavigate={navigateTo} onBack={requestBack} />
+              </ViewTransition>
+            )}
+            {currentView === 'restore' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <VectorRestoreCenter onNavigate={navigateTo} onBack={requestBack} />
+              </ViewTransition>
+            )}
+            {currentView === 'resources' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <ResourceManagement onNavigate={navigateTo} onBack={requestBack} />
+              </ViewTransition>
+            )}
+            {currentView === 'audio-resources' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <AudioResourceManagement onNavigate={navigateTo} onBack={requestBack} />
+              </ViewTransition>
+            )}
+            {currentView === 'settings' && (
+              <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
+                <Settings onBack={requestBack} />
+              </ViewTransition>
+            )}
+          </Suspense>
+          <AboutDialog open={aboutOpen} isDarkMode={theme === 'dark'} onClose={() => showAbout(false)} />
+        </div>
+      </AppShell>
     </>
   );
 }

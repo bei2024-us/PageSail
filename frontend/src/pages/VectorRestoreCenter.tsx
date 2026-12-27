@@ -1,8 +1,8 @@
-import { useShallow } from 'zustand/react/shallow';
+import { SectionSubNav, RESOURCE_TABS } from '../components/SectionSubNav';
+import type { AppView } from '../lib/navigation';
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { motion } from 'motion/react';
-import { ChevronLeft, Layers, RotateCcw, ArchiveRestore, Trash2, Check, AlertCircle } from 'lucide-react';
-import { useAppStore } from '../store/useAppStore';
+import { ArrowLeft, Layers, RotateCcw, ArchiveRestore, Trash2, Check, AlertCircle } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { formatCompactVectorVersion } from '../lib/vector-display';
 import { formatCompactDocumentId, formatReadableVectorDocTitle } from '../lib/documentTitle';
@@ -81,12 +81,10 @@ const toggleDocSelection = (
   );
 };
 
-export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) {
-  const { theme } = useAppStore(useShallow((state) => ({
-    theme: state.theme,
-  })));
-  const isDarkMode = theme === 'dark';
-
+export default function VectorRestoreCenter({ onBack, onNavigate }: {
+  onBack: () => void;
+  onNavigate?: (view: AppView) => void;
+}) {
   const [vectorSyncMeta, setVectorSyncMeta] = useState<LocalVectorSyncMeta | null>(null);
   const [remoteVectorStatus, setRemoteVectorStatus] = useState<VectorSyncStatusResponse | null>(null);
   const [localVectorChunkCount, setLocalVectorChunkCount] = useState(0);
@@ -282,59 +280,37 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
   const canRestoreVectors = canAttemptAutoNetwork();
 
   return (
-    <div
-      className={cn(
-        'restore-page min-h-screen transition-colors duration-700',
-        isDarkMode ? 'bg-[#0F1117] text-gray-100' : 'bg-[#F6F7FB] text-gray-900',
-      )}
-    >
-      <header
-        className={cn(
-          'section-header section-back sticky top-0 z-20 flex items-center justify-between border-b p-6 backdrop-blur-2xl',
-          isDarkMode ? 'border-white/5 bg-[#151518]/78' : 'border-black/5 bg-[#F9F8F6]/82',
-        )}
-      >
-        <button
-          aria-label="返回资源管理" onClick={onBack}
-          className={cn('rounded-full p-2 -ml-2 transition-colors', isDarkMode ? 'hover:bg-white/10' : 'hover:bg-black/5')}
-        >
-          <ChevronLeft className={cn('h-6 w-6', isDarkMode ? 'text-gray-300' : 'text-gray-600')} />
-        </button>
-        <div className="text-center">
-          <div className={cn('text-[11px] font-medium tracking-[0.3em] uppercase', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
-            Vector Control
-          </div>
-          <h1 className={cn('mt-2 text-lg font-semibold', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>向量恢复中心</h1>
-        </div>
-        <div className="w-10" />
-      </header>
-      <div className="restore-layout mx-auto max-w-[720px]">
-
-
+    <div className="min-h-screen bg-[var(--ps-bg)] font-sans text-[color:var(--ps-ink)]">
+      <SectionSubNav
+        eyebrow="Resources"
+        title="资源与模型"
+        description="同步向量、恢复已移除的向量副本，或清理本机缓存。"
+        tabs={RESOURCE_TABS}
+        activeView="restore"
+        onNavigate={onNavigate ?? (() => onBack())}
+        actions={
+          <button type="button" aria-label="返回资源管理" onClick={onBack} className="ps-btn-ghost px-3 py-2 text-sm md:hidden">
+            <ArrowLeft size={16} />返回
+          </button>
+        }
+      />
+      <div className="mx-auto max-w-6xl px-4 pb-16 pt-5 sm:px-6 lg:px-8">
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          className={cn(
-            'overflow-hidden rounded-[30px] border backdrop-blur-xl',
-            isDarkMode ? 'border-white/8 bg-[#171922]/88' : 'border-black/6 bg-white/88',
-          )}
+          className="ps-card min-w-0 overflow-hidden"
         >
-          <div
-            className={cn(
-              'border-b px-5 py-5',
-              isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-[#F8F5FF]/80',
-            )}
-          >
-            <div className="flex items-start justify-between gap-4">
+          <div className="border-b border-[var(--ps-border)] p-5">
+            <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] tracking-[0.18em] uppercase text-[#6B46C1] dark:text-[#D6BCFA] border-[#6B46C1]/15 dark:border-[#D6BCFA]/15 bg-[#6B46C1]/8 dark:bg-[#D6BCFA]/10">
+                <div className="ps-tag bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
                   <Layers className="w-3.5 h-3.5" />
                   Vector Control
                 </div>
-                <h1 className={cn('mt-3 text-[22px] font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+                <h2 className="mt-1 font-display text-lg font-semibold">
                   向量缓存治理
-                </h1>
-                <p className={cn('mt-1 text-sm leading-6', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+                </h2>
+                <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-muted)]">
                   服务端 {vectorRemoteCount} 条 · 本地保留 {localVectorChunkCount} 条 · 待恢复 {evictedVectorDocs.length} 篇
                   {vectorSyncMeta && !vectorSyncMeta.isComplete
                     ? ` · 待续传 ${vectorSyncMeta.syncedChunkCount} / ${vectorSyncMeta.totalVectors}`
@@ -344,10 +320,7 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
               <button
                 onClick={handleManualVectorSync}
                 disabled={isVectorSyncLoading}
-                className={cn(
-                  'rounded-2xl px-4 py-3 text-sm font-medium transition-colors disabled:opacity-60',
-                  isDarkMode ? 'bg-[#2D1B4E]/40 text-[#EADFFF] hover:bg-[#2D1B4E]/55' : 'bg-[#F4EEFF] text-[#6B46C1] hover:bg-[#EBDDFF]',
-                )}
+                className="ps-btn-primary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isVectorSyncLoading ? '同步中...' : '同步向量'}
               </button>
@@ -355,24 +328,24 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
           </div>
 
           <div className="grid grid-cols-1 gap-3 px-5 py-4 sm:grid-cols-3">
-            <div className={cn('min-w-0 rounded-2xl border p-4', isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-[#FAFAFC]')}>
-              <div className={cn('text-[12px] uppercase tracking-[0.14em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>版本</div>
+            <div className="min-w-0 ps-card-subtle p-4">
+              <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">版本</div>
               <div
                 title={vectorSyncMeta?.version || '未同步'}
-                className={cn('mt-2 truncate text-sm font-medium sm:text-base', isDarkMode ? 'text-gray-100' : 'text-gray-900')}
+                className="font-mono-data tabular-nums mt-2 truncate text-sm font-medium sm:text-base"
               >
                 {formatCompactVectorVersion(vectorSyncMeta?.version)}
               </div>
             </div>
-            <div className={cn('min-w-0 rounded-2xl border p-4', isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-[#FAFAFC]')}>
-              <div className={cn('text-[12px] uppercase tracking-[0.14em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>最近同步</div>
-              <div className={cn('mt-2 text-sm font-medium sm:text-base', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+            <div className="min-w-0 ps-card-subtle p-4">
+              <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">最近同步</div>
+              <div className="font-mono-data tabular-nums mt-2 text-sm font-medium sm:text-base">
                 {formatRelativeDateTime(vectorSyncMeta?.syncedAt)}
               </div>
             </div>
-            <div className={cn('min-w-0 rounded-2xl border p-4', isDarkMode ? 'border-white/8 bg-white/[0.03]' : 'border-black/5 bg-[#FAFAFC]')}>
-              <div className={cn('text-[12px] uppercase tracking-[0.14em]', isDarkMode ? 'text-gray-500' : 'text-gray-400')}>清理建议</div>
-              <div className={cn('mt-2 text-sm font-medium leading-6', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>
+            <div className="min-w-0 ps-card-subtle p-4">
+              <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">清理建议</div>
+              <div className="font-mono-data tabular-nums mt-2 text-sm font-medium leading-6">
                 {pickLeastRecentlyAccessedDocs(3).length > 0 ? `建议清理 ${pickLeastRecentlyAccessedDocs(3).length} 篇` : '当前无需清理'}
               </div>
             </div>
@@ -380,7 +353,7 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
         </motion.div>
 
         {vectorSyncError ? (
-          <div className={cn('mt-4 rounded-[24px] border px-4 py-3 text-sm leading-6', isDarkMode ? 'border-red-400/20 bg-red-900/10 text-red-200' : 'border-red-300/40 bg-red-50 text-red-700')}>
+          <div className="mt-4 rounded-[var(--ps-radius-panel)] bg-[var(--ps-danger-soft)] text-[color:var(--ps-danger)] px-4 py-3 text-sm leading-6">
             <span className="inline-flex items-center gap-2">
               <AlertCircle className="w-4 h-4" />
               {vectorSyncError}
@@ -389,26 +362,23 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
         ) : null}
 
         {vectorActionMessage ? (
-          <div className={cn('mt-4 rounded-[24px] border px-4 py-3 text-sm leading-6', isDarkMode ? 'border-white/8 bg-white/[0.03] text-gray-300' : 'border-black/5 bg-white text-gray-600')}>
+          <div className="mt-4 ps-card-subtle px-4 py-3 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
             {vectorActionMessage}
           </div>
         ) : null}
 
-        <div className="restore-list mt-5 rounded-[28px] border border-white/8 bg-white/[0.03] p-5 dark:bg-white/[0.03]">
-          <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="ps-card mt-5 p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h2 className={cn('text-[18px] font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>待恢复文档</h2>
-              <p className={cn('mt-1 text-sm', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+              <h2 className="font-display text-lg font-semibold">待恢复文档</h2>
+              <p className="mt-1 text-sm text-[color:var(--ps-ink-muted)]">
                 这些文档只从本地向量副本中移除，原文仍保留。
               </p>
             </div>
             <button
               onClick={handleRestoreSelectedDocs}
               disabled={isVectorSyncLoading || !canRestoreVectors}
-              className={cn(
-                'rounded-2xl px-4 py-3 text-sm font-medium transition-colors disabled:opacity-60',
-                isDarkMode ? 'bg-[#2D1B4E]/40 text-[#EADFFF] hover:bg-[#2D1B4E]/55' : 'bg-[#F4EEFF] text-[#6B46C1] hover:bg-[#EBDDFF]',
-              )}
+              className="ps-btn-secondary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
             >
               {!canRestoreVectors ? '恢复需联网' : isVectorSyncLoading ? '恢复中...' : '恢复所选'}
             </button>
@@ -416,7 +386,7 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
 
           <div className="space-y-2">
             {evictedVectorDocs.length === 0 ? (
-              <div className={cn('rounded-2xl border border-dashed px-4 py-6 text-center text-sm', isDarkMode ? 'border-white/10 text-gray-500' : 'border-black/8 text-gray-400')}>
+              <div className="ps-card-subtle border border-dashed border-[var(--ps-border-strong)] px-4 py-6 text-center text-sm text-[color:var(--ps-ink-muted)]">
                 当前还没有进入恢复中心的文档。
               </div>
             ) : (
@@ -426,29 +396,28 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
                   <button
                     key={doc.docId}
                     onClick={() => toggleDocSelection(doc.docId, setSelectedRestoreDocIds)}
-                    className={cn(
-                      'w-full rounded-2xl border px-4 py-3 text-left transition-colors cursor-pointer',
-                      selected
-                        ? (isDarkMode ? 'border-[#D6BCFA]/30 bg-[#2D1B4E]/30' : 'border-[#6B46C1]/20 bg-[#F4EEFF]')
-                        : (isDarkMode ? 'border-white/8 bg-white/[0.03] hover:bg-white/[0.05]' : 'border-black/5 bg-white hover:bg-[#F8F5FF]'),
-                    )}
+                    aria-pressed={selected}
+                    className="w-full cursor-pointer rounded-[var(--ps-radius-control)] border border-[var(--ps-border)] px-4 py-3 text-left transition-colors hover:border-[var(--ps-border-strong)] aria-pressed:border-[var(--ps-accent)] aria-pressed:bg-[var(--ps-accent-soft)]"
                   >
                     <div className="flex min-w-0 items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div
                           title={doc.title}
-                          className={cn('line-clamp-2 overflow-hidden break-words text-sm font-medium [overflow-wrap:anywhere]', isDarkMode ? 'text-gray-100' : 'text-gray-900')}
+                          className="line-clamp-2 overflow-hidden break-words text-sm font-medium [overflow-wrap:anywhere]"
                         >
                           {formatReadableVectorDocTitle(doc.title, doc.sourceUrl)}
                         </div>
-                        <div className={cn('mt-1 break-all text-xs leading-5', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+                        <div className="mt-1 break-all text-xs leading-5 text-[color:var(--ps-ink-muted)]">
                           {formatCompactDocumentId(doc.docId)}
                         </div>
-                        <div className={cn('text-xs leading-5', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+                        <div className="text-xs leading-5 text-[color:var(--ps-ink-muted)]">
                           {doc.chunkCount} chunks · 淘汰于 {formatRelativeDateTime(doc.evictedAt)}
                         </div>
                       </div>
-                      <div className={cn('mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border', selected ? 'border-transparent bg-[#6B46C1] text-white' : (isDarkMode ? 'border-white/15 text-transparent' : 'border-black/10 text-transparent'))}>
+                      <div className={cn(
+                        'mt-0.5 grid size-5 shrink-0 place-items-center rounded border',
+                        selected ? 'border-transparent bg-[var(--ps-accent)] text-[color:var(--ps-accent-ink)]' : 'border-[var(--ps-border-strong)] text-transparent',
+                      )}>
                         <Check className="w-3.5 h-3.5" />
                       </div>
                     </div>
@@ -458,7 +427,7 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
             )}
           </div>
 
-          <div className={cn('mt-3 rounded-2xl border px-4 py-3 text-sm leading-6', isDarkMode ? 'border-white/8 bg-white/[0.03] text-gray-400' : 'border-black/5 bg-white text-gray-500')}>
+          <div className="mt-3 ps-card-subtle px-4 py-3 text-sm leading-6 text-[color:var(--ps-ink-muted)]">
             <span className="inline-flex items-center gap-2">
               <ArchiveRestore className="w-4 h-4" />
               {canRestoreVectors ? '恢复需要联网；成功后对应文档会重新进入本地检索。' : '当前离线，可查看恢复列表，但恢复动作已禁用。'}
@@ -466,20 +435,17 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
           </div>
         </div>
 
-        <div className="restore-list mt-5 rounded-[28px] border border-white/8 bg-white/[0.03] p-5 dark:bg-white/[0.03]">
-          <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="ps-card mt-5 p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h2 className={cn('text-[18px] font-medium', isDarkMode ? 'text-gray-100' : 'text-gray-900')}>活跃向量治理</h2>
-              <p className={cn('mt-1 text-sm', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+              <h2 className="font-display text-lg font-semibold">活跃向量治理</h2>
+              <p className="mt-1 text-sm text-[color:var(--ps-ink-muted)]">
                 支持按最久未访问清理，也可按 doc_id 勾选后立即淘汰。
               </p>
             </div>
             <button
               onClick={handleEvictLeastRecentlyUsed}
-              className={cn(
-                'rounded-2xl px-4 py-3 text-sm font-medium transition-colors',
-                isDarkMode ? 'bg-white/[0.06] text-gray-100 hover:bg-white/[0.1]' : 'bg-[#FFF8EC] text-[#9A5B00] hover:bg-[#FFF1D6]',
-              )}
+              className="ps-btn-secondary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
             >
               <span className="inline-flex items-center gap-2">
                 <RotateCcw className="w-4 h-4" />
@@ -490,7 +456,7 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
 
           <div className="space-y-2">
             {activeVectorDocs.length === 0 ? (
-              <div className={cn('rounded-2xl border border-dashed px-4 py-6 text-center text-sm', isDarkMode ? 'border-white/10 text-gray-500' : 'border-black/8 text-gray-400')}>
+              <div className="ps-card-subtle border border-dashed border-[var(--ps-border-strong)] px-4 py-6 text-center text-sm text-[color:var(--ps-ink-muted)]">
                 当前没有可治理的活跃向量文档。
               </div>
             ) : (
@@ -500,29 +466,28 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
                   <button
                     key={doc.docId}
                     onClick={() => toggleDocSelection(doc.docId, setSelectedEvictDocIds)}
-                    className={cn(
-                      'w-full rounded-2xl border px-4 py-3 text-left transition-colors cursor-pointer',
-                      selected
-                        ? (isDarkMode ? 'border-[#D6BCFA]/30 bg-[#2D1B4E]/30' : 'border-[#6B46C1]/20 bg-[#F4EEFF]')
-                        : (isDarkMode ? 'border-white/8 bg-white/[0.03] hover:bg-white/[0.05]' : 'border-black/5 bg-white hover:bg-[#F8F5FF]'),
-                    )}
+                    aria-pressed={selected}
+                    className="w-full cursor-pointer rounded-[var(--ps-radius-control)] border border-[var(--ps-border)] px-4 py-3 text-left transition-colors hover:border-[var(--ps-border-strong)] aria-pressed:border-[var(--ps-accent)] aria-pressed:bg-[var(--ps-accent-soft)]"
                   >
                     <div className="flex min-w-0 items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div
                           title={doc.title}
-                          className={cn('line-clamp-2 overflow-hidden break-words text-sm font-medium [overflow-wrap:anywhere]', isDarkMode ? 'text-gray-100' : 'text-gray-900')}
+                          className="line-clamp-2 overflow-hidden break-words text-sm font-medium [overflow-wrap:anywhere]"
                         >
                           {formatReadableVectorDocTitle(doc.title, doc.sourceUrl)}
                         </div>
-                        <div className={cn('mt-1 break-all text-xs leading-5', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+                        <div className="mt-1 break-all text-xs leading-5 text-[color:var(--ps-ink-muted)]">
                           {formatCompactDocumentId(doc.docId)}
                         </div>
-                        <div className={cn('text-xs leading-5', isDarkMode ? 'text-gray-400' : 'text-gray-500')}>
+                        <div className="text-xs leading-5 text-[color:var(--ps-ink-muted)]">
                           {doc.chunkCount} chunks · 最近访问 {formatRelativeDateTime(doc.lastAccessedAt)}
                         </div>
                       </div>
-                      <div className={cn('mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border', selected ? 'border-transparent bg-[#6B46C1] text-white' : (isDarkMode ? 'border-white/15 text-transparent' : 'border-black/10 text-transparent'))}>
+                      <div className={cn(
+                        'mt-0.5 grid size-5 shrink-0 place-items-center rounded border',
+                        selected ? 'border-transparent bg-[var(--ps-accent)] text-[color:var(--ps-accent-ink)]' : 'border-[var(--ps-border-strong)] text-transparent',
+                      )}>
                         <Check className="w-3.5 h-3.5" />
                       </div>
                     </div>
@@ -534,13 +499,10 @@ export default function VectorRestoreCenter({ onBack }: { onBack: () => void }) 
 
           <button
             onClick={handleEvictSelectedDocs}
-            className={cn(
-              'mt-3 w-full rounded-2xl px-4 py-3 text-sm font-medium transition-colors',
-              isDarkMode ? 'bg-white/[0.06] text-gray-100 hover:bg-white/[0.1]' : 'bg-[#FFF3F1] text-[#B74B2A] hover:bg-[#FFE8E2]',
-            )}
+            className="ps-btn-ghost shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60 mt-3 w-full"
           >
             <span className="inline-flex items-center gap-2">
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="text-[color:var(--ps-danger)] w-4 h-4" />
               立即淘汰所选
             </span>
           </button>

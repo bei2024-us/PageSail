@@ -1,3 +1,4 @@
+import { getArtworkPath } from '../lib/aestheticPreferences';
 import { useShallow } from 'zustand/react/shallow';
 import { podcastOwner } from '../lib/podcastBackend';
 import { AnimatePresence, motion } from 'motion/react';
@@ -23,7 +24,7 @@ export default function Player({
   onBack: () => void;
 }) {
   const {
-    theme,
+    aesthetic,
     isPlaying,
     currentTime,
     duration,
@@ -47,7 +48,7 @@ export default function Player({
     setCurrentReadingDocument,
     setPendingWormholeTarget,
   } = useAppStore(useShallow((state) => ({
-    theme: state.theme,
+    aesthetic: state.aesthetic,
     isPlaying: state.isPlaying,
     currentTime: state.currentTime,
     duration: state.duration,
@@ -71,7 +72,7 @@ export default function Player({
     setCurrentReadingDocument: state.setCurrentReadingDocument,
     setPendingWormholeTarget: state.setPendingWormholeTarget,
   })));
-  const isDarkMode = theme === 'dark';
+
   const DOUBLE_TAP_THRESHOLD_MS = 280;
   const AUTO_CENTER_SUPPRESS_MS = 640;
   const WORMHOLE_TRANSITION_MS = 460;
@@ -540,10 +541,7 @@ export default function Player({
   };
 
   return (
-    <div ref={playerRootRef} className={cn(
-      "player-layout relative h-screen flex flex-col font-sans transition-colors duration-700 overflow-hidden",
-      isDarkMode ? "bg-[#151518] text-[#E0E0E0]" : "bg-[#F9F8F6] text-[#2C2C2C]"
-    )}>
+    <div ref={playerRootRef} className="relative flex h-dvh flex-col overflow-hidden bg-[var(--ps-bg)] text-[color:var(--ps-ink)]">
       <AnimatePresence>
         {isWormholeAnimating && (
           <motion.div
@@ -559,10 +557,7 @@ export default function Player({
               animate={{ opacity: [0.04, 0.12, 0.26, 0.08] }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.46, ease: 'easeOut' }}
-              className={cn(
-                "absolute inset-0 backdrop-blur-[2px]",
-                isDarkMode ? "bg-[#151518]/20" : "bg-[#F9F8F6]/24",
-              )}
+              className="absolute inset-0 bg-[var(--ps-bg)] opacity-25"
             />
             <div className="absolute left-1/2 top-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2">
               <motion.div
@@ -581,52 +576,48 @@ export default function Player({
                 initial={{ scale: 0.58, opacity: 0.78 }}
                 animate={{ scale: 4.6, opacity: 0 }}
                 transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1], delay: 0.06 }}
-                className={cn(
-                  "absolute inset-[22px] rounded-full",
-                  isDarkMode ? "bg-[#D6BCFA]/30" : "bg-[#6B46C1]/22",
-                )}
+                className="absolute inset-[22px] rounded-full bg-[var(--ps-wormhole-bg)]"
               />
             </div>
           </motion.div>
         )}
       </AnimatePresence>
       {/* Top Header (Fixed) */}
-      <header className="relative z-[60] flex flex-shrink-0 items-center justify-between p-6">
-        <button onClick={onBack} className={cn("p-2 -ml-2 rounded-full transition-colors", isDarkMode ? "hover:bg-white/10" : "hover:bg-black/5")}>
-          <ChevronDown className={cn("w-6 h-6", isDarkMode ? "text-gray-300" : "text-gray-600")} />
+      <header className="relative z-[60] flex shrink-0 items-center justify-between border-b border-[var(--ps-border)] px-4 py-2 sm:px-6">
+        <button onClick={onBack} aria-label="收起播放器" className="ps-btn-ghost p-2.5">
+          <ChevronDown className="size-5" />
         </button>
-        <div className="absolute left-1/2 -translate-x-1/2 text-center">
-          <span className={cn("text-[10px] font-bold uppercase tracking-[0.2em]", isDarkMode ? "text-gray-500" : "text-gray-400")}>AUDIO DIGEST</span>
-        </div>
+        <span className="text-[11px] font-medium tracking-[0.18em] text-[color:var(--ps-ink-muted)]">AUDIO DIGEST</span>
         <div className="relative flex items-center gap-2" ref={menuContainerRef}>
-
           <button
             onClick={() => setIsMenuOpen((open) => !open)}
-            className={cn("p-2 -mr-2 rounded-full transition-colors", isDarkMode ? "hover:bg-white/10" : "hover:bg-black/5")}
+            aria-label="音频缓存选项"
+            aria-expanded={isMenuOpen}
+            className="ps-btn-ghost p-2.5"
           >
-            <MoreHorizontal className={cn("w-6 h-6", isDarkMode ? "text-gray-300" : "text-gray-600")} />
+            <MoreHorizontal className="size-5" />
           </button>
         </div>
       </header>
 
-      {/* Center Carousel (Sliding Area) */}
-      <main className="player-panes flex-1 overflow-x-auto overflow-y-hidden snap-x snap-mandatory hide-scrollbar flex">
-        
-        {/* Pane 1: Waveform View */}
-        <section className="min-w-full h-full snap-center flex flex-col items-center justify-center px-8 relative">
-          {/* Zen Waveform */}
-          <div className="flex items-center justify-center gap-2.5 h-32 mb-12">
+      <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 overflow-y-auto p-3 sm:p-6 md:grid md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-1 md:gap-6">
+        <section className="flex min-w-0 shrink-0 flex-col items-center gap-3 px-1 md:overflow-y-auto md:px-3">
+          <img
+            className="ps-artwork-adaptive mt-auto h-[clamp(88px,18dvh,180px)] w-full max-w-md shrink-0 rounded-[var(--ps-radius-card)] object-cover md:h-[min(34dvh,360px)]"
+            src={getArtworkPath(aesthetic, currentAudioKind === 'mind_sync' ? 'mindsyncCover' : 'audioCover')}
+            alt=""
+          />
+          <div aria-hidden="true" className="flex h-6 shrink-0 items-center justify-center gap-1">
             {waveformBars.map((bar, i) => (
               <div
                 key={i}
                 className={cn(
-                  "w-2.5 rounded-full transition-colors duration-700",
-                  isDarkMode ? "bg-indigo-900/40" : "bg-indigo-100",
+                  "w-1 rounded-full bg-[var(--ps-accent)] opacity-70",
                   !isIdle && "animate-waveform"
                 )}
-                style={{ 
-                  minHeight: '12px',
-                  height: isIdle ? '12px' : '20%',
+                style={{
+                  minHeight: '4px',
+                  height: isIdle ? '4px' : '20%',
                   animationDuration: bar.duration,
                   animationDelay: bar.delay,
                   animationPlayState: playState,
@@ -636,44 +627,125 @@ export default function Player({
             ))}
           </div>
 
-          {/* Meta Info */}
-          <div className="w-full flex flex-col items-center text-center mt-12">
-            <h1 className={cn("text-2xl font-bold leading-tight line-clamp-2 mb-5 transition-colors duration-700", isDarkMode ? "text-gray-100" : "text-gray-900")}>
-              <MathRichText text={currentMindSyncTheme || '端侧大模型部署白皮书'} inline compact />
+          <div className="w-full text-center">
+            <h1 className="font-display mb-2 line-clamp-2 text-xl font-semibold leading-tight [overflow-wrap:anywhere] sm:text-2xl">
+              <MathRichText text={currentAudioTitle} inline compact />
             </h1>
-            <div className={cn("px-3.5 py-1.5 rounded-full text-[11px] font-medium border transition-colors duration-700", isDarkMode ? "bg-gray-800/50 border-gray-700 text-gray-400" : "bg-white/50 border-gray-200 text-gray-500")}>
+            <div className="ps-tag bg-[var(--ps-warm-soft)] text-[color:var(--ps-warm-ink)]">
               {currentMindSyncArchiveId ? '思想织锦双人回顾' : 'AI 伴读双人对谈'}
+            </div>
+          </div>
+          <div className="mx-auto mb-auto w-full max-w-md">
+            {/* Progress Bar */}
+            <div className="mb-2 flex items-center gap-3">
+              <span className="font-mono-data tabular-nums text-xs text-[color:var(--ps-ink-secondary)]">
+                {formatTime(displayCurrentTime)}
+              </span>
+
+              <div className="relative h-9 flex-1 rounded-sm focus-within:outline">
+                {/* 底层背景 (Track) */}
+                <div className="absolute top-1/2 h-1 w-full -translate-y-1/2 rounded-full bg-[var(--ps-border-strong)]" />
+
+                {/* 已播放进度 (Fill) */}
+                <div
+                  className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-[var(--ps-accent)]"
+                  style={{ width: `${Math.min(100, (displayCurrentTime / safeDuration) * 100)}%` }}
+                />
+
+                {/* 拖拽指示器 (Thumb) */}
+                <div
+                  className="absolute top-1/2 -ml-1.5 size-3 -translate-y-1/2 rounded-full bg-[var(--ps-accent)]"
+                  style={{ left: `${Math.min(100, (displayCurrentTime / safeDuration) * 100)}%` }}
+                />
+
+                {/* 原生触控层 (Invisible Input) */}
+                <input
+                  type="range" aria-label="播放进度"
+                  min="0"
+                  max={effectiveDuration || 100}
+                  step="0.1"
+                  value={displayCurrentTime}
+                  onChange={(e) => {
+                    const newTime = Number(e.target.value);
+                    seekTo(newTime);
+                    syncTime(newTime);
+                  }}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                />
+              </div>
+
+              <span className="font-mono-data tabular-nums text-xs text-[color:var(--ps-ink-secondary)]">
+                {formatTime(effectiveDuration)}
+              </span>
+            </div>
+
+            {/* Buttons */}
+            {audioError && (
+              <p role="alert" className="mb-3 text-center text-xs text-[color:var(--ps-danger)]">
+                {audioError}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-evenly gap-1">
+              <button
+                onClick={() => {
+                  const newTime = Math.max(0, currentTime - 15);
+                  seekTo(newTime);
+                  syncTime(newTime);
+                }}
+                aria-label="后退 15 秒" className="ps-btn-ghost p-2.5"
+              >
+                <RotateCcw className="w-6 h-6 stroke-[1.5]" />
+              </button>
+
+              <motion.button
+                whileTap={{ scale: 0.9 }}
+                aria-label={isPlaying ? "暂停" : "播放"}
+                onClick={togglePlay}
+                className="ps-btn-primary size-14 rounded-full!"
+              >
+                {isPlaying ? (
+                  <Pause className="w-8 h-8 fill-current" />
+                ) : (
+                  <Play className="w-8 h-8 fill-current ml-1" />
+                )}
+              </motion.button>
+
+              <button
+                onClick={() => {
+                  const newTime = Math.min(effectiveDuration || currentTime + 15, currentTime + 15);
+                  seekTo(newTime);
+                  syncTime(newTime);
+                }}
+                aria-label="前进 15 秒" className="ps-btn-ghost p-2.5"
+              >
+                <RotateCw className="w-6 h-6 stroke-[1.5]" />
+              </button>
+              <div>
+                <PodcastPicker compact label="播放倍速" value={String(playbackRate)} options={speedOptions}
+                  onChange={value => updateTtsPreferences({ playbackRate: Number(value) })} />
+              </div>
             </div>
           </div>
         </section>
 
-        {/* Pane 2: Transcript View */}
-        <section className="min-w-full h-full snap-center relative flex flex-col">
-          {/* Top Blur Mask */}
-          <div className={cn(
-            "absolute top-0 left-0 right-0 h-24 z-10 pointer-events-none bg-gradient-to-b",
-            isDarkMode ? "from-[#151518] to-transparent" : "from-[#F9F8F6] to-transparent"
-          )} />
-          
-          <div 
+        <section className="ps-card flex min-h-[260px] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
+          <h2 className="font-display border-b border-[var(--ps-border)] px-5 py-3 font-semibold">同步文稿</h2>
+          <div
             ref={transcriptContainerRef}
             onScroll={handleScroll}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleScroll}
-            className="flex-1 overflow-y-auto hide-scrollbar px-6 relative"
+            className="relative min-h-0 flex-1 overflow-y-auto px-2 sm:px-4"
           >
             {/* Top Spacer */}
             <div aria-hidden="true" className="h-1/2" />
-            
-            <div className="transcript-list flex flex-col gap-6">
+
+            <div className="transcript-list flex flex-col gap-2">
               {showTranscriptDebugHints && currentAudioKind === 'document' && (
                 <div className="px-1">
                   <div
                     className={cn(
-                      "inline-flex items-center rounded-full border px-3 py-1 text-[11px] tracking-[0.16em] uppercase backdrop-blur-xl transition-opacity duration-300",
-                      isDarkMode
-                        ? "border-[#6B46C1]/18 bg-[#2D1B4E]/24 text-[#C4B5FD]"
-                        : "border-[#6B46C1]/14 bg-[#F4F0FF]/72 text-[#6B46C1]",
+                      "ps-tag bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]",
                       isWormholeAnimating && "opacity-0",
                     )}
                   >
@@ -684,49 +756,35 @@ export default function Player({
               {transcript.map((item) => {
                 const isActive = item.id === centeredId;
                 return (
-                  <div 
+                  <div
                     key={item.id}
                     ref={isActive ? activeItemRef : null}
                     aria-current={isActive ? 'true' : undefined}
                     onClick={() => void handleTranscriptTap(item)}
                     className={cn(
-                      "p-5 rounded-3xl transition-all duration-500 cursor-pointer",
-                      isActive 
-                        ? (isDarkMode ? "bg-white/10 scale-100 opacity-100" : "bg-black/5 scale-100 opacity-100")
-                        : "scale-95 opacity-40 hover:opacity-60"
+                      "cursor-pointer rounded-[var(--ps-radius-panel)] p-4 transition-colors",
+                      isActive ? "bg-[var(--ps-accent-soft)] text-[color:var(--ps-ink)]" : "text-[color:var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]"
                     )}
                   >
                     <div className={cn(
                       "text-[10px] font-bold uppercase tracking-wider mb-2",
-                      isActive ? (isDarkMode ? "text-[#D6BCFA]" : "text-[#6B46C1]") : (isDarkMode ? "text-gray-500" : "text-gray-400")
+                      isActive ? "text-[color:var(--ps-accent)]" : "text-[color:var(--ps-ink-muted)]"
                     )}>
                       {item.speaker}{item.voice ? ` · ${item.voice}` : ''}
                     </div>
-                    <p className={cn(
-                      "text-[17px] leading-relaxed font-serif transition-colors duration-500",
-                      isActive ? (isDarkMode ? "text-gray-100" : "text-gray-900") : (isDarkMode ? "text-gray-400" : "text-gray-500")
-                    )}>
+                    <p className="font-display text-base leading-relaxed sm:text-lg">
                       <MathRichText text={item.text} inline compact />
                     </p>
                     {showTranscriptDebugHints && isActive && (
                       <div className="mt-3">
-                        <div className={cn(
-                          "h-1.5 w-full overflow-hidden rounded-full",
-                          isDarkMode ? "bg-white/8" : "bg-black/6",
-                        )}>
+                        <div className="h-1 overflow-hidden rounded-full bg-[var(--ps-border)]">
                           <motion.div
-                            className={cn(
-                              "h-full rounded-full",
-                              isDarkMode ? "bg-[#C4B5FD]" : "bg-[#6B46C1]",
-                            )}
+                            className="h-full bg-[var(--ps-accent)]"
                             animate={{ width: `${getSegmentProgress(item.startTime, item.endTime) * 100}%` }}
                             transition={{ duration: 0.12, ease: 'linear' }}
                           />
                         </div>
-                        <div className={cn(
-                          "mt-1 flex items-center justify-between text-[10px] tracking-[0.16em] uppercase",
-                          isDarkMode ? "text-gray-500" : "text-gray-400",
-                        )}>
+                        <div className="mt-1 flex justify-between text-[10px] text-[color:var(--ps-ink-muted)]">
                           <span>句级近似</span>
                           <span>{Math.max(1, item.speechUnits || 1)} 段节奏单元</span>
                         </div>
@@ -736,9 +794,7 @@ export default function Player({
                       <div
                         className={cn(
                           "mt-3 text-[10px] uppercase tracking-[0.22em] transition-opacity duration-300",
-                          isActive
-                            ? (isDarkMode ? "text-[#C4B5FD]" : "text-[#6B46C1]")
-                            : (isDarkMode ? "text-gray-500" : "text-gray-400"),
+                          isActive ? "text-[color:var(--ps-accent)]" : "text-[color:var(--ps-ink-muted)]",
                           isWormholeAnimating && "opacity-0",
                         )}
                       >
@@ -751,112 +807,8 @@ export default function Player({
             </div>
             <div aria-hidden="true" className="transcript-tail h-1/2" />
           </div>
-
-          {/* Bottom Blur Mask */}
-          <div className={cn(
-            "absolute bottom-0 left-0 right-0 h-24 z-10 pointer-events-none bg-gradient-to-t",
-            isDarkMode ? "from-[#151518] to-transparent" : "from-[#F9F8F6] to-transparent"
-          )} />
         </section>
       </main>
-
-      {/* Bottom Controls (Fixed) */}
-      <footer className={cn(
-        "flex-shrink-0 pb-12 pt-6 px-8 w-full z-20 backdrop-blur-xl transition-colors duration-700",
-        isDarkMode ? "bg-[#151518]/80" : "bg-[#F9F8F6]/80"
-      )}>
-        <div className="max-w-md mx-auto">
-          {/* Progress Bar */}
-          <div className="flex items-center gap-4 mb-8">
-            <span className={cn("text-[10px] font-mono tracking-wider", isDarkMode ? "text-gray-500" : "text-gray-400")}>
-              {formatTime(displayCurrentTime)}
-            </span>
-            
-            <div className="flex-1 relative w-full h-1.5 group cursor-pointer">
-              {/* 底层背景 (Track) */}
-              <div className={cn("absolute top-1/2 -translate-y-1/2 w-full h-1 rounded-full", isDarkMode ? "bg-gray-800" : "bg-gray-200")} />
-              
-              {/* 已播放进度 (Fill) */}
-              <div 
-                className={cn("absolute left-0 top-1/2 -translate-y-1/2 h-1 rounded-full transition-colors duration-700", isDarkMode ? "bg-white" : "bg-gray-900")} 
-                style={{ width: `${Math.min(100, (displayCurrentTime / safeDuration) * 100)}%` }}
-              />
-              
-              {/* 悬停/拖拽指示器 (Thumb) */}
-              <div 
-                className={cn("absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full opacity-0 group-hover:opacity-100 group-active:opacity-100 transition-opacity duration-200 -ml-1.5", isDarkMode ? "bg-white" : "bg-gray-900")} 
-                style={{ left: `${Math.min(100, (displayCurrentTime / safeDuration) * 100)}%` }}
-              />
-              
-              {/* 原生触控层 (Invisible Input) */}
-              <input 
-                type="range" 
-                min="0" 
-                max={effectiveDuration || 100} 
-                step="0.1" 
-                value={displayCurrentTime} 
-                onChange={(e) => {
-                  const newTime = Number(e.target.value);
-                  seekTo(newTime);
-                  syncTime(newTime);
-                }} 
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
-              />
-            </div>
-
-            <span className={cn("text-[10px] font-mono tracking-wider", isDarkMode ? "text-gray-500" : "text-gray-400")}>
-              {formatTime(effectiveDuration)}
-            </span>
-          </div>
-
-          {/* Buttons */}
-          {audioError && (
-            <p role="alert" className="mb-3 text-center text-xs text-rose-500">
-              {audioError}
-            </p>
-          )}
-          <div className="relative flex items-center justify-center gap-[clamp(0.5rem,4vw,3rem)]">
-            <button 
-              onClick={() => {
-                const newTime = Math.max(0, currentTime - 15);
-                seekTo(newTime);
-                syncTime(newTime);
-              }}
-              className={cn("transition-colors", isDarkMode ? "text-gray-400 hover:text-white" : "text-gray-500 hover:text-gray-900")}
-            >
-              <RotateCcw className="w-6 h-6 stroke-[1.5]" />
-            </button>
-            
-            <motion.button 
-              whileTap={{ scale: 0.9 }}
-              aria-label={isPlaying ? "暂停" : "播放"}
-              onClick={togglePlay}
-              className={cn("w-20 h-20 rounded-full flex items-center justify-center shadow-lg transition-colors duration-700", isDarkMode ? "bg-white text-black" : "bg-black text-white")}
-            >
-              {isPlaying ? (
-                <Pause className="w-8 h-8 fill-current" />
-              ) : (
-                <Play className="w-8 h-8 fill-current ml-1" />
-              )}
-            </motion.button>
-            
-            <button 
-              onClick={() => {
-                const newTime = Math.min(effectiveDuration || currentTime + 15, currentTime + 15);
-                seekTo(newTime);
-                syncTime(newTime);
-              }}
-              className={cn("transition-colors", isDarkMode ? "text-gray-400 hover:text-white" : "text-gray-500 hover:text-gray-900")}
-            >
-              <RotateCw className="w-6 h-6 stroke-[1.5]" />
-            </button>
-            <div className="absolute right-0">
-              <PodcastPicker compact label="播放倍速" value={String(playbackRate)} options={speedOptions}
-                onChange={value => updateTtsPreferences({ playbackRate: Number(value) })} />
-            </div>
-          </div>
-        </div>
-      </footer>
 
       {playerRootRef.current
         ? createPortal(
@@ -868,18 +820,14 @@ export default function Player({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.16, ease: 'easeOut' }}
-                  className={cn(
-                    'absolute right-6 top-[72px] z-[70] min-w-[180px] rounded-2xl border p-2 shadow-2xl backdrop-blur-2xl',
-                    isDarkMode ? 'border-white/10 bg-[#1C1C1E]/95' : 'border-black/8 bg-white/95',
-                  )}
+                  className="ps-card-elevated absolute right-4 top-14 z-[70] min-w-[180px] p-2"
                 >
                   {!isAudioCachedLocally && (
                     <button
                       onClick={() => void handleDownloadToLocal()}
                       disabled={isAudioActionPending || !audioUrl || audioUrl.startsWith('blob:')}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors',
-                        isDarkMode ? 'text-gray-100 hover:bg-white/8' : 'text-gray-800 hover:bg-black/4',
+                        'ps-btn-ghost w-full px-3 py-2.5 text-sm',
                         (isAudioActionPending || !audioUrl || audioUrl.startsWith('blob:')) &&
                           'cursor-not-allowed opacity-50',
                       )}
@@ -890,10 +838,7 @@ export default function Player({
                   )}
                   {isAudioCachedLocally && (
                     <div
-                      className={cn(
-                        'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm',
-                        isDarkMode ? 'text-emerald-200' : 'text-emerald-700',
-                      )}
+                      className="flex items-center gap-3 px-3 py-2.5 text-sm text-[color:var(--ps-success)]"
                     >
                       <Check className="h-4 w-4" />
                       <span>已缓存到本机</span>
@@ -904,8 +849,7 @@ export default function Player({
                       onClick={() => void handleDeleteLocalAudio()}
                       disabled={isAudioActionPending}
                       className={cn(
-                        'mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors',
-                        isDarkMode ? 'text-red-200 hover:bg-red-500/10' : 'text-red-700 hover:bg-red-50',
+                        'mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-[color:var(--ps-danger)] hover:bg-[var(--ps-danger-soft)]',
                         isAudioActionPending && 'cursor-not-allowed opacity-50',
                       )}
                     >

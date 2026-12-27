@@ -110,8 +110,8 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
       onCancel={onClose}
       aria-label="本机收件箱"
       className={
-        'm-auto w-[min(94vw,640px)] rounded-3xl p-0 shadow-2xl backdrop:bg-slate-950/35 ' +
-        (dark ? 'bg-[#1e2026] text-slate-100' : 'bg-white text-slate-800')
+        'ps-card-elevated m-auto w-[min(94vw,640px)] p-0 text-[var(--ps-ink)] backdrop:bg-black/40 ' +
+        (dark ? 'scheme-dark' : 'scheme-light')
       }
     >
       <input
@@ -128,12 +128,12 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
       <div className="flex max-h-[85dvh] flex-col gap-4 p-5 sm:p-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="rounded-xl bg-violet-500/15 p-2 text-violet-500">
+            <span className="rounded-xl bg-[var(--ps-accent-soft)] p-2 text-[var(--ps-accent)]">
               <Clock size={18} />
             </span>
             <div>
-              <h2 className="text-lg font-semibold">本机收件箱</h2>
-              <p className="text-[11px] opacity-70">
+              <h2 className="font-display text-lg font-semibold">本机收件箱</h2>
+              <p className="text-[11px] text-[var(--ps-ink-secondary)]">
                 共 {entries.length} 份 · 占用 {formatByteSize(totalBytes)}
               </p>
             </div>
@@ -143,7 +143,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
           </button>
         </div>
 
-        <p className="rounded-xl bg-slate-400/10 px-3 py-2 text-xs leading-5 opacity-80">
+        <p className="ps-card-subtle px-3 py-2 text-xs leading-5 opacity-80">
           此处仅保存你选择「稍后处理」的本机私有副本，与书架「待整理」文件夹完全分离；默认不上传、不进入全文或语义搜索。
         </p>
 
@@ -151,7 +151,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-xl bg-[#6B46C1] px-3 py-2 text-xs font-medium text-white"
+            className="ps-btn-primary px-3 py-2 text-xs"
           >
             <FolderOpen size={15} />
             打开本地文件临时查看
@@ -159,15 +159,15 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
         </div>
 
         {notice && (
-          <p role="status" className="text-xs text-teal-600 dark:text-teal-400">
+          <p role="status" className="text-xs text-[var(--ps-success)]">
             {notice}
           </p>
         )}
 
         <div className="space-y-2.5 overflow-y-auto overscroll-contain">
-          {loading && <p className="py-6 text-center text-sm opacity-70">读取本机收件箱…</p>}
+          {loading && <p className="py-6 text-center text-sm text-[var(--ps-ink-secondary)]">读取本机收件箱…</p>}
           {!loading && entries.length === 0 && (
-            <p className="py-8 text-center text-sm opacity-65">
+            <p className="py-8 text-center text-sm text-[var(--ps-ink-secondary)]">
               暂无待处理副本。从微信 / QQ 分享或选择本地文件时可存到这里。
             </p>
           )}
@@ -177,11 +177,11 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
               return (
                 <article
                   key={`${entry.storage}:${entry.id}`}
-                  className="flex flex-col gap-2 rounded-2xl border border-current/10 bg-slate-400/5 p-3.5 text-sm sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-2 ps-card p-3.5 text-sm sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <p className="break-all font-medium">{entry.fileName}</p>
-                    <p className="text-[11px] opacity-65">
+                    <p className="text-[11px] text-[var(--ps-ink-secondary)]">
                       {formatByteSize(entry.byteSize)} · {entry.createdAt.slice(0, 16).replace('T', ' ')}
                     </p>
                   </div>
@@ -190,7 +190,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
                       type="button"
                       disabled={busy}
                       onClick={() => void handleOpenEntry(entry)}
-                      className="flex items-center gap-1 rounded-lg bg-[#6B46C1] px-2.5 py-1.5 font-medium text-white disabled:opacity-40"
+                      className="ps-btn-primary px-2.5 py-1.5 disabled:opacity-40"
                     >
                       <Eye size={13} />
                       临时查看
@@ -199,7 +199,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
                       type="button"
                       disabled={busy}
                       onClick={() => void handlePromoteToShelf(entry)}
-                      className="flex items-center gap-1 rounded-lg border border-current/15 px-2.5 py-1.5 hover:bg-slate-400/10 disabled:opacity-40"
+                      className="ps-btn-secondary px-2.5 py-1.5 disabled:opacity-40"
                     >
                       <Upload size={13} />
                       转入书架
@@ -209,7 +209,7 @@ export default function ReadLaterInbox({ dark, onClose, onOpenSession }: ReadLat
                       disabled={busy}
                       aria-label={`删除 ${entry.fileName}`}
                       onClick={() => void handleDeleteEntry(entry)}
-                      className="flex items-center gap-1 rounded-lg border border-rose-500/25 px-2 py-1.5 text-rose-600 hover:bg-rose-500/10 disabled:opacity-40 dark:text-rose-300"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[var(--ps-danger)] hover:bg-[var(--ps-danger-soft)] disabled:opacity-40"
                     >
                       <Trash2 size={13} />
                     </button>

@@ -243,14 +243,14 @@ export function TerminologyManagerModal({
       role="region"
       aria-label="术语词典管理"
       className={
-        'absolute inset-0 z-30 flex flex-col gap-3 rounded-3xl p-4 sm:p-6 ' +
-        (dark ? 'bg-[#1b1d24] text-slate-100' : 'bg-[#fbfafc] text-slate-800')
+        'ps-card-elevated absolute inset-0 z-30 flex flex-col gap-3 p-4 text-[var(--ps-ink)] sm:p-6 ' +
+        (dark ? 'scheme-dark' : 'scheme-light')
       }
     >
       <div className="flex shrink-0 items-center justify-between gap-2">
         <div>
-          <h3 className="text-base font-semibold">术语词典管理</h3>
-          <p className="text-[11px] opacity-65">
+          <h3 className="font-display text-base font-semibold">术语词典管理</h3>
+          <p className="text-[11px] text-[var(--ps-ink-secondary)]">
             已确认词条会双向扩展检索；撤销后立即递增版本号并失效缓存。
           </p>
         </div>
@@ -259,7 +259,7 @@ export function TerminologyManagerModal({
             type="button"
             disabled={syncing}
             onClick={() => void handleSyncAll()}
-            className="flex items-center gap-1 rounded-lg border border-current/15 px-2.5 py-1.5 text-xs disabled:opacity-50"
+            className="ps-btn-secondary px-2.5 py-1.5 text-xs disabled:opacity-50"
           >
             <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />
             <span>同步到云端</span>
@@ -272,7 +272,7 @@ export function TerminologyManagerModal({
 
       <form
         onSubmit={(e) => void handleAdd(e)}
-        className="shrink-0 space-y-2 rounded-2xl border border-current/10 bg-slate-400/5 p-3"
+        className="shrink-0 space-y-2 ps-card p-3"
       >
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <input
@@ -280,21 +280,21 @@ export function TerminologyManagerModal({
             value={newLeft}
             onChange={(e) => setNewLeft(e.target.value)}
             placeholder="左词（如 PEFT）"
-            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
+            className="ps-select px-2.5 py-1.5 text-base sm:text-sm"
           />
           <input
             type="text"
             value={newRight}
             onChange={(e) => setNewRight(e.target.value)}
             placeholder="右词（如 参数高效微调）"
-            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
+            className="ps-select px-2.5 py-1.5 text-base sm:text-sm"
           />
           <input
             type="text"
             value={newDomain}
             onChange={(e) => setNewDomain(e.target.value)}
             placeholder="领域（可选，如 ML）"
-            className="rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
+            className="ps-select px-2.5 py-1.5 text-base sm:text-sm"
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -308,7 +308,7 @@ export function TerminologyManagerModal({
           </label>
           <button
             type="submit"
-            className="flex items-center gap-1 rounded-lg bg-[#6B46C1] px-3 py-1.5 font-medium text-white"
+            className="ps-btn-primary px-3 py-1.5"
           >
             <Plus size={14} />
             <span>新增词条</span>
@@ -317,7 +317,7 @@ export function TerminologyManagerModal({
       </form>
 
       {notice && (
-        <p role="status" className="shrink-0 text-xs text-teal-600 dark:text-teal-400">
+        <p role="status" className="shrink-0 text-xs text-[var(--ps-success)]">
           {notice}
         </p>
       )}
@@ -328,13 +328,13 @@ export function TerminologyManagerModal({
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
           placeholder="筛选词条…"
-          className="min-w-[140px] flex-1 rounded-lg border border-current/15 bg-transparent px-2.5 py-1.5 text-base sm:text-xs outline-none"
+          className="ps-select min-w-[140px] flex-1 px-2.5 py-1.5 text-base sm:text-sm"
         />
         <select
           aria-label="词条状态筛选"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-          className="rounded-lg border border-current/15 bg-transparent px-2 py-1.5 outline-none"
+          className="ps-select px-2 py-1.5"
         >
           <option value="all">全部状态 ({allEntries.length})</option>
           <option value="confirmed">已确认</option>
@@ -345,7 +345,7 @@ export function TerminologyManagerModal({
             aria-label="词条领域筛选"
             value={domainFilter}
             onChange={(e) => setDomainFilter(e.target.value)}
-            className="rounded-lg border border-current/15 bg-transparent px-2 py-1.5 outline-none"
+            className="ps-select px-2 py-1.5"
           >
             <option value="">全部领域</option>
             {domains.map((d) => (
@@ -359,14 +359,14 @@ export function TerminologyManagerModal({
 
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain text-xs">
         {filteredEntries.length === 0 ? (
-          <p className="py-6 text-center opacity-60">暂无符合条件的词条。</p>
+          <p className="py-6 text-center text-[var(--ps-ink-secondary)]">暂无符合条件的词条。</p>
         ) : (
           filteredEntries.map((entry) => {
             const isEditing = editingId === entry.id;
             return (
               <div
                 key={entry.id}
-                className="rounded-xl border border-current/10 bg-slate-400/5 p-3"
+                className="ps-card p-3"
               >
                 {isEditing ? (
                   <div className="space-y-2">
@@ -374,18 +374,18 @@ export function TerminologyManagerModal({
                       <input
                         value={editLeft}
                         onChange={(e) => setEditLeft(e.target.value)}
-                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 text-base sm:text-xs outline-none"
+                        className="ps-select px-2 py-1 text-base sm:text-sm"
                       />
                       <input
                         value={editRight}
                         onChange={(e) => setEditRight(e.target.value)}
-                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 text-base sm:text-xs outline-none"
+                        className="ps-select px-2 py-1 text-base sm:text-sm"
                       />
                       <input
                         value={editDomain}
                         onChange={(e) => setEditDomain(e.target.value)}
                         placeholder="领域"
-                        className="rounded-lg border border-current/15 bg-transparent px-2 py-1 text-base sm:text-xs outline-none"
+                        className="ps-select px-2 py-1 text-base sm:text-sm"
                       />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -399,13 +399,13 @@ export function TerminologyManagerModal({
                           <span>同步时允许参与云端语义检索</span>
                         </label>
                       ) : (
-                        <span className="opacity-60">撤销状态不会写入云端检索索引</span>
+                        <span className="text-[var(--ps-ink-secondary)]">撤销状态不会写入云端检索索引</span>
                       )}
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => void handleSaveEdit(entry.id)}
-                          className="flex items-center gap-1 rounded-lg bg-[#6B46C1] px-2.5 py-1 text-white"
+                          className="ps-btn-primary px-2.5 py-1"
                         >
                           <Check size={13} />
                           <span>保存</span>
@@ -413,7 +413,7 @@ export function TerminologyManagerModal({
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="rounded-lg border border-current/15 px-2.5 py-1"
+                          className="ps-btn-secondary px-2.5 py-1"
                         >
                           取消
                         </button>
@@ -429,21 +429,21 @@ export function TerminologyManagerModal({
                         <strong className="break-words"><MathRichText text={entry.right} inline compact /></strong>
                         <span
                           className={
-                            'rounded px-1.5 py-0.5 text-[10px] font-medium ' +
+                            'ps-tag ' +
                             (entry.status === 'confirmed'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-slate-500/20 opacity-75')
+                              ? 'bg-[var(--ps-success-soft)] text-[var(--ps-success)]'
+                              : 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink-secondary)]')
                           }
                         >
                           {entry.status === 'confirmed' ? '已确认' : '已撤销'}
                         </span>
                         {entry.domain && (
-                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-700 dark:text-violet-300">
+                          <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
                             <MathRichText text={entry.domain} inline compact />
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] opacity-55">
+                      <p className="text-[11px] text-[var(--ps-ink-secondary)]">
                         更新于 {entry.updatedAt.slice(0, 10)}
                         {entry.sourceDocId ? ' · 关联文档词条' : ''}
                       </p>
@@ -453,14 +453,14 @@ export function TerminologyManagerModal({
                         type="button"
                         aria-label={`编辑 ${entry.left}`}
                         onClick={() => startEdit(entry)}
-                        className="rounded-lg border border-current/15 p-1.5 opacity-80 hover:opacity-100"
+                        className="ps-btn-secondary p-1.5"
                       >
                         <Pencil size={13} />
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleRevokeOrRestore(entry)}
-                        className="flex items-center gap-1 rounded-lg border border-current/15 px-2 py-1 opacity-85 hover:opacity-100"
+                        className="ps-btn-secondary px-2 py-1"
                       >
                         {entry.status === 'confirmed' ? (
                           <span>撤销</span>
@@ -475,7 +475,7 @@ export function TerminologyManagerModal({
                         type="button"
                         aria-label={`删除 ${entry.left}`}
                         onClick={() => handleDelete(entry)}
-                        className="rounded-lg border border-current/15 p-1.5 text-rose-600 opacity-80 hover:opacity-100 dark:text-rose-400"
+                        className="inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[var(--ps-danger)] hover:bg-[var(--ps-danger-soft)]"
                       >
                         <Trash2 size={13} />
                       </button>

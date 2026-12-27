@@ -1,0 +1,237 @@
+/* PageSail UI Prototype — Multi-Aesthetic Design Token System
+ * 3 Aesthetics × 2 Modes (Light / Dark)
+ * Default: Editorial Paper & Ink (温润纸感编辑风)
+ * Compatible with Android WebView 120+ (Baseline CSS Custom Properties & color-mix fallback-safe hex values).
+ */
+
+:root,
+html[data-aesthetic='editorial'][data-theme='light'] {
+  --ps-bg: #FAF7F2;
+  --ps-bg-subtle: #F3EFE7;
+  --ps-surface: #FFFFFF;
+  --ps-surface-raised: #FFFDF9;
+  --ps-surface-tint: #F1EDE5;
+  --ps-ink: #1C2124;
+  --ps-ink-secondary: #4A5359;
+  --ps-ink-muted: #667077;
+  --ps-border: rgba(28, 33, 36, 0.10);
+  --ps-border-strong: rgba(28, 33, 36, 0.18);
+  --ps-accent: #1B4D5C;
+  --ps-accent-hover: #143C48;
+  --ps-accent-soft: #E6F0F3;
+  --ps-accent-ink: #FFFFFF;
+  --ps-warm: #B4693E;
+  --ps-warm-soft: #F9EFE8;
+  --ps-warm-ink: #7F4421;
+  --ps-success: #2A6E58;
+  --ps-success-soft: #E8F4EF;
+  --ps-warn: #A3681B;
+  --ps-warn-soft: #FBF2E1;
+  --ps-danger: #A63A3A;
+  --ps-danger-soft: #F9ECEC;
+  --ps-shadow-sm: 0 1px 2px rgba(28, 33, 36, 0.05), 0 4px 12px rgba(28, 33, 36, 0.04);
+  --ps-shadow-md: 0 6px 20px rgba(28, 33, 36, 0.08), 0 1px 3px rgba(28, 33, 36, 0.05);
+  --ps-shadow-lg: 0 16px 40px rgba(28, 33, 36, 0.12), 0 4px 12px rgba(28, 33, 36, 0.06);
+  --ps-radius-card: 16px;
+  --ps-radius-panel: 14px;
+  --ps-radius-control: 10px;
+  --ps-font-display: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+  --ps-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(250, 247, 242, 0.96) 0%, rgba(250, 247, 242, 0.90) 42%, rgba(250, 247, 242, 0.30) 74%, rgba(250, 247, 242, 0.06) 100%);
+  --ps-selection-bg: #DCEBEE;
+  --ps-selection-ink: #12343F;
+  --ps-wormhole-bg: rgba(27, 77, 92, 0.10);
+  --ps-wormhole-ring: rgba(27, 77, 92, 0.32);
+  --ps-scrollbar-thumb: rgba(28, 33, 36, 0.22);
+  --ps-scrollbar-track: transparent;
+}
+
+html[data-aesthetic='editorial'][data-theme='dark'] {
+  --ps-bg: #131416;
+  --ps-bg-subtle: #181A1D;
+  --ps-surface: #1B1D20;
+  --ps-surface-raised: #22252A;
+  --ps-surface-tint: #25292F;
+  --ps-ink: #EAE6DF;
+  --ps-ink-secondary: #B8B2A8;
+  --ps-ink-muted: #938D83;
+  --ps-border: rgba(234, 230, 223, 0.10);
+  --ps-border-strong: rgba(234, 230, 223, 0.19);
+  --ps-accent: #6AB8C8;
+  --ps-accent-hover: #83C7D5;
+  --ps-accent-soft: rgba(106, 184, 200, 0.15);
+  --ps-accent-ink: #0E1A1E;
+  --ps-warm: #D48A5C;
+  --ps-warm-soft: rgba(212, 138, 92, 0.16);
+  --ps-warm-ink: #EBB591;
+  --ps-success: #6BC1A1;
+  --ps-success-soft: rgba(107, 193, 161, 0.15);
+  --ps-warn: #E2B15B;
+  --ps-warn-soft: rgba(226, 177, 91, 0.15);
+  --ps-danger: #E07D7D;
+  --ps-danger-soft: rgba(224, 125, 125, 0.15);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32), 0 4px 12px rgba(0, 0, 0, 0.24);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.38), 0 2px 6px rgba(0, 0, 0, 0.24);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.50), 0 4px 14px rgba(0, 0, 0, 0.30);
+  --ps-hero-scrim: linear-gradient(90deg, rgba(23, 25, 29, 0.96) 0%, rgba(23, 25, 29, 0.90) 44%, rgba(23, 25, 29, 0.42) 76%, rgba(23, 25, 29, 0.22) 100%);
+  --ps-selection-bg: rgba(106, 184, 200, 0.30);
+  --ps-selection-ink: #F4F9FA;
+  --ps-wormhole-bg: rgba(106, 184, 200, 0.16);
+  --ps-wormhole-ring: rgba(106, 184, 200, 0.45);
+  --ps-scrollbar-thumb: rgba(234, 230, 223, 0.22);
+}
+
+/* Preset B: Swiss Precision (极简瑞士工具风) */
+html[data-aesthetic='swiss'][data-theme='light'] {
+  --ps-bg: #F7F8FA;
+  --ps-bg-subtle: #EFF1F5;
+  --ps-surface: #FFFFFF;
+  --ps-surface-raised: #FFFFFF;
+  --ps-surface-tint: #F1F3F7;
+  --ps-ink: #111318;
+  --ps-ink-secondary: #434956;
+  --ps-ink-muted: #646B78;
+  --ps-border: rgba(17, 19, 24, 0.11);
+  --ps-border-strong: rgba(17, 19, 24, 0.22);
+  --ps-accent: #1D4ED8;
+  --ps-accent-hover: #1E40AF;
+  --ps-accent-soft: #EBF1FE;
+  --ps-accent-ink: #FFFFFF;
+  --ps-warm: #0F766E;
+  --ps-warm-soft: #E8F5F3;
+  --ps-warm-ink: #0C5852;
+  --ps-success: #0F766E;
+  --ps-success-soft: #E8F5F3;
+  --ps-warn: #B45309;
+  --ps-warn-soft: #FEF3E2;
+  --ps-danger: #BE123C;
+  --ps-danger-soft: #FDECEE;
+  --ps-shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.05);
+  --ps-shadow-md: 0 6px 18px rgba(17, 19, 24, 0.08);
+  --ps-shadow-lg: 0 16px 40px rgba(17, 19, 24, 0.12);
+  --ps-radius-card: 12px;
+  --ps-radius-panel: 10px;
+  --ps-radius-control: 8px;
+  --ps-font-display: "Inter", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.88) 42%, rgba(255, 255, 255, 0.26) 76%, rgba(255, 255, 255, 0.05) 100%);
+  --ps-selection-bg: #DCE7FE;
+  --ps-selection-ink: #112C76;
+  --ps-wormhole-bg: rgba(29, 78, 216, 0.08);
+  --ps-wormhole-ring: rgba(29, 78, 216, 0.30);
+}
+
+html[data-aesthetic='swiss'][data-theme='dark'] {
+  --ps-bg: #0E1013;
+  --ps-bg-subtle: #13161B;
+  --ps-surface: #16191F;
+  --ps-surface-raised: #1C2028;
+  --ps-surface-tint: #20252F;
+  --ps-ink: #EDF0F5;
+  --ps-ink-secondary: #B1B8C4;
+  --ps-ink-muted: #868F9E;
+  --ps-border: rgba(237, 240, 245, 0.11);
+  --ps-border-strong: rgba(237, 240, 245, 0.22);
+  --ps-accent: #60A5FA;
+  --ps-accent-hover: #7BB7FC;
+  --ps-accent-soft: rgba(96, 165, 250, 0.16);
+  --ps-accent-ink: #0C1628;
+  --ps-warm: #2DD4BF;
+  --ps-warm-soft: rgba(45, 212, 191, 0.15);
+  --ps-warm-ink: #84E9DC;
+  --ps-success: #2DD4BF;
+  --ps-success-soft: rgba(45, 212, 191, 0.15);
+  --ps-warn: #FBBF24;
+  --ps-warn-soft: rgba(251, 191, 36, 0.15);
+  --ps-danger: #FB7185;
+  --ps-danger-soft: rgba(251, 113, 133, 0.16);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.56);
+  --ps-radius-card: 12px;
+  --ps-radius-panel: 10px;
+  --ps-radius-control: 8px;
+  --ps-font-display: "Inter", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(22, 25, 31, 0.96) 0%, rgba(22, 25, 31, 0.89) 44%, rgba(22, 25, 31, 0.45) 76%, rgba(22, 25, 31, 0.24) 100%);
+  --ps-selection-bg: rgba(96, 165, 250, 0.30);
+  --ps-selection-ink: #FFFFFF;
+  --ps-wormhole-bg: rgba(96, 165, 250, 0.15);
+  --ps-wormhole-ring: rgba(96, 165, 250, 0.45);
+}
+
+/* Preset C: Maritime Cartography (海图博物东方风) */
+html[data-aesthetic='maritime'][data-theme='light'] {
+  --ps-bg: #F4EFE4;
+  --ps-bg-subtle: #EBE4D5;
+  --ps-surface: #FCF9F2;
+  --ps-surface-raised: #FFFDF8;
+  --ps-surface-tint: #EDE6D7;
+  --ps-ink: #1C242E;
+  --ps-ink-secondary: #43505E;
+  --ps-ink-muted: #606D7A;
+  --ps-border: rgba(30, 58, 95, 0.13);
+  --ps-border-strong: rgba(30, 58, 95, 0.24);
+  --ps-accent: #1E3A5F;
+  --ps-accent-hover: #162B47;
+  --ps-accent-soft: #E4EAF2;
+  --ps-accent-ink: #FCF9F2;
+  --ps-warm: #B84336;
+  --ps-warm-soft: #F9E9E6;
+  --ps-warm-ink: #8C2D22;
+  --ps-success: #2C6657;
+  --ps-success-soft: #E5F0EC;
+  --ps-warn: #9A671F;
+  --ps-warn-soft: #F6ECD8;
+  --ps-danger: #B84336;
+  --ps-danger-soft: #F9E9E6;
+  --ps-shadow-sm: 0 1px 2px rgba(28, 36, 46, 0.06), 0 4px 12px rgba(28, 36, 46, 0.05);
+  --ps-shadow-md: 0 6px 20px rgba(28, 36, 46, 0.09);
+  --ps-shadow-lg: 0 16px 40px rgba(28, 36, 46, 0.14);
+  --ps-radius-card: 14px;
+  --ps-radius-panel: 12px;
+  --ps-radius-control: 9px;
+  --ps-font-display: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(244, 239, 228, 0.96) 0%, rgba(244, 239, 228, 0.89) 42%, rgba(244, 239, 228, 0.28) 74%, rgba(244, 239, 228, 0.05) 100%);
+  --ps-selection-bg: #D9E4F1;
+  --ps-selection-ink: #162B47;
+  --ps-wormhole-bg: rgba(30, 58, 95, 0.10);
+  --ps-wormhole-ring: rgba(184, 67, 54, 0.34);
+}
+
+html[data-aesthetic='maritime'][data-theme='dark'] {
+  --ps-bg: #10171D;
+  --ps-bg-subtle: #141D25;
+  --ps-surface: #17222B;
+  --ps-surface-raised: #1D2B36;
+  --ps-surface-tint: #22323F;
+  --ps-ink: #EAE4D8;
+  --ps-ink-secondary: #B4BCC4;
+  --ps-ink-muted: #8B97A2;
+  --ps-border: rgba(234, 228, 216, 0.11);
+  --ps-border-strong: rgba(234, 228, 216, 0.22);
+  --ps-accent: #7DA7D9;
+  --ps-accent-hover: #96B9E3;
+  --ps-accent-soft: rgba(125, 167, 217, 0.16);
+  --ps-accent-ink: #0E1924;
+  --ps-warm: #E06C5E;
+  --ps-warm-soft: rgba(224, 108, 94, 0.17);
+  --ps-warm-ink: #F1ADA5;
+  --ps-success: #6EBFA6;
+  --ps-success-soft: rgba(110, 191, 166, 0.15);
+  --ps-warn: #E2B86B;
+  --ps-warn-soft: rgba(226, 184, 107, 0.15);
+  --ps-danger: #E06C5E;
+  --ps-danger-soft: rgba(224, 108, 94, 0.17);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.54);
+  --ps-radius-card: 14px;
+  --ps-radius-panel: 12px;
+  --ps-radius-control: 9px;
+  --ps-font-display: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(20, 29, 37, 0.96) 0%, rgba(20, 29, 37, 0.90) 44%, rgba(20, 29, 37, 0.42) 76%, rgba(20, 29, 37, 0.22) 100%);
+  --ps-selection-bg: rgba(125, 167, 217, 0.28);
+  --ps-selection-ink: #F7F3EA;
+  --ps-wormhole-bg: rgba(125, 167, 217, 0.14);
+  --ps-wormhole-ring: rgba(224, 108, 94, 0.45);
+}

@@ -9,7 +9,7 @@ import {
   Languages,
   Search,
   ShieldCheck,
-  Sparkles,
+  Layers,
   Upload,
   X,
   ZoomIn,
@@ -88,11 +88,11 @@ export type TempReadingWorkbenchProps = {
 const EMPTY_FILING: Filing = { folders: [], locations: {} };
 
 const MATCH_BADGE_CLASSES: Record<SearchMatchType, string> = {
-  literal: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-  translation_literal: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
-  confirmed_term: 'bg-[rgba(107,70,193,0.12)] text-[#5B35B5] dark:bg-[rgba(167,139,250,0.18)] dark:text-[#DDD6FE]',
-  semantic: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-  relation: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  literal: 'bg-[var(--ps-success-soft)] text-[var(--ps-success)]',
+  translation_literal: 'bg-[var(--ps-warm-soft)] text-[var(--ps-warm-ink)]',
+  confirmed_term: 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]',
+  semantic: 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink-secondary)]',
+  relation: 'bg-[var(--ps-warn-soft)] text-[var(--ps-warm-ink)]',
 };
 
 const loadSafeFiling = (device: string): Filing => {
@@ -557,30 +557,24 @@ export default function TempReadingWorkbench({
       role="dialog"
       aria-modal="true"
       aria-label="临时阅读对照工作台"
-      className={
-        'fixed inset-0 z-[201] flex flex-col ' +
-        (dark ? 'bg-[#12141a] text-slate-100' : 'bg-[#F5F4F0] text-slate-800')
-      }
+      className="fixed inset-0 z-[201] flex flex-col bg-[var(--ps-bg)] text-[var(--ps-ink)]"
     >
       <header
-        className={
-          'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-5 ' +
-          (dark ? 'border-slate-700/70 bg-[#1a1d24]' : 'border-slate-200 bg-white')
-        }
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2.5 sm:px-5"
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭临时阅读工作台"
-            className="rounded-xl p-1.5 hover:bg-slate-500/15"
+            className="ps-btn-ghost p-1.5"
           >
             <X size={19} />
           </button>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{session.fileName}</p>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] opacity-75">
-              <span className="rounded bg-[rgba(107,70,193,0.12)] px-1.5 py-0.5 font-medium text-[#5B35B5] dark:bg-[rgba(167,139,250,0.2)] dark:text-[#DDD6FE]">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ps-ink-secondary)]">
+              <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
                 {session.openMode === 'read_later' ? '本机收件箱' : '仅本次查看'}
               </span>
               <span>{formatByteSize(session.byteSize)}</span>
@@ -599,7 +593,7 @@ export default function TempReadingWorkbench({
               type="button"
               disabled={actionBusy}
               onClick={() => void handleSaveReadLater()}
-              className="flex items-center gap-1 rounded-lg border border-current/15 px-2.5 py-1.5 font-medium hover:bg-slate-500/10 disabled:opacity-40"
+              className="ps-btn-secondary px-2.5 py-1.5 disabled:opacity-40"
             >
               <Clock size={14} />
               稍后处理
@@ -609,7 +603,7 @@ export default function TempReadingWorkbench({
             type="button"
             disabled={actionBusy}
             onClick={() => setConfirmPromote(true)}
-            className="flex items-center gap-1 rounded-lg bg-[#6B46C1] px-2.5 py-1.5 font-medium text-white disabled:opacity-40"
+            className="ps-btn-primary px-2.5 py-1.5 disabled:opacity-40"
           >
             <Upload size={14} />
             加入书架
@@ -618,7 +612,7 @@ export default function TempReadingWorkbench({
       </header>
 
       {confirmPromote && (
-        <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
+        <div className="shrink-0 border-b border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] px-4 py-2 text-xs text-[var(--ps-warm-ink)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
               确认将「{session.fileName}」加入书架上传队列？联网后原件将发送至云端解析并建立检索索引。
@@ -628,14 +622,14 @@ export default function TempReadingWorkbench({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handlePromoteToShelf()}
-                className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-40"
+                className="ps-btn-primary px-2.5 py-1 disabled:opacity-40"
               >
                 确认加入书架
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmPromote(false)}
-                className="rounded-md border border-current/25 px-2 py-1"
+                className="ps-btn-secondary px-2 py-1"
               >
                 取消
               </button>
@@ -647,7 +641,7 @@ export default function TempReadingWorkbench({
       {notice && (
         <div
           role="status"
-          className="shrink-0 border-b border-teal-500/25 bg-teal-500/10 px-4 py-2 text-xs text-teal-800 dark:text-teal-200"
+          className="shrink-0 border-b border-[var(--ps-success)] bg-[var(--ps-success-soft)] px-4 py-2 text-xs text-[var(--ps-success)]"
         >
           {notice}
         </div>
@@ -656,22 +650,15 @@ export default function TempReadingWorkbench({
       <div
         role="tablist"
         aria-label="移动视图切换"
-        className={
-          'grid shrink-0 grid-cols-2 gap-1 border-b p-2 text-xs md:hidden ' +
-          (dark ? 'border-slate-700/70 bg-[#1a1d24]' : 'border-slate-200 bg-white')
-        }
+        className="grid shrink-0 grid-cols-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-2 md:hidden"
       >
         <button
           type="button"
           role="tab"
           aria-selected={mobilePane === 'source'}
           onClick={() => setMobilePane('source')}
-          className={
-            'flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-2 font-medium transition ' +
-            (mobilePane === 'source'
-              ? 'bg-[#6B46C1] text-white'
-              : 'bg-slate-400/10 opacity-80 hover:opacity-100')
-          }
+          data-active={mobilePane === 'source'}
+          className="ps-tab min-h-[40px] px-1"
         >
           <FileText size={14} />
           <span>{pageCount > 0 ? `原页预览 (${currentPage}/${pageCount})` : '原页预览'}</span>
@@ -681,23 +668,14 @@ export default function TempReadingWorkbench({
           role="tab"
           aria-selected={mobilePane === 'tools'}
           onClick={() => setMobilePane('tools')}
-          className={
-            'flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-2 font-medium transition ' +
-            (mobilePane === 'tools'
-              ? 'bg-[#6B46C1] text-white'
-              : 'bg-slate-400/10 opacity-80 hover:opacity-100')
-          }
+          data-active={mobilePane === 'tools'}
+          className="ps-tab min-h-[40px] px-1"
         >
-          <Sparkles size={14} />
+          <Layers size={14} />
           <span>对照与页处理</span>
           {(groups.length > 0 || activeSelection || pageResult || questionMatches.length > 0) && (
             <span
-              className={
-                'rounded-full px-1.5 py-0.5 text-[10px] leading-none ' +
-                (mobilePane === 'tools'
-                  ? 'bg-white/25 text-white'
-                  : 'bg-[#6B46C1]/15 text-[#5B35B5] dark:bg-violet-400/20 dark:text-violet-200')
-              }
+              className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]"
             >
               {pageResult ? '已生成' : questionMatches.length > 0 ? '线索' : groups.length > 0 ? groups.length : '新'}
             </span>
@@ -732,26 +710,23 @@ export default function TempReadingWorkbench({
             />
           ) : isImageMime(session.mime) && session.imageUrl ? (
             <div
-              className={
-                'flex h-full flex-col overflow-hidden rounded-2xl border ' +
-                (dark ? 'border-slate-700/70 bg-[#14161b]' : 'border-slate-200 bg-white')
-              }
+              className="ps-card flex h-full flex-col overflow-hidden"
             >
-              <div className="flex shrink-0 items-center justify-end gap-1 border-b border-current/10 px-3 py-2 text-xs">
+              <div className="flex shrink-0 items-center justify-end gap-1 border-b border-[var(--ps-border)] px-3 py-2 text-xs">
                 <button
                   type="button"
                   aria-label="缩小图片"
                   onClick={() => setImageZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
-                  className="rounded-lg p-1.5 hover:bg-slate-500/15"
+                  className="ps-btn-ghost p-1.5"
                 >
                   <ZoomOut size={15} />
                 </button>
-                <span className="w-12 text-center">{Math.round(imageZoom * 100)}%</span>
+                <span className="w-12 text-center tabular-nums">{Math.round(imageZoom * 100)}%</span>
                 <button
                   type="button"
                   aria-label="放大图片"
                   onClick={() => setImageZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))}
-                  className="rounded-lg p-1.5 hover:bg-slate-500/15"
+                  className="ps-btn-ghost p-1.5"
                 >
                   <ZoomIn size={15} />
                 </button>
@@ -767,13 +742,10 @@ export default function TempReadingWorkbench({
             </div>
           ) : (
             <div
-              className={
-                'flex h-full flex-col items-center justify-center gap-3 rounded-2xl border p-6 text-center text-sm ' +
-                (dark ? 'border-slate-700/70 bg-[#14161b]' : 'border-slate-200 bg-white')
-              }
+              className="ps-card flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm"
             >
               <p className="font-medium">当前格式暂不支持本机原页预览</p>
-              <p className="max-w-sm text-xs opacity-70">
+              <p className="max-w-sm text-xs text-[var(--ps-ink-secondary)]">
                 可点击右上角「稍后处理」保存在本机收件箱，或「加入书架」联网解析后阅读。
               </p>
             </div>
@@ -784,11 +756,10 @@ export default function TempReadingWorkbench({
         <aside
           className={
             (mobilePane === 'tools' ? 'flex' : 'hidden') +
-            ' min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto rounded-2xl border p-3.5 md:flex ' +
-            (dark ? 'border-slate-700/70 bg-[#1a1d24]' : 'border-slate-200 bg-white')
+            ' ps-card min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 md:flex'
           }
         >
-          <div className="flex shrink-0 items-center gap-2 rounded-xl bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+          <div className="flex shrink-0 items-center gap-2 rounded-xl bg-[var(--ps-success-soft)] px-3 py-2 text-[11px] font-medium text-[var(--ps-success)]">
             <ShieldCheck size={14} className="shrink-0" />
             <span>仅查本机旧资料 · 零云端外发 · 原件未入书架</span>
           </div>
@@ -796,10 +767,7 @@ export default function TempReadingWorkbench({
           {isPdfMime(session.mime) && pageCount > 0 && (
             <div
               data-testid="selected-page-processor"
-              className={
-                'shrink-0 rounded-xl border text-xs ' +
-                (dark ? 'border-slate-700/80 bg-slate-800/40' : 'border-slate-200 bg-slate-50/80')
-              }
+              className="ps-card-subtle shrink-0 border border-[var(--ps-border)] text-xs"
             >
               <button
                 type="button"
@@ -815,14 +783,14 @@ export default function TempReadingWorkbench({
                 className="flex w-full items-center justify-between gap-2 px-3 py-2 font-medium"
               >
                 <span className="flex items-center gap-1.5">
-                  <Sparkles size={14} className="text-[#6B46C1] dark:text-violet-300" />
+                  <Layers size={14} className="text-[var(--ps-accent)]" />
                   处理选中页（仅内存 · 最多 {MAX_EPHEMERAL_PAGES} 页）
                 </span>
-                <span className="text-[11px] opacity-70">{pagePanelOpen ? '收起' : '展开'}</span>
+                <span className="text-[11px] text-[var(--ps-ink-secondary)]">{pagePanelOpen ? '收起' : '展开'}</span>
               </button>
 
               {pagePanelOpen && (
-                <div className="space-y-2.5 border-t border-current/10 px-3 pb-3 pt-2.5">
+                <div className="space-y-2.5 border-t border-[var(--ps-border)] px-3 pb-3 pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <button
                       type="button"
@@ -831,7 +799,7 @@ export default function TempReadingWorkbench({
                         setPagePreview(null);
                         setPageError('');
                       }}
-                      className="rounded-lg border border-current/15 px-2 py-1 hover:bg-slate-500/10"
+                      className="ps-btn-secondary px-2 py-1"
                     >
                       仅当前页（第 {currentPage} 页）
                     </button>
@@ -843,7 +811,7 @@ export default function TempReadingWorkbench({
                           setPagePreview(null);
                           setPageError('');
                         }}
-                        className="rounded-lg border border-current/15 px-2 py-1 hover:bg-slate-500/10"
+                        className="ps-btn-secondary px-2 py-1"
                       >
                         当前及下页（{currentPage}-{currentPage + 1}）
                       </button>
@@ -861,7 +829,7 @@ export default function TempReadingWorkbench({
                         setPageError('');
                       }}
                       placeholder={`例如 1 或 1-2 或 1,3（共 ${pageCount} 页）`}
-                      className="min-w-0 flex-1 rounded-lg border border-current/20 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+                      className="ps-select min-w-0 flex-1 px-2.5 py-1.5 text-base sm:text-sm"
                     />
                   </div>
 
@@ -882,10 +850,7 @@ export default function TempReadingWorkbench({
                           setPageError('');
                         }}
                         className={
-                          'rounded-lg border px-2 py-1.5 font-medium transition ' +
-                          (pageMode === modeKey
-                            ? 'border-[#6B46C1] bg-[#6B46C1] text-white'
-                            : 'border-current/15 hover:bg-slate-500/10')
+                          'px-2 py-1.5 ' + (pageMode === modeKey ? 'ps-btn-primary' : 'ps-btn-secondary')
                         }
                       >
                         {label}
@@ -895,12 +860,12 @@ export default function TempReadingWorkbench({
 
                   {pageMode === 'translate' && (
                     <div className="flex items-center gap-2 text-[11px]">
-                      <span className="opacity-75">目标语言</span>
+                      <span className="text-[var(--ps-ink-secondary)]">目标语言</span>
                       <select
                         aria-label="选中页翻译目标语言"
                         value={pageTargetLang}
                         onChange={(e) => setPageTargetLang(e.target.value as TargetLang)}
-                        className="rounded-md border border-current/20 bg-transparent px-2 py-1 outline-none"
+                        className="ps-select px-2 py-1"
                       >
                         {TARGET_LANG_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -915,13 +880,13 @@ export default function TempReadingWorkbench({
                     type="button"
                     disabled={pagePreviewBusy || pageProcessBusy}
                     onClick={() => void handleExtractSelectedPages()}
-                    className="w-full rounded-lg border border-[#6B46C1]/40 bg-[#6B46C1]/10 px-3 py-1.5 text-xs font-medium text-[#5B35B5] hover:bg-[#6B46C1]/15 disabled:opacity-45 dark:border-violet-400/40 dark:bg-violet-400/15 dark:text-violet-200"
+                    className="ps-btn-secondary w-full px-3 py-1.5 text-xs disabled:opacity-45"
                   >
                     {pagePreviewBusy ? '提取本机文字中…' : '提取本机文字并预览'}
                   </button>
 
                   {pageError && (
-                    <p role="alert" className="text-[11px] text-red-700 dark:text-red-300">
+                    <p role="alert" className="text-[11px] text-[var(--ps-danger)]">
                       {pageError}
                     </p>
                   )}
@@ -929,7 +894,7 @@ export default function TempReadingWorkbench({
                   {pagePreview && pagePreview.pages.length === 0 && (
                     <div
                       data-testid="selected-page-scan-warning"
-                      className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] leading-5 text-amber-800 dark:text-amber-200"
+                      className="rounded-lg border border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] p-2.5 text-[11px] leading-5 text-[var(--ps-warm-ink)]"
                     >
                       所选页面（第 {pagePreview.scannedPages.join('、')} 页）无本机可复制文字层，不支持纯文本页级处理，未伪造正文。
                     </div>
@@ -938,19 +903,19 @@ export default function TempReadingWorkbench({
                   {pagePreview && pagePreview.pages.length > 0 && (
                     <div
                       data-testid="selected-page-disclosure"
-                      className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] leading-5"
+                      className="space-y-2 rounded-lg border border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] p-2.5 text-[11px] leading-5"
                     >
-                      <p className="font-semibold text-amber-800 dark:text-amber-200">
+                      <p className="font-semibold text-[var(--ps-warm-ink)]">
                         发送前预览确认（确认前不会发送任何内容）
                       </p>
                       <p>覆盖范围：{pagePreview.coverageLabel}</p>
                       {pagePreview.scannedPages.length > 0 && (
-                        <p className="text-amber-800 dark:text-amber-200">
+                        <p className="text-[var(--ps-warm-ink)]">
                           已跳过无文字层扫描页：第 {pagePreview.scannedPages.join('、')} 页
                         </p>
                       )}
                       {pagePreview.truncated && (
-                        <p className="text-amber-800 dark:text-amber-200">
+                        <p className="text-[var(--ps-warm-ink)]">
                           所选文字超过 {MAX_EPHEMERAL_TOTAL_CHARS} 字，已按字符上限安全截断（原 {pagePreview.originalTotalChars} 字）。
                         </p>
                       )}
@@ -958,7 +923,7 @@ export default function TempReadingWorkbench({
                       <p className="opacity-80">
                         仅发送所选页纯文本 · 不上传整份 PDF · 不写库 · 不建向量索引。
                       </p>
-                      <details className="rounded bg-black/5 px-2 py-1 dark:bg-white/5">
+                      <details className="rounded bg-[var(--ps-surface-tint)] px-2 py-1">
                         <summary className="cursor-pointer font-medium opacity-85">
                           展开查看待发送纯文本预览
                         </summary>
@@ -971,7 +936,7 @@ export default function TempReadingWorkbench({
                           type="button"
                           disabled={pageProcessBusy}
                           onClick={() => void handleConfirmProcessPages()}
-                          className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                          className="ps-btn-primary px-2.5 py-1 disabled:opacity-45"
                         >
                           {pageProcessBusy ? '处理中…' : '确认发送处理'}
                         </button>
@@ -983,7 +948,7 @@ export default function TempReadingWorkbench({
                             setPageProcessBusy(false);
                             setPagePreview(null);
                           }}
-                          className="rounded-md border border-current/20 px-2 py-1"
+                          className="ps-btn-secondary px-2 py-1"
                         >
                           取消
                         </button>
@@ -994,10 +959,10 @@ export default function TempReadingWorkbench({
                   {pageResult && (
                     <div
                       data-testid="selected-page-result"
-                      className="space-y-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-2.5 text-[11px] leading-5"
+                      className="space-y-2 rounded-lg border border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] p-2.5 text-[11px] leading-5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-cyan-800 dark:text-cyan-200">
+                        <span className="font-semibold text-[var(--ps-accent)]">
                           覆盖范围：{pageResult.coverage_label} · 仅内存（未落库）
                         </span>
                         <div className="flex items-center gap-2">
@@ -1010,7 +975,7 @@ export default function TempReadingWorkbench({
                                 pageResult.coverage_label,
                               )
                             }
-                            className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                            className="font-medium text-[var(--ps-accent)] hover:underline"
                           >
                             存为独立摘录
                           </button>
@@ -1025,11 +990,11 @@ export default function TempReadingWorkbench({
                       </div>
                       <MathRichText text={pageResult.content} compact />
                       {pageResult.mode === 'terminology' && pageResult.terminology_items.length > 0 && (
-                        <div className="space-y-1.5 border-t border-cyan-500/20 pt-2">
+                        <div className="space-y-1.5 border-t border-[var(--ps-accent)] pt-2">
                           {pageResult.terminology_items.map((item, idx) => (
                             <div
                               key={`${item.term}-${item.source_page}-${idx}`}
-                              className="space-y-1 rounded-lg bg-white/70 p-2 dark:bg-black/25"
+                              className="space-y-1 rounded-lg bg-[var(--ps-surface)] p-2"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-semibold">
@@ -1044,14 +1009,14 @@ export default function TempReadingWorkbench({
                                       `第 ${item.source_page} 页`,
                                     )
                                   }
-                                  className="shrink-0 text-[10px] font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                                  className="shrink-0 text-[10px] font-medium text-[var(--ps-accent)] hover:underline"
                                 >
                                   存为摘录
                                 </button>
                               </div>
                               <MathRichText text={item.explanation} compact />
                               {item.quote && (
-                                <p className="border-l-2 border-current/20 pl-2 opacity-75">
+                                <p className="border-l-2 border-[var(--ps-border)] pl-2 text-[var(--ps-ink-secondary)]">
                                   “{item.quote}”
                                 </p>
                               )}
@@ -1062,7 +1027,7 @@ export default function TempReadingWorkbench({
                       {pageResult.mode === 'checklist' && (pageResult.checklist_items?.length ?? 0) > 0 && (
                         <div
                           data-testid="selected-page-checklist-items"
-                          className="space-y-2 border-t border-cyan-500/20 pt-2"
+                          className="space-y-2 border-t border-[var(--ps-accent)] pt-2"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
                             <span className="opacity-80">不会自动保存，请勾选或逐条确认存为摘录</span>
@@ -1070,7 +1035,7 @@ export default function TempReadingWorkbench({
                               <button
                                 type="button"
                                 onClick={handleSaveSelectedChecklist}
-                                className="rounded bg-[#6B46C1] px-2 py-0.5 font-medium text-white"
+                                className="ps-btn-primary px-2 py-0.5"
                               >
                                 保存已勾选（{selectedChecklistIndices.length}）
                               </button>
@@ -1111,10 +1076,7 @@ export default function TempReadingWorkbench({
           {isPdfMime(session.mime) && pageCount > 0 && (
             <div
               data-testid="old-questions-matcher"
-              className={
-                'shrink-0 rounded-xl border text-xs ' +
-                (dark ? 'border-slate-700/80 bg-slate-800/40' : 'border-slate-200 bg-slate-50/80')
-              }
+              className="ps-card-subtle shrink-0 border border-[var(--ps-border)] text-xs"
             >
               <button
                 type="button"
@@ -1126,15 +1088,15 @@ export default function TempReadingWorkbench({
                 className="flex w-full items-center justify-between gap-2 px-3 py-2 font-medium"
               >
                 <span className="flex items-center gap-1.5">
-                  <HelpCircle size={14} className="text-emerald-600 dark:text-emerald-400" />
+                  <HelpCircle size={14} className="text-[var(--ps-success)]" />
                   新材料答旧问题（纯本机 · 已存 {savedQuestions.length} 题）
                 </span>
-                <span className="text-[11px] opacity-70">{questionPanelOpen ? '收起' : '展开'}</span>
+                <span className="text-[11px] text-[var(--ps-ink-secondary)]">{questionPanelOpen ? '收起' : '展开'}</span>
               </button>
 
               {questionPanelOpen && (
-                <div className="space-y-2 border-t border-current/10 px-3 pb-3 pt-2.5">
-                  <p className="text-[11px] opacity-75">
+                <div className="space-y-2 border-t border-[var(--ps-border)] px-3 pb-3 pt-2.5">
+                  <p className="text-[11px] text-[var(--ps-ink-secondary)]">
                     仅在内存中扫描前 {MAX_TEMP_QUESTION_SCAN_PAGES} 页本机文字层（零外发），关闭工作台自动销毁临时索引。
                   </p>
                   <div className="flex items-center gap-2">
@@ -1144,25 +1106,25 @@ export default function TempReadingWorkbench({
                       placeholder="可选：补充一条想核对的问题…"
                       value={customQuestionInput}
                       onChange={(e) => setCustomQuestionInput(e.target.value)}
-                      className="min-w-0 flex-1 rounded-lg border border-current/20 bg-transparent px-2.5 py-1.5 text-xs outline-none"
+                      className="ps-select min-w-0 flex-1 px-2.5 py-1.5 text-base sm:text-sm"
                     />
                   </div>
                   <button
                     type="button"
                     disabled={questionScanBusy}
                     onClick={() => void handleScanOldQuestions()}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-600/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/15 disabled:opacity-45 dark:border-emerald-400/40 dark:text-emerald-300"
+                    className="ps-btn-secondary w-full px-3 py-1.5 text-xs disabled:opacity-45"
                   >
                     <CheckSquare size={13} />
                     {questionScanBusy ? '本机扫描中…' : '扫描本机文字找线索'}
                   </button>
                   {questionError && (
-                    <p role="alert" className="text-[11px] text-red-700 dark:text-red-300">
+                    <p role="alert" className="text-[11px] text-[var(--ps-danger)]">
                       {questionError}
                     </p>
                   )}
                   {questionCorpusMeta && (
-                    <div className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-200">
+                    <div className="rounded-lg bg-[var(--ps-success-soft)] px-2.5 py-1.5 text-[11px] text-[var(--ps-success)]">
                       已在本机扫描 {questionCorpusMeta.scannedTextPages.length} 页文字层
                       {questionCorpusMeta.truncatedByPageLimit
                         ? `（文档共 ${questionCorpusMeta.totalPages} 页，仅扫描前 ${MAX_TEMP_QUESTION_SCAN_PAGES} 页）`
@@ -1176,27 +1138,27 @@ export default function TempReadingWorkbench({
                   {questionMatches.map((entry) => (
                     <div
                       key={entry.question.id}
-                      className="space-y-1.5 rounded-lg border border-current/10 bg-white/75 p-2.5 text-[11px] dark:bg-black/25"
+                      className="space-y-1.5 rounded-lg border border-[var(--ps-border)] bg-[var(--ps-surface)] p-2.5 text-[11px]"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <p className="font-semibold"><MathRichText text={entry.question.question} inline compact /></p>
                         {entry.question.isUnanswered && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-200">
+                          <span className="ps-tag bg-[var(--ps-warn-soft)] text-[var(--ps-warm-ink)]">
                             待补原文
                           </span>
                         )}
                       </div>
                       {entry.hits.length === 0 ? (
-                        <p className="opacity-65">在已扫描的文字页中未找到明显线索。</p>
+                        <p className="text-[var(--ps-ink-secondary)]">在已扫描的文字页中未找到明显线索。</p>
                       ) : (
                         entry.hits.map((hit, idx) => (
-                          <div key={`${hit.pageNumber}-${idx}`} className="space-y-1 rounded bg-slate-400/10 p-2">
+                          <div key={`${hit.pageNumber}-${idx}`} className="space-y-1 rounded bg-[var(--ps-surface-tint)] p-2">
                             <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                              <span className="font-semibold text-[var(--ps-success)]">
                                 第 {hit.pageNumber} 页
                               </span>
                               {hit.matchedViaConfirmedTerm && (
-                                <span className="rounded bg-[rgba(107,70,193,0.12)] px-1.5 py-0.5 text-[#5B35B5] dark:bg-[rgba(167,139,250,0.2)] dark:text-[#DDD6FE]">
+                                <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
                                   已确认词条：{hit.matchedViaConfirmedTerm}
                                 </span>
                               )}
@@ -1206,7 +1168,7 @@ export default function TempReadingWorkbench({
                               <button
                                 type="button"
                                 onClick={() => jumpToSourcePage(hit.pageNumber)}
-                                className="font-medium text-sky-700 hover:underline dark:text-sky-300"
+                                className="font-medium text-[var(--ps-accent)] hover:underline"
                               >
                                 跳到第 {hit.pageNumber} 页 ↗
                               </button>
@@ -1219,7 +1181,7 @@ export default function TempReadingWorkbench({
                                     hit.pageNumber,
                                   )
                                 }
-                                className="font-medium text-[#5B35B5] hover:underline dark:text-violet-300"
+                                className="font-medium text-[var(--ps-accent)] hover:underline"
                               >
                                 存为答案摘录
                               </button>
@@ -1239,24 +1201,24 @@ export default function TempReadingWorkbench({
               <button
                 type="button"
                 onClick={() => setActiveHit(null)}
-                className="flex w-fit items-center gap-1 text-xs font-medium text-[#6B46C1] dark:text-violet-300"
+                className="flex w-fit items-center gap-1 text-xs font-medium text-[var(--ps-accent)]"
               >
                 <ArrowLeft size={14} />
                 返回对照列表（左侧保留第 {currentPage} 页）
               </button>
-              <div className="space-y-1.5 rounded-xl bg-slate-400/10 p-3 text-xs leading-6">
+              <div className="space-y-1.5 ps-card-subtle p-3 text-xs leading-6">
                 <p className="text-sm font-semibold">{activeDoc?.title || activeHit.title || activeHit.docId}</p>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className={`rounded px-1.5 py-0.5 font-medium ${MATCH_BADGE_CLASSES[activeHit.matchType]}`}>
+                  <span className={`ps-tag ${MATCH_BADGE_CLASSES[activeHit.matchType]}`}>
                     {SEARCH_MATCH_TYPE_LABELS[activeHit.matchType]}
                   </span>
-                  <span className="opacity-70">{activeHit.provenance}</span>
+                  <span className="text-[var(--ps-ink-secondary)]">{activeHit.provenance}</span>
                 </div>
                 <div className="whitespace-pre-wrap break-words pt-1 text-sm"><MathRichText text={activeHit.evidenceText} compact /></div>
               </div>
               {activeDoc?.raw_content && (
-                <div className="space-y-1 rounded-xl border border-current/10 p-3 text-xs leading-6 opacity-85">
-                  <p className="font-medium opacity-70">本机原文节选</p>
+                <div className="space-y-1 rounded-xl border border-[var(--ps-border)] p-3 text-xs leading-6 opacity-85">
+                  <p className="font-medium text-[var(--ps-ink-secondary)]">本机原文节选</p>
                   <p className="whitespace-pre-wrap break-words">
                     {activeDoc.raw_content.slice(0, 1200)}
                   </p>
@@ -1270,21 +1232,21 @@ export default function TempReadingWorkbench({
                   e.preventDefault();
                   void runLocalOnlySearch(query);
                 }}
-                className="flex shrink-0 items-center gap-2 rounded-xl border border-current/20 px-2.5"
+                className="flex shrink-0 items-center gap-2 rounded-xl border border-[var(--ps-border-strong)] bg-[var(--ps-surface)] focus-within:border-[var(--ps-accent)] px-2.5"
               >
-                <Search size={15} className="opacity-70" />
+                <Search size={15} className="text-[var(--ps-ink-secondary)]" />
                 <input
                   type="search"
                   aria-label="查询本机旧资料"
                   placeholder="划词或输入关键词查本机旧资料…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  className="min-w-0 flex-1 bg-transparent py-2 text-xs outline-none"
+                  className="min-w-0 flex-1 bg-transparent py-2 text-base sm:text-sm outline-none"
                 />
                 <button
                   type="submit"
                   disabled={!query.trim() || searching}
-                  className="shrink-0 rounded-lg bg-[#6B46C1] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-40"
+                  className="ps-btn-primary shrink-0 px-2.5 py-1 text-xs disabled:opacity-40"
                 >
                   {searching ? '…' : '查找'}
                 </button>
@@ -1303,7 +1265,7 @@ export default function TempReadingWorkbench({
                       setFolderId(value);
                     }
                   }}
-                  className="rounded-lg border border-current/15 bg-transparent px-2 py-1 outline-none"
+                  className="ps-select px-2 py-1"
                 >
                   <option value="__all__">全部个人库</option>
                   {folderOptions.map((f) => (
@@ -1312,29 +1274,29 @@ export default function TempReadingWorkbench({
                     </option>
                   ))}
                 </select>
-                <span className="opacity-70">范围：{activeScope.scopeLabel}</span>
+                <span className="text-[var(--ps-ink-secondary)]">范围：{activeScope.scopeLabel}</span>
               </div>
 
               {activeSelection && (
-                <div className="shrink-0 space-y-2 rounded-xl border border-[rgba(107,70,193,0.28)] bg-[rgba(107,70,193,0.08)] p-3 text-xs dark:border-[rgba(167,139,250,0.32)] dark:bg-[rgba(167,139,250,0.12)]">
+                <div className="shrink-0 space-y-2 rounded-xl border border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] p-3 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <p className="line-clamp-3 break-words font-medium">
                       「{activeSelection.selectedText}」
                     </p>
-                    <span className="shrink-0 opacity-70">第 {activeSelection.pageNumber} 页</span>
+                    <span className="shrink-0 text-[var(--ps-ink-secondary)]">第 {activeSelection.pageNumber} 页</span>
                   </div>
                   <input
                     type="text"
                     placeholder="可选：补充一句笔记…"
                     value={excerptNote}
                     onChange={(e) => setExcerptNote(e.target.value)}
-                    className="w-full rounded-lg border border-current/15 bg-transparent px-2 py-1 text-xs outline-none"
+                    className="ps-select w-full px-2 py-1 text-base sm:text-sm"
                   />
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={handleSaveSingleExcerpt}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#6B46C1] px-2.5 py-1.5 font-medium text-white"
+                      className="ps-btn-primary flex-1 px-2.5 py-1.5"
                     >
                       <BookmarkPlus size={14} />
                       只存这一句（原件未保存）
@@ -1345,7 +1307,7 @@ export default function TempReadingWorkbench({
                         setDisclosureOpen((prev) => !prev);
                         setEphemeralError('');
                       }}
-                      className="flex items-center justify-center gap-1 rounded-lg border border-current/20 px-2.5 py-1.5 font-medium hover:bg-slate-500/10"
+                      className="ps-btn-secondary px-2.5 py-1.5"
                     >
                       <Languages size={14} />
                       翻译这一段
@@ -1354,13 +1316,13 @@ export default function TempReadingWorkbench({
                   {disclosureOpen && (
                     <div
                       data-testid="ephemeral-translation-disclosure"
-                      className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] leading-5"
+                      className="space-y-2 rounded-lg border border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] p-2.5 text-[11px] leading-5"
                     >
-                      <p className="font-semibold text-amber-800 dark:text-amber-200">
+                      <p className="font-semibold text-[var(--ps-warm-ink)]">
                         外发范围确认（确认前不会发送任何内容）
                       </p>
                       <p className="opacity-90">目标服务：{ephemeralDestinationLabel}</p>
-                      <p className="line-clamp-3 break-words rounded bg-black/5 px-2 py-1 opacity-85 dark:bg-white/5">
+                      <p className="line-clamp-3 break-words rounded bg-[var(--ps-surface-tint)] px-2 py-1 opacity-85">
                         将仅发送选区原文：{activeSelection.selectedText.slice(0, 3000)}
                       </p>
                       <p className="opacity-80">
@@ -1371,7 +1333,7 @@ export default function TempReadingWorkbench({
                           aria-label="临时翻译目标语言"
                           value={ephemeralLang}
                           onChange={(e) => setEphemeralLang(e.target.value as TargetLang)}
-                          className="rounded-md border border-current/20 bg-transparent px-2 py-1 text-[11px] outline-none"
+                          className="ps-select px-2 py-1"
                         >
                           {TARGET_LANG_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -1383,20 +1345,20 @@ export default function TempReadingWorkbench({
                           type="button"
                           disabled={ephemeralBusy}
                           onClick={() => void handleConfirmEphemeralTranslate()}
-                          className="rounded-md bg-[#6B46C1] px-2.5 py-1 font-medium text-white disabled:opacity-45"
+                          className="ps-btn-primary px-2.5 py-1 disabled:opacity-45"
                         >
                           {ephemeralBusy ? '翻译中…' : '确认发送并翻译'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setDisclosureOpen(false)}
-                          className="rounded-md border border-current/20 px-2 py-1"
+                          className="ps-btn-secondary px-2 py-1"
                         >
                           取消
                         </button>
                       </div>
                       {ephemeralError && (
-                        <p role="alert" className="text-red-700 dark:text-red-300">
+                        <p role="alert" className="text-[var(--ps-danger)]">
                           {ephemeralError}
                         </p>
                       )}
@@ -1405,10 +1367,10 @@ export default function TempReadingWorkbench({
                   {ephemeralResult && (
                     <div
                       data-testid="ephemeral-translation-result"
-                      className="space-y-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-2.5 text-[11px] leading-5"
+                      className="space-y-1 rounded-lg border border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] p-2.5 text-[11px] leading-5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-cyan-800 dark:text-cyan-200">
+                        <span className="font-semibold text-[var(--ps-accent)]">
                           临时译文（{ephemeralResult.lang} · 仅内存）
                         </span>
                         <button
@@ -1431,16 +1393,16 @@ export default function TempReadingWorkbench({
                     key={group.docId}
                     type="button"
                     onClick={() => setActiveHit(group.primaryHit)}
-                    className="block w-full space-y-1 rounded-xl bg-slate-400/10 p-3 text-left transition hover:bg-slate-400/15"
+                    className="block w-full space-y-1 rounded-xl bg-[var(--ps-bg-subtle)] p-3 text-left transition hover:bg-[var(--ps-accent-soft)]"
                   >
                     <p className="font-semibold">{group.title}</p>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                       <span
-                        className={`rounded px-1.5 py-0.5 font-medium ${MATCH_BADGE_CLASSES[group.primaryHit.matchType]}`}
+                        className={`ps-tag ${MATCH_BADGE_CLASSES[group.primaryHit.matchType]}`}
                       >
                         {SEARCH_MATCH_TYPE_LABELS[group.primaryHit.matchType]}
                       </span>
-                      <span className="opacity-70">{group.primaryHit.provenance}</span>
+                      <span className="text-[var(--ps-ink-secondary)]">{group.primaryHit.provenance}</span>
                     </div>
                     <span className="block line-clamp-3 break-words opacity-85">
                       <MathRichText text={group.primaryHit.evidenceText} inline compact />
@@ -1448,14 +1410,14 @@ export default function TempReadingWorkbench({
                   </button>
                 ))}
                 {!searching && query.trim() && groups.length === 0 && (
-                  <p className="py-6 text-center opacity-70">
+                  <p className="py-6 text-center text-[var(--ps-ink-secondary)]">
                     {activeScope.isEmptyFolder
                       ? `「${activeScope.scopeLabel}」内没有资料，未回退到全部个人库。`
                       : '本机资料中未找到相关内容。'}
                   </p>
                 )}
                 {!query.trim() && (
-                  <p className="py-6 text-center opacity-65">
+                  <p className="py-6 text-center text-[var(--ps-ink-secondary)]">
                     在左侧选中一段文字，或在上方输入关键词，即可对照本机旧讲义。
                   </p>
                 )}

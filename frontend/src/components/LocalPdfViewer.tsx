@@ -319,18 +319,13 @@ export function LocalPdfViewer({
   return (
     <div
       className={
-        `flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border ` +
-        (dark
-          ? 'border-slate-700/70 bg-[#14161b] text-slate-100'
-          : 'border-slate-200 bg-slate-100/80 text-slate-800') +
+        'flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-[var(--ps-border)] bg-[var(--ps-bg-subtle)] text-[var(--ps-ink)] ' +
+        (dark ? 'scheme-dark' : 'scheme-light') +
         (className ? ` ${className}` : '')
       }
     >
       <div
-        className={
-          'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs ' +
-          (dark ? 'border-slate-700/70 bg-[#1b1e25]' : 'border-slate-200 bg-white')
-        }
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ps-border)] bg-[var(--ps-surface)] px-3 py-2 text-xs"
       >
         <div className="flex items-center gap-1.5">
           <button
@@ -338,7 +333,7 @@ export function LocalPdfViewer({
             aria-label="上一页"
             disabled={pageCount === 0 || currentPage <= 1}
             onClick={() => navigateToPage(currentPage - 1)}
-            className="rounded-lg p-1.5 hover:bg-slate-500/15 disabled:opacity-35"
+            className="ps-btn-ghost p-1.5 disabled:opacity-35"
           >
             <ChevronLeft size={16} />
           </button>
@@ -352,7 +347,7 @@ export function LocalPdfViewer({
             }}
             className="flex items-center gap-1"
           >
-            <span className="opacity-70">第</span>
+            <span className="text-[var(--ps-ink-secondary)]">第</span>
             <input
               type="text"
               inputMode="numeric"
@@ -364,16 +359,16 @@ export function LocalPdfViewer({
                 if (Number.isFinite(parsed)) navigateToPage(parsed);
                 else setPageInput(String(currentPage));
               }}
-              className="w-11 rounded border border-current/20 bg-transparent px-1 py-0.5 text-center outline-none"
+              className="ps-select w-14 text-center tabular-nums px-1 py-0.5 text-base sm:text-sm"
             />
-            <span className="opacity-70">/ {pageCount || '—'} 页</span>
+            <span className="text-[var(--ps-ink-secondary)]">/ {pageCount || '—'} 页</span>
           </form>
           <button
             type="button"
             aria-label="下一页"
             disabled={pageCount === 0 || currentPage >= pageCount}
             onClick={() => navigateToPage(currentPage + 1)}
-            className="rounded-lg p-1.5 hover:bg-slate-500/15 disabled:opacity-35"
+            className="ps-btn-ghost p-1.5 disabled:opacity-35"
           >
             <ChevronRight size={16} />
           </button>
@@ -387,7 +382,7 @@ export function LocalPdfViewer({
               setFitWidth(false);
               setScale((s) => clampPdfScale(Math.max(MIN_PDF_SCALE, s - 0.15)));
             }}
-            className="rounded-lg p-1.5 hover:bg-slate-500/15"
+            className="ps-btn-ghost p-1.5"
           >
             <ZoomOut size={15} />
           </button>
@@ -397,8 +392,7 @@ export function LocalPdfViewer({
             aria-pressed={fitWidth}
             onClick={() => setFitWidth(true)}
             className={
-              'flex items-center gap-1 rounded-lg px-2 py-1 ' +
-              (fitWidth ? 'bg-[#6B46C1] text-white' : 'hover:bg-slate-500/15')
+              'px-2 py-1 tabular-nums ' + (fitWidth ? 'ps-btn-primary' : 'ps-btn-ghost')
             }
           >
             <Maximize2 size={13} />
@@ -411,26 +405,26 @@ export function LocalPdfViewer({
               setFitWidth(false);
               setScale((s) => clampPdfScale(Math.min(MAX_PDF_SCALE, s + 0.15)));
             }}
-            className="rounded-lg p-1.5 hover:bg-slate-500/15"
+            className="ps-btn-ghost p-1.5"
           >
             <ZoomIn size={15} />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSearchSubmit(e)} className="flex items-center gap-1 rounded-lg border border-current/20 px-2 py-1">
-          <Search size={13} className="opacity-70" />
+        <form onSubmit={(e) => void handleSearchSubmit(e)} className="flex items-center gap-1 rounded-lg border border-[var(--ps-border-strong)] bg-[var(--ps-surface)] focus-within:border-[var(--ps-accent)] px-2 py-1">
+          <Search size={13} className="text-[var(--ps-ink-secondary)]" />
           <input
             type="search"
             aria-label="PDF 内检索"
             placeholder="文内查找…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-28 bg-transparent text-xs outline-none sm:w-36"
+            className="w-28 bg-transparent sm:w-36 text-base sm:text-sm outline-none"
           />
           <button
             type="submit"
             disabled={!searchQuery.trim() || isSearching}
-            className="font-medium text-[#6B46C1] disabled:opacity-40 dark:text-violet-300"
+            className="font-medium text-[var(--ps-accent)] disabled:opacity-40"
           >
             {isSearching ? '…' : '找'}
           </button>
@@ -440,7 +434,7 @@ export function LocalPdfViewer({
       {pageTextInfo && !pageTextInfo.hasTextLayer && !loadError && (
         <div
           role="status"
-          className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+          className="shrink-0 border-b border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] px-3 py-1.5 text-xs text-[var(--ps-warm-ink)]"
         >
           本页无可复制文字，未伪造正文。
         </div>
@@ -448,10 +442,7 @@ export function LocalPdfViewer({
 
       {searchMatches.length > 0 && (
         <div
-          className={
-            'flex shrink-0 gap-1.5 overflow-x-auto border-b px-3 py-1.5 text-[11px] ' +
-            (dark ? 'border-slate-700/70 bg-[#181b22]' : 'border-slate-200 bg-slate-50')
-          }
+          className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-[var(--ps-border)] bg-[var(--ps-surface-raised)] px-3 py-1.5 text-[11px]"
         >
           {searchMatches.map((match) => (
             <button
@@ -461,8 +452,8 @@ export function LocalPdfViewer({
               className={
                 'shrink-0 rounded-md border px-2 py-1 ' +
                 (match.pageNumber === currentPage
-                  ? 'border-[#6B46C1] bg-[#6B46C1]/15 font-medium'
-                  : 'border-current/15 hover:bg-slate-500/10')
+                  ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] font-medium text-[var(--ps-accent)]'
+                  : 'border-[var(--ps-border-strong)] hover:bg-[var(--ps-surface-tint)]')
               }
             >
               第 {match.pageNumber} 页（{match.matchCount}）
@@ -478,15 +469,15 @@ export function LocalPdfViewer({
         className="relative flex min-h-0 flex-1 items-start justify-center overflow-auto p-4"
       >
         {isLoading && (
-          <p className="py-12 text-sm opacity-70">正在本机加载 PDF…</p>
+          <p className="py-12 text-sm text-[var(--ps-ink-secondary)]">正在本机加载 PDF…</p>
         )}
         {loadError && (
-          <div role="alert" className="max-w-md rounded-xl bg-rose-500/10 p-4 text-sm text-rose-700 dark:text-rose-300">
+          <div role="alert" className="max-w-md rounded-xl bg-[var(--ps-danger-soft)] p-4 text-sm text-[var(--ps-danger)]">
             {loadError}
           </div>
         )}
         {renderError && (
-          <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+          <div role="alert" className="rounded-lg bg-[var(--ps-danger-soft)] p-3 text-sm text-[var(--ps-danger)]">
             {renderError}
             <button type="button" className="ml-2 underline" onClick={() => setRenderRetryTick((tick) => tick + 1)}>
               重试当前页
@@ -503,7 +494,7 @@ export function LocalPdfViewer({
           </div>
         )}
         {!isLoading && !loadError && !source && (
-          <p className="py-12 text-sm opacity-60">暂未选择本地 PDF 文件。</p>
+          <p className="py-12 text-sm text-[var(--ps-ink-secondary)]">暂未选择本地 PDF 文件。</p>
         )}
       </div>
     </div>
