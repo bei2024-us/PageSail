@@ -5,9 +5,41 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from app.api.v1 import insight_tree as insight_tree_api
+from app.api.v1 import mind_sync as mind_sync_api
 from app.api.v1 import rag as rag_api
 from app.schemas.rag import RagInlineResponse
 from app.services import rag_cache
+
+
+def test_c3_module_size_guardrails() -> None:
+    app_dir = Path(__file__).resolve().parents[1] / "app"
+    limits = {
+        "services/document_parse_service.py": 850,
+        "api/v1/mind_sync.py": 650,
+        "api/v1/insight_tree.py": 200,
+    }
+    for rel, max_lines in limits.items():
+        actual = len((app_dir / rel).read_text(encoding="utf-8").splitlines())
+        assert actual < max_lines, f"{rel} has {actual} lines (limit {max_lines})"
+
+
+def test_mind_sync_and_insight_tree_route_snapshots() -> None:
+    mind_sync_routes = [(frozenset(r.methods), r.path) for r in mind_sync_api.router.routes]
+    assert mind_sync_routes == [
+        (frozenset({"POST"}), "/api/v1/mind-sync/trigger"),
+        (frozenset({"POST"}), "/api/v1/mind-sync/auto-trigger-if-needed"),
+        (frozenset({"GET"}), "/api/v1/mind-sync/latest"),
+        (frozenset({"GET"}), "/api/v1/mind-sync/archives"),
+        (frozenset({"DELETE"}), "/api/v1/mind-sync/{archive_id}"),
+        (frozenset({"POST"}), "/api/v1/mind-sync/{archive_id}/retry"),
+        (frozenset({"PUT"}), "/api/v1/mind-sync/{archive_id}/progress"),
+    ]
+    insight_tree_routes = [(frozenset(r.methods), r.path) for r in insight_tree_api.router.routes]
+    assert insight_tree_routes == [
+        (frozenset({"POST"}), "/api/v1/insight-tree/evidence"),
+        (frozenset({"POST"}), "/api/v1/insight-tree/generate"),
+    ]
 
 
 def test_services_do_not_import_api_layer() -> None:
