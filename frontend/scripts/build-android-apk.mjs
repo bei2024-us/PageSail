@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyAndroidAssetsSync } from './verify-android-sync.mjs';
 
 const frontendDir = fileURLToPath(new URL('../', import.meta.url));
 const androidDir = join(frontendDir, 'android');
@@ -55,6 +56,19 @@ const run = (label, command, args, cwd, env = buildEnv) => {
 run('TypeScript check', process.execPath, [join(frontendDir, 'node_modules/typescript/bin/tsc'), '--noEmit'], frontendDir);
 run('Web assets', process.execPath, [join(frontendDir, 'node_modules/vite/bin/vite.js'), 'build'], frontendDir);
 run('Capacitor sync', process.execPath, [join(frontendDir, 'node_modules/@capacitor/cli/bin/capacitor'), 'sync', 'android'], frontendDir);
+
+try {
+  const syncSummary = verifyAndroidAssetsSync(
+    join(frontendDir, 'dist'),
+    join(androidDir, 'app', 'src', 'main', 'assets', 'public'),
+  );
+  console.log(
+    `[Android APK] Sync gate OK: entry=${syncSummary.entry} artworks=${syncSummary.artworksCount} wasm=${syncSummary.wasmCount} maps=0`,
+  );
+} catch (error) {
+  console.error(`[Android APK] Sync gate failed: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
 
 const gradle = process.env.READVERSE_GRADLE_EXECUTABLE || join(androidDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
 const task = variant === 'release' ? 'assembleRelease' : 'assembleDebug';

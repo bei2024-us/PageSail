@@ -355,7 +355,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="flex items-center gap-2 min-w-0"
+            className="flex items-center gap-2 min-w-0 min-h-[44px]"
             aria-label="返回页航书架首页"
           >
             <BrandMark size={22} />
