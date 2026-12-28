@@ -12,6 +12,7 @@ from app.core.byok import ByokLlmConfig, parse_byok_headers, resolve_generative_
 from app.core.config import settings
 from app.core.db import get_supabase_client
 from app.core.deps import get_device_uuid
+from app.core.rate_limit import enforce_paid_rate_limit
 from app.core.scoped_db import scoped_client
 from app.schemas.handwritten_card import (
     HandwrittenCardCreateRequest, HandwrittenCardDeleteResponse, HandwrittenCardDraftRequest,
@@ -153,7 +154,7 @@ def list_cards(doc_id: UUID, device_uuid: str = Depends(get_device_uuid)) -> lis
             .order("created_at", desc=True).execute().data or [])
 
 
-@router.post("/documents/{doc_id}/handwritten-cards", status_code=201)
+@router.post("/documents/{doc_id}/handwritten-cards", status_code=201, dependencies=[Depends(enforce_paid_rate_limit)])
 def create_card(doc_id: UUID, payload: HandwrittenCardCreateRequest,
                 device_uuid: str = Depends(get_device_uuid)) -> HandwrittenCardItem:
     client = scoped_client(get_supabase_client(), device_uuid)
@@ -164,7 +165,7 @@ def create_card(doc_id: UUID, payload: HandwrittenCardCreateRequest,
     return row
 
 
-@router.patch("/handwritten-cards/{card_id}")
+@router.patch("/handwritten-cards/{card_id}", dependencies=[Depends(enforce_paid_rate_limit)])
 def update_card(card_id: UUID, payload: HandwrittenCardUpdateRequest,
                 device_uuid: str = Depends(get_device_uuid)) -> HandwrittenCardItem:
     client = scoped_client(get_supabase_client(), device_uuid)
@@ -202,7 +203,7 @@ def delete_card(card_id: UUID, device_uuid: str = Depends(get_device_uuid)) -> H
     return HandwrittenCardDeleteResponse(card_id=str(card_id), deleted=True)
 
 
-@router.post("/documents/{doc_id}/handwritten-cards/draft")
+@router.post("/documents/{doc_id}/handwritten-cards/draft", dependencies=[Depends(enforce_paid_rate_limit)])
 def draft_card(doc_id: UUID, payload: HandwrittenCardDraftRequest, request: Request,
                device_uuid: str = Depends(get_device_uuid)) -> HandwrittenCardDraftResponse:
     client = scoped_client(get_supabase_client(), device_uuid)

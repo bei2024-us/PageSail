@@ -383,15 +383,40 @@ def is_stale_resource(row: dict[str, Any], cutoff: datetime) -> bool:
     return last_activity is not None and last_activity < cutoff
 
 
+_MISSING_CLAIM_RPC_WARNED = False
+
+
 def claim_next_pending_jobs(
     *, client, worker_id: str, job_types: Sequence[str] | None = None,
     max_concurrent_per_device: int = 2, limit: int = 5, now: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Optimistic row claims; device counts are a snapshot, not a distributed lock."""
+    """Claim pending jobs atomically via Migration 022 RPC, with optimistic fallback."""
+    global _MISSING_CLAIM_RPC_WARNED
     if limit <= 0 or max_concurrent_per_device <= 0 or (job_types is not None and not job_types):
         return []
     now = _timestamp(now) or datetime.now(timezone.utc)
     stamp = now.isoformat()
+    if hasattr(client, "rpc"):
+        try:
+            rpc_result = client.rpc(
+                "claim_background_jobs",
+                {
+                    "p_worker_id": worker_id,
+                    "p_job_types": list(job_types) if job_types is not None else None,
+                    "p_max_concurrent_per_device": max_concurrent_per_device,
+                    "p_limit": limit,
+                    "p_now": stamp,
+                },
+            ).execute()
+            return [dict(row) for row in (rpc_result.data or [])]
+        except Exception as exc:
+            err_lower = str(exc).lower()
+            if "claim_background_jobs" in err_lower or "pgrst202" in err_lower or "42883" in err_lower:
+                if not _MISSING_CLAIM_RPC_WARNED:
+                    _MISSING_CLAIM_RPC_WARNED = True
+                    logger.warning("claim_background_jobs RPC missing; falling back to optimistic claims (run migration 022)")
+            else:
+                raise
     active = (
         client.table(BACKGROUND_JOBS_TABLE).select("device_uuid, job_type, resource_id")
         .eq("status", "processing")

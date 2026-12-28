@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import threading
 import time
 
@@ -214,6 +215,17 @@ def _build_vector_sync_version(
     return f"{collection_name}:{len(rows)}:{version_hash}"
 
 
+def _sanitize_upstream_diagnostic(raw: str, *, fallback: str = "upstream_error") -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return fallback
+    # Strip URL query strings (which may carry signed tokens) and cap length.
+    text = re.sub(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>]+", r"\1?[redacted]", text)
+    text = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1[redacted]", text)
+    text = re.sub(r"(?i)(api[_-]?key|token|secret|signature)=([^&\s'\"]+)", r"\1=[redacted]", text)
+    return text[:200] or fallback
+
+
 def _fetch_device_vector_snapshot(collection, device_uuid: str) -> tuple[list, list, list]:
     result = collection.get(
         where={"$and": [{"device_uuid": device_uuid}, {"rag_status": "ready"}]},
@@ -222,6 +234,32 @@ def _fetch_device_vector_snapshot(collection, device_uuid: str) -> tuple[list, l
     ids = list(result.get("ids") or [])
     documents = list(result.get("documents") or [])
     metadatas = list(result.get("metadatas") or [])
+    deleting_doc_ids: set[str] = set()
+    doc_ids = sorted({
+        str(meta.get("doc_id"))
+        for meta in metadatas
+        if isinstance(meta, dict)
+        and meta.get("doc_id")
+        and meta.get("content_type") not in ("learning_memory", "handwritten_index_card")
+    })
+    if doc_ids:
+        try:
+            doc_rows = (
+                scoped_client(get_supabase_client(), device_uuid)
+                .table("documents")
+                .select("id, parse_status")
+                .in_("id", doc_ids)
+                .execute()
+                .data
+                or []
+            )
+            deleting_doc_ids = {
+                str(row.get("id")) for row in doc_rows if row.get("parse_status") == "deleting"
+            }
+        except Exception:
+            # Keep offline Chroma-only snapshots usable when DB is unavailable;
+            # live deletions are filtered whenever Supabase responds.
+            pass
     # Status and delta must hash the same authorized snapshot, even if Chroma deletion failed.
     authorized = authorized_memory_ids_for_metadatas(device_uuid, metadatas)
     cards = (
@@ -231,7 +269,9 @@ def _fetch_device_vector_snapshot(collection, device_uuid: str) -> tuple[list, l
     )
     excluded = {i for i, meta in enumerate(metadatas)
                 if isinstance(meta, dict) and (
-                    not is_memory_metadata_authorized(meta, authorized)
+                    (meta.get("content_type") not in ("learning_memory", "handwritten_index_card")
+                     and str(meta.get("doc_id") or "") in deleting_doc_ids)
+                    or not is_memory_metadata_authorized(meta, authorized)
                     or not is_handwritten_card_metadata_authorized(meta, cards)
                 )}
     if excluded:
@@ -625,7 +665,7 @@ def _inline_rag_retrieve_sync(payload: RagInlineRequest, device_uuid: str) -> Ra
                     rerank_error = "empty_rerank_results"
                     logger.warning("Rerank returned no valid indices; using retrieval order")
             except Exception as exc:
-                rerank_error = str(exc)
+                rerank_error = _sanitize_upstream_diagnostic(str(exc), fallback="rerank_failed")
 
         eligible_candidates, degraded_note = _select_eligible_candidates(
             ranked_candidates, settings.rag_min_embedding_score,

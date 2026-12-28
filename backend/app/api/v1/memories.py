@@ -11,6 +11,7 @@ from postgrest.exceptions import APIError
 
 from app.core.db import get_supabase_client
 from app.core.deps import get_device_uuid
+from app.core.rate_limit import enforce_paid_rate_limit
 from app.core.scoped_db import scoped_client
 from app.schemas.memory import (
     LearningMemoryCreateRequest, LearningMemoryDeleteResponse, LearningMemoryItem,
@@ -207,7 +208,7 @@ def list_memories(
     return query.order("updated_at", desc=True).limit(limit).execute().data or []
 
 
-@router.post("/memories", status_code=201)
+@router.post("/memories", status_code=201, dependencies=[Depends(enforce_paid_rate_limit)])
 def create_memory(payload: LearningMemoryCreateRequest,
                   device_uuid: str = Depends(get_device_uuid)) -> LearningMemoryItem:
     client = scoped_client(get_supabase_client(), device_uuid)
@@ -256,7 +257,7 @@ def delete_link(link_id: UUID, device_uuid: str = Depends(get_device_uuid)) -> M
     return MemoryLinkDeleteResponse(link_id=str(link_id), deleted=True)
 
 
-@router.patch("/memories/{memory_id}")
+@router.patch("/memories/{memory_id}", dependencies=[Depends(enforce_paid_rate_limit)])
 def update_memory(memory_id: UUID, payload: LearningMemoryUpdateRequest,
                   device_uuid: str = Depends(get_device_uuid)) -> LearningMemoryItem:
     client = scoped_client(get_supabase_client(), device_uuid)

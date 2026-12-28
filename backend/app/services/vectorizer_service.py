@@ -24,6 +24,9 @@ from app.utils.chroma_client import get_or_create_collection
 
 
 MAX_SENTENCE_CHARS = 500
+MAX_SECTION_CONTEXT_CHARS = 120
+MIN_BODY_CHUNK_CHARS = 120
+MAX_CHUNKS_PER_DOCUMENT = 600
 MAX_IMAGE_REF_PREVIEW = 3
 CHUNK_TARGET_CHARS = 420
 CHUNK_OVERLAP_CHARS = 80
@@ -304,14 +307,15 @@ def _structured_pieces(block: _Block, section: str) -> list[str]:
 
 
 def _block_pieces(block: _Block, strategy: str) -> list[str]:
-    # Keep the complete title in metadata even if the title alone exceeds the cap.
-    section = block.section[:MAX_SENTENCE_CHARS - 2]
+    # Keep the complete title in metadata while bounding embedded context so body budget never collapses.
+    section = block.section[:MAX_SECTION_CONTEXT_CHARS]
     if block.kind in {"formula", "code", "table"}:
         return _structured_pieces(block, section)
     if strategy == "atomic_note":
-        return [_with_section_context(block.text, section[:MAX_SENTENCE_CHARS - len(block.text) - 1])]
+        return [_with_section_context(block.text, section[:max(0, MAX_SENTENCE_CHARS - len(block.text) - 1)])]
 
-    size = min(CHILD_CHUNK_TARGET_CHARS, MAX_SENTENCE_CHARS - len(_with_section_context("", section)))
+    available_body = MAX_SENTENCE_CHARS - len(_with_section_context("", section))
+    size = min(CHILD_CHUNK_TARGET_CHARS, max(MIN_BODY_CHUNK_CHARS, available_body))
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=size,
         chunk_overlap=min(CHILD_CHUNK_OVERLAP_CHARS, size // 2),
@@ -603,6 +607,44 @@ def _find_reusable_chunk_ids(
     return reusable
 
 
+def _claim_active_vector_generation(client, device_uuid: str, doc_id: str, generation: str) -> str:
+    """Persist and verify active_vector_generation (Migration 022) to fence multi-writer cleanup."""
+    if client is None:
+        return "unmanaged"
+    try:
+        updated = (
+            client.table("documents")
+            .update({"active_vector_generation": generation})
+            .eq("id", doc_id)
+            .eq("device_uuid", device_uuid)
+            .neq("parse_status", "deleting")
+            .execute()
+        )
+        if not (updated.data or []):
+            return "deleting_or_missing"
+        current = (
+            client.table("documents")
+            .select("active_vector_generation, parse_status")
+            .eq("id", doc_id)
+            .eq("device_uuid", device_uuid)
+            .limit(1)
+            .execute()
+        )
+        row = (current.data or [{}])[0]
+        if row.get("parse_status") == "deleting":
+            return "deleting_or_missing"
+        winner = row.get("active_vector_generation")
+        if winner and winner != generation:
+            return "superseded"
+        return "active"
+    except Exception as exc:
+        err_lower = str(exc).lower()
+        if "active_vector_generation" in err_lower or "pgrst204" in err_lower or "42703" in err_lower:
+            logger.warning("active_vector_generation column missing; run migration 022 for multi-writer fencing")
+            return "unmanaged"
+        raise
+
+
 def chunk_and_store(
     markdown_text: str,
     device_uuid: str,
@@ -611,11 +653,18 @@ def chunk_and_store(
     image_assets: list[dict] | None = None,
     title: str | None = None,
     block_anchors: Sequence[Any] | None = None,
+    client: Any | None = None,
 ) -> dict[str, int | str]:
     """Split markdown, embed chunks, and store vectors in ChromaDB."""
     normalized_doc_id = doc_id or str(uuid.uuid4())
 
     markdown_chunks = build_markdown_chunks(markdown_text, title=title, block_anchors=block_anchors)
+    if len(markdown_chunks) > MAX_CHUNKS_PER_DOCUMENT:
+        logger.warning(
+            "Truncating document chunks to ceiling: doc_id=%s original=%s max=%s",
+            normalized_doc_id, len(markdown_chunks), MAX_CHUNKS_PER_DOCUMENT,
+        )
+        markdown_chunks = markdown_chunks[:MAX_CHUNKS_PER_DOCUMENT]
     chunks = [chunk.text for chunk in markdown_chunks]
 
     if not chunks:
@@ -705,6 +754,19 @@ def chunk_and_store(
                 ids=[reusable_ids[idx] for idx in sorted(reusable_ids)],
                 metadatas=[ready_metadatas[idx] for idx in sorted(reusable_ids)],
             )
+
+        fence_state = _claim_active_vector_generation(client, device_uuid, normalized_doc_id, generation)
+        if fence_state in ("deleting_or_missing", "superseded"):
+            # Never delete another writer's chunks; remove only chunks staged by this losing writer.
+            if staged_ids:
+                collection.delete(ids=staged_ids)
+                staged_ids = []
+            return {
+                "doc_id": normalized_doc_id,
+                "chunk_count": 0,
+                "collection_count": collection.count(),
+                "fenced_out": fence_state,
+            }
 
         stale_result = collection.get(
             where={"$and": [{"device_uuid": device_uuid}, {"doc_id": normalized_doc_id}]},

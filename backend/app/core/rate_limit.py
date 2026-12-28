@@ -160,6 +160,8 @@ class SqliteRateLimiter(RateLimiter):
     def _connect(self):
         db = sqlite3.connect(self._db_path, timeout=10, isolation_level=None)
         db.execute("PRAGMA busy_timeout=10000")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
         return db
 
     def reset(self) -> None:

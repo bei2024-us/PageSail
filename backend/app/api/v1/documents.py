@@ -945,12 +945,14 @@ async def get_document_source_url(
 def _get_document_source_url_sync(doc_id: UUID, device_uuid: str) -> DocumentSourceUrlResponse:
     client = scoped_client(get_supabase_client(), device_uuid)
     try:
-        result = _fetch_document(client, device_uuid, doc_id, "source_object_key, source_mime_type, source_file_name")
+        result = _fetch_document(client, device_uuid, doc_id, "parse_status, source_object_key, source_mime_type, source_file_name")
     except Exception as exc:
         if _missing_source_columns(exc):
             raise HTTPException(status_code=404, detail="Original not available") from exc
         raise internal_error(exc, label="Read original failed") from exc
     row = (result.data or [{}])[0]
+    if row.get("parse_status") == "deleting":
+        raise HTTPException(status_code=404, detail="Original not available")
     key = row.get("source_object_key")
     if not key:
         raise HTTPException(status_code=404, detail="Original not available")

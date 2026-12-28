@@ -572,13 +572,13 @@ def generate_insight_tree(
         client = scoped_client(get_supabase_client(), device_uuid)
         docs_result = (
             client.table("documents")
-            .select("id, title, raw_content")
+            .select("id, title, raw_content, parse_status")
             .eq("device_uuid", device_uuid)
             .order("created_at", desc=True)
             .limit(30)
             .execute()
         )
-        docs = docs_result.data or []
+        docs = [row for row in (docs_result.data or []) if row.get("parse_status") != "deleting"]
         if len(docs) < 2:
             return InsightTreeGenerateResponse(nodes=[], edges=[])
 

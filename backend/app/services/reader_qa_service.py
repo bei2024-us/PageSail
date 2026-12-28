@@ -152,13 +152,15 @@ def _fetch_doc_title_map(client, device_uuid: str, doc_ids: list[str]) -> dict[s
 
     result = (
         client.table("documents")
-        .select("id, title")
+        .select("id, title, parse_status")
         .eq("device_uuid", device_uuid)
         .in_("id", uniq_doc_ids)
         .execute()
     )
     title_map: dict[str, str] = {}
     for item in result.data or []:
+        if item.get("parse_status") == "deleting":
+            continue
         doc_id = str(item.get("id", "")).strip()
         if not doc_id:
             continue
