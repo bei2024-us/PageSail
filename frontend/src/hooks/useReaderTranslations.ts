@@ -1,0 +1,279 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  deleteDocumentTranslations,
+  fetchDocumentTranslations,
+  translateDocumentBatch,
+  type TargetLang,
+  type TranslationItem,
+} from '../api/translations';
+import type { ReaderTranslationStatus } from '../components/ReaderTranslationBar';
+import { isPassiveCloudBlocked } from '../lib/outboundPolicy';
+import type { ReaderBlock } from '../lib/readerBlocks';
+import type { OpenMode } from '../lib/readerRagLocalFirst';
+import {
+  buildTranslationBatches,
+  computeTranslationProgress,
+  splitTranslationBlockSegments,
+  type TranslationViewMode,
+} from '../lib/progressiveTranslation';
+import {
+  clearDocumentTranslationCache,
+  clearDocumentTranslationPendingDelete,
+  flushPendingDocumentTranslationDeletes,
+  isDocumentTranslationPendingDelete,
+  listPendingDocumentTranslationDeletes,
+  markDocumentTranslationPendingDelete,
+  mergeDocumentTranslations,
+  readDocumentTranslationCache,
+} from '../offline/translationCache';
+import { getOrCreateDeviceUUID } from '../utils/device';
+
+export function useReaderTranslations({
+  currentReadingDocumentId,
+  parseStatus,
+  readingBlocks,
+  activeParagraphIndex,
+  textFoldLevel,
+  effectiveOpenMode,
+}: {
+  currentReadingDocumentId: string | null;
+  parseStatus?: string | null;
+  readingBlocks: ReaderBlock[];
+  activeParagraphIndex: number;
+  textFoldLevel: string;
+  effectiveOpenMode: OpenMode;
+}) {
+  const [translationViewMode, setTranslationViewMode] = useState<TranslationViewMode>('original');
+  const [translationTargetLang, setTranslationTargetLang] = useState<TargetLang>('zh-CN');
+  const [translationsByAnchor, setTranslationsByAnchor] = useState<Record<string, TranslationItem>>({});
+  const [translationStatus, setTranslationStatus] = useState<ReaderTranslationStatus>('idle');
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const [translationRetryNonce, setTranslationRetryNonce] = useState(0);
+  const translationAbortRef = useRef<AbortController | null>(null);
+  const translationRunSeqRef = useRef(0);
+
+  const translationProgress = useMemo(
+    () => computeTranslationProgress(readingBlocks, translationsByAnchor),
+    [readingBlocks, translationsByAnchor],
+  );
+
+  const cancelActiveTranslation = useCallback(() => {
+    translationRunSeqRef.current += 1;
+    translationAbortRef.current?.abort();
+    translationAbortRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    setTranslationViewMode('original');
+  }, [currentReadingDocumentId]);
+
+  useEffect(() => {
+    cancelActiveTranslation();
+    setTranslationsByAnchor({});
+    setTranslationStatus('idle');
+    setTranslationError(null);
+  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation]);
+
+  useEffect(() => () => cancelActiveTranslation(), [cancelActiveTranslation]);
+
+  useEffect(() => {
+    if (
+      translationViewMode === 'original' ||
+      textFoldLevel !== 'l3_full' ||
+      effectiveOpenMode !== 'library' ||
+      !currentReadingDocumentId ||
+      (parseStatus && parseStatus !== 'ready') ||
+      readingBlocks.length === 0
+    ) {
+      cancelActiveTranslation();
+      return;
+    }
+    if (translationStatus === 'paused') {
+      cancelActiveTranslation();
+      return;
+    }
+
+    const docId = currentReadingDocumentId;
+    const lang = translationTargetLang;
+    const seq = translationRunSeqRef.current + 1;
+    translationRunSeqRef.current = seq;
+    translationAbortRef.current?.abort();
+    const controller = new AbortController();
+    translationAbortRef.current = controller;
+
+    const originalByAnchor = new Map<string, string>();
+    for (const block of readingBlocks) {
+      originalByAnchor.set(block.id, block.markdown);
+      for (const seg of splitTranslationBlockSegments(block)) {
+        originalByAnchor.set(seg.anchor_id, seg.text);
+      }
+    }
+
+    const run = async () => {
+      setTranslationError(null);
+      setTranslationStatus('loading_cache');
+
+      const deviceUuid = getOrCreateDeviceUUID();
+      const pendingMarkedAt = listPendingDocumentTranslationDeletes(deviceUuid).find(
+        (entry) => entry.docId === docId && entry.targetLang === lang,
+      )?.markedAt;
+      if (isDocumentTranslationPendingDelete(docId, lang, deviceUuid)) {
+        try {
+          await deleteDocumentTranslations(docId, lang);
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          clearDocumentTranslationPendingDelete(docId, lang, deviceUuid, undefined, pendingMarkedAt);
+        } catch {
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          setTranslationError('云端旧译文尚未同步清除，请联网后重试。');
+          setTranslationStatus('error');
+          return;
+        }
+      }
+
+      const merged: Record<string, TranslationItem> = {
+        ...readDocumentTranslationCache(docId, lang, deviceUuid),
+      };
+      if (Object.keys(merged).length > 0 && translationRunSeqRef.current === seq) {
+        setTranslationsByAnchor({ ...merged });
+      }
+
+      try {
+        const remote = await fetchDocumentTranslations(docId, lang, { signal: controller.signal });
+        if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+        if (remote.items.length > 0) {
+          for (const item of remote.items) {
+            merged[item.anchor_id] = item;
+          }
+          mergeDocumentTranslations(docId, lang, remote.items, { originalByAnchor, deviceUuid });
+          setTranslationsByAnchor({ ...merged });
+        }
+      } catch {
+        // Keep local cache and proceed to attempt batch translation if network allows.
+      }
+
+      if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+      const batches = buildTranslationBatches({
+        blocks: readingBlocks,
+        activeIndex: activeParagraphIndex,
+        cachedAnchorIds: new Set(Object.keys(merged)),
+        batchSize: 4,
+      });
+
+      if (batches.length === 0) {
+        setTranslationStatus('completed');
+        return;
+      }
+
+      setTranslationStatus('translating');
+      for (const anchors of batches) {
+        if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+        try {
+          const res = await translateDocumentBatch(
+            docId,
+            { target_lang: lang, anchors },
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          for (const item of res.items) {
+            merged[item.anchor_id] = item;
+          }
+          mergeDocumentTranslations(docId, lang, res.items, { originalByAnchor, deviceUuid });
+          setTranslationsByAnchor({ ...merged });
+        } catch (err) {
+          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
+          const message = err instanceof Error ? err.message : '渐进翻译失败，已保留已译内容';
+          setTranslationError(message);
+          setTranslationStatus('error');
+          return;
+        }
+      }
+
+      if (!controller.signal.aborted && translationRunSeqRef.current === seq) {
+        setTranslationStatus('completed');
+      }
+    };
+
+    void run();
+    return () => {
+      controller.abort();
+    };
+  }, [
+    translationViewMode,
+    translationTargetLang,
+    textFoldLevel,
+    effectiveOpenMode,
+    currentReadingDocumentId,
+    parseStatus,
+    readingBlocks,
+    translationStatus === 'paused',
+    translationRetryNonce,
+  ]);
+
+  const handleToggleTranslationPause = useCallback(() => {
+    setTranslationStatus((prev) => (prev === 'paused' ? 'idle' : 'paused'));
+    setTranslationRetryNonce((n) => n + 1);
+  }, []);
+
+  const handleClearCurrentTranslations = useCallback(() => {
+    if (!currentReadingDocumentId || effectiveOpenMode !== 'library') return;
+    const docId = currentReadingDocumentId;
+    const lang = translationTargetLang;
+    const deviceUuid = getOrCreateDeviceUUID();
+    cancelActiveTranslation();
+    clearDocumentTranslationCache(docId, lang, deviceUuid);
+    const markedAt = markDocumentTranslationPendingDelete(docId, lang, deviceUuid);
+    setTranslationsByAnchor({});
+    setTranslationError(null);
+    setTranslationStatus('paused');
+    void deleteDocumentTranslations(docId, lang)
+      .then(() => {
+        clearDocumentTranslationPendingDelete(docId, lang, deviceUuid, undefined, markedAt);
+      })
+      .catch(() => {
+        if (currentReadingDocumentId === docId && translationTargetLang === lang) {
+          setTranslationError('已清除本机译文，但云端删除失败；联网后将自动重试同步删除。');
+        }
+      });
+  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation, effectiveOpenMode]);
+
+  useEffect(() => {
+    if (!currentReadingDocumentId) return;
+    let active = true;
+    const flush = () => {
+      if (isPassiveCloudBlocked() || effectiveOpenMode !== 'library') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const deviceUuid = getOrCreateDeviceUUID();
+      void flushPendingDocumentTranslationDeletes(
+        (docId, targetLang) => deleteDocumentTranslations(docId, targetLang),
+        { deviceUuid, isOnline: true },
+      ).then((stats) => {
+        if (!active) return;
+        if (stats.flushed > 0 && stats.failed === 0) {
+          setTranslationError((prev) => (prev && prev.includes('云端删除失败') ? null : prev));
+        }
+      });
+    };
+    flush();
+    window.addEventListener('online', flush);
+    return () => {
+      active = false;
+      window.removeEventListener('online', flush);
+    };
+  }, [currentReadingDocumentId, effectiveOpenMode]);
+
+  return {
+    translationViewMode,
+    setTranslationViewMode,
+    translationTargetLang,
+    setTranslationTargetLang,
+    translationsByAnchor,
+    translationStatus,
+    setTranslationStatus,
+    translationError,
+    setTranslationError,
+    setTranslationRetryNonce,
+    translationProgress,
+    handleToggleTranslationPause,
+    handleClearCurrentTranslations,
+  };
+}
