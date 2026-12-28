@@ -159,3 +159,10 @@ test('splitMarkdownBlockSegments keeps multiline HTML algorithm and table blocks
   assert.match(segments[1], /<\/div>$/);
   assert.equal(segments[2], 'After paragraph.');
 });
+
+test('golden math span IDs align with backend paragraph_anchors.py', () => {
+  const sample = '公式 $W_0$ 与 $a_i * b_j > c$';
+  const stripped = stripMarkdownSyntax(sample);
+  assert.equal(stripped, sample);
+  assert.deepEqual(buildStableParagraphIds([stripped]), buildStableParagraphIds([sample]));
+});

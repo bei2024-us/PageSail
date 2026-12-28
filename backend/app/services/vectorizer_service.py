@@ -20,6 +20,14 @@ from openai import OpenAI
 
 from app.core.config import settings
 from app.core.http_timeouts import remaining_timeout, upstream_timeout
+from app.services.paragraph_anchors import (
+    base36 as _base36,
+    build_stable_paragraph_ids as _build_stable_paragraph_ids,
+    normalize_paragraph_anchor_text as _normalize_paragraph_anchor_text,
+    split_markdown_block_segments,
+    stable_paragraph_hash as _stable_paragraph_hash,
+    strip_markdown_for_paragraph_anchor as _strip_markdown_for_paragraph_anchor,
+)
 from app.utils.chroma_client import get_or_create_collection
 
 
@@ -68,54 +76,9 @@ def _trim_heading_marker(line: str) -> tuple[int, str] | None:
     return len(match.group(1)), match.group(2).strip()
 
 
-# Mirror documents.py's Markdown normalization and readerAnchor.ts's plain-text IDs.
-# Keep the service independent of the API module that imports it.
-def _strip_markdown_for_paragraph_anchor(text: str) -> str:
-    normalized = (text or "").replace("\r\n", "\n")
-    normalized = re.sub(r"```[\s\S]*?```", lambda match: match.group(0).replace("```", ""), normalized)
-    normalized = re.sub(r"^>\s?", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"^#{1,6}\s+", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"^\s*[-*+]\s+", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"^\s*\d+\.\s+", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"\[(.*?)\]\((.*?)\)", r"\1", normalized)
-    normalized = re.sub(r"[*_~`>#|]", "", normalized)
-    return re.sub(r"\s+", " ", normalized).strip()
-
-
-def _normalize_paragraph_anchor_text(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "").strip().lower()
-
-
-def _base36(value: int) -> str:
-    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-    value = max(0, value)
-    if value == 0:
-        return "0".rjust(7, "0")
-    encoded = ""
-    while value:
-        value, remainder = divmod(value, 36)
-        encoded = digits[remainder] + encoded
-    return encoded.rjust(7, "0")
-
-
-def _stable_paragraph_hash(text: str) -> str:
-    hash_value = 0x811C9DC5
-    for byte in text.encode("utf-8"):
-        hash_value ^= byte
-        hash_value = (hash_value * 0x01000193) & 0xFFFFFFFF
-    return _base36(hash_value)
-
-
-def _build_stable_paragraph_ids(paragraphs: list[str]) -> list[str]:
-    occurrences: dict[str, int] = {}
-    ids: list[str] = []
-    for paragraph in paragraphs:
-        normalized = _normalize_paragraph_anchor_text(_strip_markdown_for_paragraph_anchor(paragraph)) or "empty"
-        occurrence_index = occurrences.get(normalized, 0)
-        occurrences[normalized] = occurrence_index + 1
-        suffix = f"-{occurrence_index + 1}" if occurrence_index > 0 else ""
-        ids.append(f"rvp-{_stable_paragraph_hash(normalized)}{suffix}")
-    return ids
+# Paragraph normalization, splitting, and stable rvp-* IDs are centralized in
+# app.services.paragraph_anchors to match frontend/src/lib/readerAnchor.ts.
+# Private aliases remain imported above for backward compatibility.
 
 
 @dataclass(frozen=True)
@@ -142,30 +105,6 @@ def _starts_table(lines: list[str], i: int) -> bool:
     return "|" in divider and all(
         re.fullmatch(r":?-+:?", cell.strip()) for cell in divider.strip("|").split("|")
     )
-
-
-def split_markdown_block_segments(markdown: str) -> list[str]:
-    """Mirror readerAnchor.ts: only a line starting with the active delimiter can close it."""
-    segments, current = [], []
-    protected = None
-    for line in markdown.replace("\r\n", "\n").split("\n"):
-        stripped = line.strip()
-        if not stripped and not protected:
-            if current:
-                segments.append("\n".join(current).strip())
-                current = []
-            continue
-        current.append(line)
-        if protected:
-            if stripped.startswith(protected):
-                protected = None
-        elif stripped.startswith("```"):
-            protected = "```"
-        elif stripped.startswith("$$") and not stripped[2:].endswith("$$"):
-            protected = "$$"
-    if current:
-        segments.append("\n".join(current).strip())
-    return segments
 
 
 def _parse_blocks(markdown: str, title: str | None = None) -> tuple[list[_Block], bool]:
