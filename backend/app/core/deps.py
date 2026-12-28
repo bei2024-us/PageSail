@@ -18,17 +18,30 @@ logger = logging.getLogger(__name__)
 
 
 def ensure_uuid(value: str, *, field: str) -> str:
-    """Validate that ``value`` is a well-formed UUID; raise 400 otherwise.
+    """Validate that ``value`` is a well-formed UUID and normalize to canonical RFC 4122 lowercase.
 
     Rejects malformed identifiers at the request boundary so they never reach
     PostgREST, where a non-UUID id raises an opaque DB error (which would also
     leak through the error response).
     """
     try:
-        _uuid.UUID(str(value))
+        return str(_uuid.UUID(str(value).strip()))
     except (ValueError, AttributeError, TypeError):
         raise HTTPException(status_code=400, detail=f"Invalid {field}")
-    return value
+
+
+def _device_has_existing_data(client, device_uuid: str) -> bool:
+    for table_name in ("documents", "mind_sync_archives"):
+        existing = (
+            client.table(table_name)
+            .select("id")
+            .eq("device_uuid", device_uuid)
+            .limit(1)
+            .execute()
+        )
+        if existing.data:
+            return True
+    return False
 
 
 def _bind_or_verify_device_secret(device_uuid: str, secret: str) -> None:
@@ -48,6 +61,15 @@ def _bind_or_verify_device_secret(device_uuid: str, secret: str) -> None:
             if not verify_device_secret_hash(device_uuid, secret, rows[0].get("secret_hash")):
                 raise HTTPException(status_code=403, detail="Device credential mismatch")
             return
+
+        if not settings.allow_legacy_unbound_device_bind and _device_has_existing_data(client, device_uuid):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "legacy_device_bind_required",
+                    "message": "Device UUID already has data and requires authorized migration before binding",
+                },
+            )
 
         try:
             client.table("device_auth").insert(

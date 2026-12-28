@@ -604,6 +604,8 @@ def _insert_document_row(
     quality_reason: str | None = None,
     quality_reason_code: str | None = None,
     idempotency_key: str | None = None,
+    idempotency_operation: str | None = None,
+    idempotency_fingerprint: str | None = None,
     document_purpose: DocumentPurpose | None = None,
 ) -> dict:
     return parse.insert_document_row(
@@ -611,12 +613,29 @@ def _insert_document_row(
         source_url=source_url, document_type=document_type, parse_status=parse_status,
         source_file_name=source_file_name, image_assets=image_assets, quality_status=quality_status,
         quality_reason=quality_reason, quality_reason_code=quality_reason_code,
-        idempotency_key=idempotency_key, document_purpose=document_purpose,
+        idempotency_key=idempotency_key,
+        idempotency_operation=idempotency_operation,
+        idempotency_fingerprint=idempotency_fingerprint,
+        document_purpose=document_purpose,
     )
 
 
-def _find_idempotent_document(*, client, device_uuid: str, key: str | None) -> dict | None:
-    return parse.find_idempotent_document(_parse_deps(), client=client, device_uuid=device_uuid, key=key)
+def _find_idempotent_document(
+    *,
+    client,
+    device_uuid: str,
+    key: str | None,
+    idempotency_operation: str | None = None,
+    idempotency_fingerprint: str | None = None,
+) -> dict | None:
+    return parse.find_idempotent_document(
+        _parse_deps(),
+        client=client,
+        device_uuid=device_uuid,
+        key=key,
+        idempotency_operation=idempotency_operation,
+        idempotency_fingerprint=idempotency_fingerprint,
+    )
 
 
 def _update_document_after_parse(

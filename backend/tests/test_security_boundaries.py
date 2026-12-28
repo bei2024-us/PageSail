@@ -55,13 +55,19 @@ class _DeviceAuthTable:
 
 
 class _DeviceAuthClient:
-    def __init__(self, table: _DeviceAuthTable) -> None:
+    def __init__(self, table: _DeviceAuthTable, *, existing_tables: dict[str, list[dict]] | None = None) -> None:
         self.table_client = table
+        self.existing_tables = existing_tables or {}
 
     def table(self, name: str):
-        if name != "device_auth":
-            raise AssertionError(f"Unexpected table: {name}")
-        return self.table_client
+        if name == "device_auth":
+            return self.table_client
+        if name in ("documents", "mind_sync_archives"):
+            rows = self.existing_tables.get(name, [])
+            query = _DeviceAuthTable()
+            query.execute = lambda: type("Result", (), {"data": rows[:1]})()  # type: ignore[method-assign]
+            return query
+        raise AssertionError(f"Unexpected table: {name}")
 
 
 class DeviceSecretAuthTest(unittest.TestCase):
@@ -83,6 +89,49 @@ class DeviceSecretAuthTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 deps.get_device_uuid(_VALID_UUID, None)
         self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_ensure_uuid_normalizes_uppercase_and_compact_uuids(self):
+        compact = "11111111111111111111111111111111"
+        self.assertEqual(deps.ensure_uuid(f"  {_VALID_UUID.upper()}  ", field="X-Device-UUID"), _VALID_UUID)
+        self.assertEqual(deps.ensure_uuid(compact, field="X-Device-UUID"), _VALID_UUID)
+
+    def test_legacy_unbound_device_with_existing_data_blocks_tofu_bind_unless_allowed(self):
+        table = _DeviceAuthTable()
+        client = _DeviceAuthClient(table, existing_tables={"documents": [{"id": "doc-1"}]})
+        with (
+            patch.object(deps.settings, "device_secret_auth_required", True),
+            patch.object(deps.settings, "allow_legacy_unbound_device_bind", False),
+            patch.object(deps, "get_supabase_client", return_value=client),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                deps.get_device_uuid(_VALID_UUID, _SECRET)
+            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertEqual(ctx.exception.detail["code"], "legacy_device_bind_required")
+            self.assertEqual(table.rows, {})
+
+        with (
+            patch.object(deps.settings, "device_secret_auth_required", True),
+            patch.object(deps.settings, "allow_legacy_unbound_device_bind", True),
+            patch.object(deps, "get_supabase_client", return_value=client),
+        ):
+            self.assertEqual(deps.get_device_uuid(_VALID_UUID, _SECRET), _VALID_UUID)
+            self.assertIn(_VALID_UUID, table.rows)
+
+    def test_production_startup_rejects_disabled_device_secret_auth(self):
+        import main as backend_main
+
+        with (
+            patch.object(backend_main.settings, "app_env", "production"),
+            patch.object(backend_main.settings, "device_secret_auth_required", False),
+        ):
+            with self.assertRaises(RuntimeError):
+                backend_main.validate_startup_security_invariants()
+
+        with (
+            patch.object(backend_main.settings, "app_env", "production"),
+            patch.object(backend_main.settings, "device_secret_auth_required", True),
+        ):
+            backend_main.validate_startup_security_invariants()
 
 
 class OutboundUrlGuardTest(unittest.TestCase):

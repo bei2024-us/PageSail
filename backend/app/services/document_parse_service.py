@@ -4,6 +4,8 @@ from collections import OrderedDict
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
+import json
 import logging
 from pathlib import Path
 import re
@@ -711,6 +713,73 @@ def to_upload_task_item(deps: DocumentParseDeps, task: dict) -> DocumentParseTas
     )
 
 
+def build_idempotency_fingerprint(operation: str, payload: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        {"operation": operation, "payload": payload},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _is_missing_idempotency_metadata_column(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "idempotency_operation" in message or "idempotency_fingerprint" in message
+
+
+def _assert_idempotency_match(
+    row: dict | None,
+    *,
+    expected_operation: str | None,
+    expected_fingerprint: str | None,
+) -> None:
+    if not row or not expected_operation or not expected_fingerprint:
+        return
+    stored_op = row.get("idempotency_operation")
+    stored_fp = row.get("idempotency_fingerprint")
+    if (stored_op is not None and stored_op != expected_operation) or (
+        stored_fp is not None and stored_fp != expected_fingerprint
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "idempotency_key_conflict",
+                "message": "Idempotency key already used with different request payload",
+            },
+        )
+
+
+def _lookup_idempotent_document(
+    deps: DocumentParseDeps,
+    *,
+    client,
+    device_uuid: str,
+    key: str | None,
+    operation: str | None = None,
+    fingerprint: str | None = None,
+) -> dict | None:
+    if not key:
+        return None
+    try:
+        replay = deps.find_idempotent_document(
+            client=client,
+            device_uuid=device_uuid,
+            key=key,
+            idempotency_operation=operation,
+            idempotency_fingerprint=fingerprint,
+        )
+    except TypeError:
+        replay = deps.find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
+    _assert_idempotency_match(
+        replay,
+        expected_operation=operation,
+        expected_fingerprint=fingerprint,
+    )
+    return replay
+
+
 def insert_document_row(
     deps: DocumentParseDeps,
     *,
@@ -727,6 +796,8 @@ def insert_document_row(
     quality_reason: str | None = None,
     quality_reason_code: str | None = None,
     idempotency_key: str | None = None,
+    idempotency_operation: str | None = None,
+    idempotency_fingerprint: str | None = None,
     document_purpose: DocumentPurpose | None = None,
 ) -> dict:
     payload = {
@@ -745,19 +816,37 @@ def insert_document_row(
     }
     if idempotency_key:
         payload["idempotency_key"] = idempotency_key
+        if idempotency_operation:
+            payload["idempotency_operation"] = idempotency_operation
+        if idempotency_fingerprint:
+            payload["idempotency_fingerprint"] = idempotency_fingerprint
     if document_purpose is not None:
         payload["document_purpose"] = document_purpose
     try:
         try:
             result = client.table("documents").insert(payload).execute()
         except Exception as exc:
-            if document_purpose is None or not deps.missing_source_columns(exc) or "document_purpose" not in str(exc).lower():
+            retried = False
+            if document_purpose is not None and deps.missing_source_columns(exc) and "document_purpose" in str(exc).lower():
+                payload.pop("document_purpose", None)
+                retried = True
+            if _is_missing_idempotency_metadata_column(exc):
+                payload.pop("idempotency_operation", None)
+                payload.pop("idempotency_fingerprint", None)
+                retried = True
+            if not retried:
                 raise
-            del payload["document_purpose"]
             result = client.table("documents").insert(payload).execute()
     except Exception as exc:
         if "23505" in str(exc) or "documents_device_idempotency_key" in str(exc) or "documents_device_link_source_url" in str(exc):
-            replay = deps.find_idempotent_document(client=client, device_uuid=device_uuid, key=idempotency_key)
+            replay = _lookup_idempotent_document(
+                deps,
+                client=client,
+                device_uuid=device_uuid,
+                key=idempotency_key,
+                operation=idempotency_operation,
+                fingerprint=idempotency_fingerprint,
+            )
             if not replay and document_type in ("link", "arxiv_html") and source_url:
                 replay = deps.find_existing_link_document(client=client, device_uuid=device_uuid, source_url=source_url)
             if replay:
@@ -795,18 +884,51 @@ def insert_document_row(
     return created
 
 
-def find_idempotent_document(deps: DocumentParseDeps, *, client, device_uuid: str, key: str | None) -> dict | None:
+def find_idempotent_document(
+    deps: DocumentParseDeps,
+    *,
+    client,
+    device_uuid: str,
+    key: str | None,
+    idempotency_operation: str | None = None,
+    idempotency_fingerprint: str | None = None,
+) -> dict | None:
     if not key:
         return None
-    result = (
-        client.table("documents")
-        .select("id, device_uuid, title, source_url, document_type, parse_status, source_file_name, created_at")
-        .eq("device_uuid", device_uuid)
-        .eq("idempotency_key", key)
-        .limit(1)
-        .execute()
+    fields_with_fp = (
+        "id, device_uuid, title, source_url, document_type, parse_status, source_file_name, "
+        "created_at, idempotency_operation, idempotency_fingerprint"
     )
-    return (result.data or [None])[0]
+    fields_legacy = (
+        "id, device_uuid, title, source_url, document_type, parse_status, source_file_name, created_at"
+    )
+    try:
+        result = (
+            client.table("documents")
+            .select(fields_with_fp)
+            .eq("device_uuid", device_uuid)
+            .eq("idempotency_key", key)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not _is_missing_idempotency_metadata_column(exc):
+            raise
+        result = (
+            client.table("documents")
+            .select(fields_legacy)
+            .eq("device_uuid", device_uuid)
+            .eq("idempotency_key", key)
+            .limit(1)
+            .execute()
+        )
+    row = (result.data or [None])[0]
+    _assert_idempotency_match(
+        row,
+        expected_operation=idempotency_operation,
+        expected_fingerprint=idempotency_fingerprint,
+    )
+    return row
 
 
 def update_document_after_parse(
@@ -1325,20 +1447,44 @@ def create_document_sync(
     try:
         client = deps.scoped_client(deps.get_supabase_client(), device_uuid)
         key = deps.normalize_idempotency_key(idempotency_key)
-        previous = deps.find_idempotent_document(client=client, device_uuid=device_uuid, key=key)
-        if previous:
-            return DocumentCreateResponse(doc_id=previous["id"])
-        created = deps.insert_document_row(
+        operation = "create_text"
+        fingerprint = build_idempotency_fingerprint(
+            operation,
+            {
+                "title": payload.title,
+                "raw_content": payload.raw_content,
+                "document_purpose": payload.document_purpose,
+            },
+        )
+        previous = _lookup_idempotent_document(
+            deps,
             client=client,
             device_uuid=device_uuid,
-            title=payload.title,
-            raw_content=payload.raw_content,
-            source_url=None,
-            document_type="text",
-            document_purpose=payload.document_purpose,
-            parse_status="ready",
-            idempotency_key=key,
+            key=key,
+            operation=operation,
+            fingerprint=fingerprint,
         )
+        if previous:
+            return DocumentCreateResponse(doc_id=previous["id"])
+        insert_kwargs = {
+            "client": client,
+            "device_uuid": device_uuid,
+            "title": payload.title,
+            "raw_content": payload.raw_content,
+            "source_url": None,
+            "document_type": "text",
+            "document_purpose": payload.document_purpose,
+            "parse_status": "ready",
+            "idempotency_key": key,
+        }
+        try:
+            created = deps.insert_document_row(
+                **insert_kwargs,
+                idempotency_operation=operation,
+                idempotency_fingerprint=fingerprint,
+            )
+        except TypeError:
+            created = deps.insert_document_row(**insert_kwargs)
         doc_id = str(created["id"])
         if not created.get("_idempotent_replay"):
             deps.persist_indexability(client, doc_id, "recommended")
@@ -1382,14 +1528,27 @@ async def upload_voice_note(
 
     try:
         key = deps.normalize_idempotency_key(idempotency_key)
+        operation = "upload_voice"
+        fingerprint = build_idempotency_fingerprint(
+            operation,
+            {
+                "file_name": original_name,
+                "duration_sec": safe_duration,
+                "note": trimmed_note,
+                "document_purpose": document_purpose,
+            },
+        )
         def _lookup_upload():
             if not key:
                 return None, None
             lookup_client = deps.scoped_client(deps.get_supabase_client(), device_uuid)
-            return lookup_client, deps.find_idempotent_document(
+            return lookup_client, _lookup_idempotent_document(
+                deps,
                 client=lookup_client,
                 device_uuid=device_uuid,
                 key=key,
+                operation=operation,
+                fingerprint=fingerprint,
             )
 
         client, previous = await deps.anyio.to_thread.run_sync(_lookup_upload)
@@ -1409,18 +1568,26 @@ async def upload_voice_note(
                 summary_text=None,
                 note=trimmed_note or None,
             )
-            created = deps.insert_document_row(
-                client=local_client,
-                device_uuid=device_uuid,
-                title=title,
-                raw_content=raw_content,
-                source_url=None,
-                document_type="voice_note",
-                parse_status="processing",
-                source_file_name=original_name,
-                idempotency_key=key,
-                document_purpose=document_purpose,
-            )
+            insert_kwargs = {
+                "client": local_client,
+                "device_uuid": device_uuid,
+                "title": title,
+                "raw_content": raw_content,
+                "source_url": None,
+                "document_type": "voice_note",
+                "parse_status": "processing",
+                "source_file_name": original_name,
+                "idempotency_key": key,
+                "document_purpose": document_purpose,
+            }
+            try:
+                created = deps.insert_document_row(
+                    **insert_kwargs,
+                    idempotency_operation=operation,
+                    idempotency_fingerprint=fingerprint,
+                )
+            except TypeError:
+                created = deps.insert_document_row(**insert_kwargs)
             doc_id = str(created["id"])
             if created.get("_idempotent_replay"):
                 return DocumentCreateResponse(doc_id=doc_id)
@@ -1471,7 +1638,19 @@ def import_link_document_sync(
         url = deps.normalize_link_url_for_storage(str(payload.url))
         client = deps.scoped_client(deps.get_supabase_client(), device_uuid)
         key = deps.normalize_idempotency_key(idempotency_key)
-        existing = deps.find_idempotent_document(client=client, device_uuid=device_uuid, key=key) or deps.find_existing_link_document(
+        operation = "import_link"
+        fingerprint = build_idempotency_fingerprint(
+            operation,
+            {"url": url, "document_purpose": payload.document_purpose},
+        )
+        existing = _lookup_idempotent_document(
+            deps,
+            client=client,
+            device_uuid=device_uuid,
+            key=key,
+            operation=operation,
+            fingerprint=fingerprint,
+        ) or deps.find_existing_link_document(
             client=client,
             device_uuid=device_uuid,
             source_url=url,
@@ -1516,20 +1695,28 @@ def import_link_document_sync(
             if quality.is_degraded
             else readable_markdown
         )
-        created = deps.insert_document_row(
-            client=client,
-            device_uuid=device_uuid,
-            title=title,
-            raw_content=stored_markdown,
-            source_url=url,
-            document_type=document_type,
-            document_purpose=payload.document_purpose,
-            parse_status=parse_status,
-            quality_status=quality.status,
-            quality_reason=quality.reason,
-            quality_reason_code=quality.reason_code,
-            idempotency_key=key,
-        )
+        insert_kwargs = {
+            "client": client,
+            "device_uuid": device_uuid,
+            "title": title,
+            "raw_content": stored_markdown,
+            "source_url": url,
+            "document_type": document_type,
+            "document_purpose": payload.document_purpose,
+            "parse_status": parse_status,
+            "quality_status": quality.status,
+            "quality_reason": quality.reason,
+            "quality_reason_code": quality.reason_code,
+            "idempotency_key": key,
+        }
+        try:
+            created = deps.insert_document_row(
+                **insert_kwargs,
+                idempotency_operation=operation,
+                idempotency_fingerprint=fingerprint,
+            )
+        except TypeError:
+            created = deps.insert_document_row(**insert_kwargs)
         if created.get("_idempotent_replay"):
             return DocumentLinkImportResponse(
                 doc_id=created["id"],
@@ -1653,7 +1840,27 @@ async def upload_document_for_parse(
 
     try:
         key = deps.normalize_idempotency_key(idempotency_key)
-        previous = await deps.anyio.to_thread.run_sync(deps.lookup_upload, device_uuid, key) if key else None
+        operation = "upload_file"
+        fingerprint = build_idempotency_fingerprint(
+            operation,
+            {
+                "file_name": original_name,
+                "suffix": suffix,
+                "retain_source": retain_source,
+                "force_index": force_index,
+                "document_purpose": document_purpose,
+            },
+        )
+        previous = await deps.anyio.to_thread.run_sync(
+            lambda: _lookup_idempotent_document(
+                deps,
+                client=deps.scoped_client(deps.get_supabase_client(), device_uuid),
+                device_uuid=device_uuid,
+                key=key,
+                operation=operation,
+                fingerprint=fingerprint,
+            )
+        ) if key else None
         if previous:
             return DocumentUploadResponse(
                 task_id=previous["id"], doc_id=previous["id"], device_uuid=device_uuid,
@@ -1728,19 +1935,38 @@ def schedule_upload(
     try:
         client = deps.scoped_client(deps.get_supabase_client(), device_uuid)
 
-        created_doc = deps.insert_document_row(
-            client=client,
-            device_uuid=device_uuid,
-            title=deps.normalize_uploaded_title(original_name),
-            raw_content="",
-            source_url=None,
-            document_type=deps.infer_document_type(original_name),
-            document_purpose=document_purpose,
-            parse_status="pending",
-            source_file_name=original_name,
-            image_assets=[],
-            idempotency_key=key,
+        operation = "upload_file"
+        fingerprint = build_idempotency_fingerprint(
+            operation,
+            {
+                "file_name": original_name,
+                "suffix": suffix,
+                "retain_source": retain_source,
+                "force_index": force_index,
+                "document_purpose": document_purpose,
+            },
         )
+        insert_kwargs = {
+            "client": client,
+            "device_uuid": device_uuid,
+            "title": deps.normalize_uploaded_title(original_name),
+            "raw_content": "",
+            "source_url": None,
+            "document_type": deps.infer_document_type(original_name),
+            "document_purpose": document_purpose,
+            "parse_status": "pending",
+            "source_file_name": original_name,
+            "image_assets": [],
+            "idempotency_key": key,
+        }
+        try:
+            created_doc = deps.insert_document_row(
+                **insert_kwargs,
+                idempotency_operation=operation,
+                idempotency_fingerprint=fingerprint,
+            )
+        except TypeError:
+            created_doc = deps.insert_document_row(**insert_kwargs)
         doc_id = str(created_doc["id"])
         task_id = doc_id
         if created_doc.get("_idempotent_replay"):
