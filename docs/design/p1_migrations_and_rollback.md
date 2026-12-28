@@ -112,7 +112,7 @@ drop index if exists public.documents_device_web_source_url_active;
 
 ## Migration 023（幂等指纹冲突校验与文档衍生表复合级联外键）
 
-**状态**：SQL 文件与离线单测已就绪，**尚未在真实 PostgreSQL / Supabase 上执行**。
+**状态**：已由维护者在 Supabase 执行并完成真库零残留专项验收（2026-12-28）。
 
 **执行前只读孤儿排查 SQL**（在 Supabase SQL Editor 预览是否有无主历史行）：
 
@@ -149,7 +149,12 @@ alter table if exists public.documents drop constraint if exists documents_devic
 -- idempotency_operation / idempotency_fingerprint 为可空增量列，应用回滚期间保留即可
 ```
 
-**待办验证**：待维护者在 Supabase 执行 `023` 后，需用隔离测试设备跑零残留真库验收（确认 `CON-02` 冲突返回 `409`、`CON-04` 删文档级联清空 3 张衍生表、以及 `BE-09` 存量未绑定设备拒绑）。
+**验证状态（2026-12-28 实测）**：已于当前 Supabase 数据库完成 **12/12** 真库零残留专项验收（隔离测试设备尾号 `8c4d8334` / `f0bfc7ff` + `/tmp` 临时 Chroma/SQLite，零付费 API 调用）：
+- `documents` 与 `document_podcasts` 均存在可查询的 `idempotency_operation` / `idempotency_fingerprint` 列；同 UUID `X-Idempotency-Key` 相同负载重放返回 `201` 且 `doc_id` 相同、指纹落库；不同负载复用同键返回 `409`（`idempotency_key_conflict`，`CON-02`）。
+- 孤儿 `document_study_guides` 插入与跨设备 `handwritten_index_cards` 插入均被 Postgres 外键 `23503` 拒绝；删除 `documents` 父行自动级联清除 3 张衍生表全部子行（`CON-04`）。
+- 大写带空白 `X-Device-UUID` 规范化为小写 RFC 4122 并写入 `device_auth`；已有文档数据的未绑定 `device_uuid` 首次绑定被拒返回 `403`（`legacy_device_bind_required`，未写 `device_auth`，`BE-09`）。
+- 新设备空库调用 `GET /api/v1/mind-sync/latest` 返回 `200` 与 JSON `null`（`RT-02`）。
+- 清理归零复核：`documents`（`18 → 18`）、`document_study_guides`（`2 → 2`）、`document_translations`（`32 → 32`）、`handwritten_index_cards`（`0 → 0`）、`document_podcasts`（`1 → 1`）、`device_auth`（`13 → 13`），`cleanup_errors: []`。
 
 ## 数据库回退（020 → 019 → 018 → 017）
 

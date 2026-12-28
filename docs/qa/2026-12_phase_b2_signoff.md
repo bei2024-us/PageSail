@@ -37,8 +37,15 @@
 - 前端全量单元测试：**`579 passed, 0 failed`**（较 `6d99879` 基线 `572` 新增 `7` 条）。
 - 前端构建与同步门禁：`npm run build` 通过、**`0 .map`**、`verify-android-sync.mjs` 通过（`entry=assets/index-BHtv04xA.js artworks=40 wasm=4 maps=0`）。
 
-## 四、待执行与未覆盖边界
+## 四、真实 Supabase Migration `023` 专项验收（2026-12-28）
 
-1. **Migration `023` 真实 Supabase 验收**：待维护者先在 Supabase SQL Editor 执行只读孤儿排查 SQL 并应用 `backend/migrations/023_idempotency_fk_and_device_guards.sql`，随后执行零残留真库专项验收（`CON-02` 409 冲突、`CON-04` 级联删除、`BE-09` 存量未绑定设备拒绑）。
-2. **PR 推送与合入**：4 个堆叠分支待真库 `023` 验收完成后按序推送、等待 CI 绿灯并经 PR 合入 `main`。
-3. **真机测试**：按当前计划暂缓真机测试；已使用 `Pixel_9` AVD（WebView `124.0.6367.219`）覆盖模拟器冷启动冒烟。
+使用隔离随机测试设备（尾号 `8c4d8334` / `f0bfc7ff`）与 `/tmp` 临时 Chroma/SQLite（零付费 LLM/Embedding/MinerU/OSS 调用），**12/12 检查全部通过且零残留**：
+- `CON-02`：`documents` 与 `document_podcasts` 幂等元信息列存在；同 UUID `X-Idempotency-Key` 同负载返回 `[201, 201]` 且指纹落库，异负载复用返回 `409`（`idempotency_key_conflict`）。
+- `CON-04`：孤儿学习指南与跨设备卡片写入均触发 `23503` 拒绝；删父文档自动级联清空 `document_study_guides` / `document_translations` / `handwritten_index_cards` 全部子行。
+- `BE-09`：大写带空白 `X-Device-UUID` 规范化为小写 RFC 4122 绑定；已有数据的未绑定 `device_uuid` 被拒返回 `403`（`legacy_device_bind_required`），`device_auth` 未写入。
+- `RT-02`：空库调用 `GET /api/v1/mind-sync/latest` 返回 `200 null`。
+- 清理归零：`documents`（`18 → 18`）、`document_study_guides`（`2 → 2`）、`document_translations`（`32 → 32`）、`handwritten_index_cards`（`0 → 0`）、`document_podcasts`（`1 → 1`）、`device_auth`（`13 → 13`），`cleanup_errors: []`。
+
+## 五、未覆盖边界
+
+- **真机测试**：按当前计划暂缓真机测试；已使用 `Pixel_9` AVD（Android 15 / WebView `124.0.6367.219`）覆盖模拟器冷启动冒烟。后续可在硬件 GPU 模拟器或真机复核 `-gpu swiftshader_indirect` 下观察到的 `StatusCard` 合成器残影现象。
