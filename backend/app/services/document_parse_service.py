@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
+import re
 from types import ModuleType
 from typing import Any, Callable
 from uuid import UUID
@@ -30,6 +31,16 @@ from app.schemas.document import (
 from app.schemas.study_guide import DocumentPurpose
 from app.services.parser_provider import ParsedBlockAnchor
 from app.services.pdf_text_repair_service import repair_pdf_replacement_chars
+
+
+def _sanitize_task_error(exc: Exception, *, fallback: str) -> str:
+    text = str(exc).strip()
+    if not text:
+        return fallback
+    text = re.sub(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>]+", r"\1?[redacted]", text)
+    text = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1[redacted]", text)
+    text = re.sub(r"(?i)(api[_-]?key|token|secret|signature)=([^&\s'\"]+)", r"\1=[redacted]", text)
+    return text[:300] or fallback
 
 
 @dataclass(frozen=True)
@@ -311,14 +322,28 @@ def chunk_and_store_with_retry(
                 title_before = deps.current_document_title(device_uuid=device_uuid, doc_id=doc_id)
             except Exception:
                 title_before = ""
-            result = deps.chunk_and_store(
-                markdown_text=markdown_text,
-                device_uuid=device_uuid,
-                doc_id=doc_id,
-                source_url=source_url,
-                image_assets=image_assets,
-                block_anchors=block_anchors,
-            )
+            chunk_kwargs: dict[str, Any] = {
+                "markdown_text": markdown_text,
+                "device_uuid": device_uuid,
+                "doc_id": doc_id,
+                "source_url": source_url,
+                "image_assets": image_assets,
+                "block_anchors": block_anchors,
+            }
+            scoped = None
+            try:
+                scoped = deps.scoped_client(deps.get_supabase_client(), device_uuid)
+            except Exception:
+                scoped = None
+            try:
+                if scoped is not None:
+                    result = deps.chunk_and_store(**chunk_kwargs, client=scoped)
+                else:
+                    result = deps.chunk_and_store(**chunk_kwargs)
+            except TypeError as exc:
+                if "unexpected keyword argument 'client'" not in str(exc):
+                    raise
+                result = deps.chunk_and_store(**chunk_kwargs)
             vectors_written = True
             if not deps.document_accepts_vectors(device_uuid=device_uuid, doc_id=doc_id):
                 deps.delete_document_vectors(device_uuid=device_uuid, doc_id=doc_id)
@@ -1077,7 +1102,7 @@ def run_document_parse_task(
                 len(image_assets_metadata),
             )
         except Exception as vector_exc:
-            vector_message = str(vector_exc).strip()[:500] or "Vectorization failed"
+            vector_message = _sanitize_task_error(vector_exc, fallback="Vectorization failed")
             deps.update_upload_task(
                 task_id,
                 rag_status="failed",
@@ -1111,7 +1136,7 @@ def run_document_parse_task(
             len(normalized_markdown),
         )
     except Exception as exc:
-        message = str(exc).strip()[:500] or "MinerU parse failed"
+        message = _sanitize_task_error(exc, fallback="MinerU parse failed")
         try:
             deps.mark_document_parse_error(
                 client=deps.scoped_client(deps.get_supabase_client(), device_uuid),

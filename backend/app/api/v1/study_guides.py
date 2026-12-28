@@ -11,6 +11,7 @@ from app.core.byok import ByokLlmConfig, parse_byok_headers, resolve_generative_
 from app.core.config import settings
 from app.core.db import get_supabase_client
 from app.core.deps import get_device_uuid
+from app.core.rate_limit import enforce_paid_rate_limit
 from app.core.scoped_db import scoped_client
 from app.schemas.study_guide import StudyGuideGenerateRequest, StudyGuideItem
 from app.services.byok_llm_client import ByokUpstreamError, complete_text
@@ -101,7 +102,7 @@ def _generate_ai(request, device_uuid, brief, fallback):
     return guide, redact_llm_output(config.model, config.api_key)
 
 
-@router.post(_PATH, response_model=StudyGuideItem)
+@router.post(_PATH, response_model=StudyGuideItem, dependencies=[Depends(enforce_paid_rate_limit)])
 def generate_study_guide(doc_id: UUID, payload: StudyGuideGenerateRequest, request: Request,
                          device_uuid: str = Depends(get_device_uuid)):
     client = scoped_client(get_supabase_client(), device_uuid)

@@ -36,13 +36,14 @@ _MAX_STREAM_DURATION_SEC = 120.0
 def _assert_current_doc_exists(client, payload: ReaderQaRequest, device_uuid: str) -> None:
     current_doc_result = (
         client.table("documents")
-        .select("id")
+        .select("id, parse_status")
         .eq("id", payload.current_doc_id)
         .eq("device_uuid", device_uuid)
         .limit(1)
         .execute()
     )
-    if not (current_doc_result.data or []):
+    rows = current_doc_result.data or []
+    if not rows or rows[0].get("parse_status") == "deleting":
         raise HTTPException(status_code=404, detail="Current document not found")
 
 

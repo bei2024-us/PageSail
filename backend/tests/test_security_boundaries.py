@@ -100,17 +100,22 @@ class OutboundUrlGuardTest(unittest.TestCase):
                 validate_public_http_url("https://internal.example.test/article")
 
     def test_allows_fake_ip_dns_for_public_domain_but_not_literal_ip(self):
+        from app.core.config import settings
         with patch(
             "app.core.security.socket.getaddrinfo",
             return_value=[(None, None, None, "", ("198.18.0.21", 0))],
         ):
-            self.assertEqual(
-                validate_public_http_url("https://example.com/audio.mp3"),
-                "https://example.com/audio.mp3",
-            )
-
-        with self.assertRaises(HTTPException):
-            validate_public_http_url("https://198.18.0.21/audio.mp3")
+            # Default production mode blocks fake-IP DNS addresses.
+            with self.assertRaises(HTTPException):
+                validate_public_http_url("https://example.com/audio.mp3")
+            # Local dev opt-in allows fake-IP DNS for public domains while still blocking literal IPs.
+            with patch.object(settings, "allow_fake_ip_dns", True):
+                self.assertEqual(
+                    validate_public_http_url("https://example.com/audio.mp3"),
+                    "https://example.com/audio.mp3",
+                )
+                with self.assertRaises(HTTPException):
+                    validate_public_http_url("https://198.18.0.21/audio.mp3")
 
     def test_respects_optional_host_allowlist(self):
         with patch(

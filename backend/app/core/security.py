@@ -136,10 +136,10 @@ def _resolve_public_host(hostname: str) -> None:
             resolved_ip = ipaddress.ip_address(raw_ip)
         except ValueError:
             raise HTTPException(status_code=400, detail="URL host resolved to an invalid address")
+        from app.core.config import settings
         # Some local dev/mobile networks use RFC 2544 fake-IP DNS (198.18.0.0/15)
-        # for public domains. Keep literal 198.18.* URLs blocked above, but do not
-        # false-positive-block normal domains that resolve through that DNS mode.
-        if _is_blocked_ip(resolved_ip) and not _is_fake_ip_dns_address(resolved_ip):
+        # for public domains. Gate this exception behind explicit dev config.
+        if _is_blocked_ip(resolved_ip) and not (settings.allow_fake_ip_dns and _is_fake_ip_dns_address(resolved_ip)):
             raise HTTPException(status_code=400, detail="Private or local network URLs are not allowed")
 
 
@@ -342,31 +342,43 @@ async def read_upload_to_temp(
     suffix: str,
     max_bytes: int,
 ) -> ValidatedUpload:
+    import anyio
     import tempfile
 
     total = 0
     head = bytearray()
     tmp_path: Path | None = None
+    tmp_file = None
     try:
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-            while True:
-                chunk = await file.read(_READ_CHUNK_SIZE)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise HTTPException(status_code=413, detail="Uploaded file is too large")
-                if len(head) < 512:
-                    head.extend(chunk[: 512 - len(head)])
-                tmp_file.write(chunk)
+        def _open_temp():
+            f = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+            return f, Path(f.name)
+
+        tmp_file, tmp_path = await anyio.to_thread.run_sync(_open_temp)
+        while True:
+            chunk = await file.read(_READ_CHUNK_SIZE)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(status_code=413, detail="Uploaded file is too large")
+            if len(head) < 512:
+                head.extend(chunk[: 512 - len(head)])
+            await anyio.to_thread.run_sync(tmp_file.write, chunk)
+        await anyio.to_thread.run_sync(tmp_file.close)
+        tmp_file = None
     except BaseException:
+        if tmp_file is not None:
+            try:
+                await anyio.to_thread.run_sync(tmp_file.close)
+            except Exception:
+                pass
         if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+            await anyio.to_thread.run_sync(lambda: tmp_path.unlink(missing_ok=True))
         raise
 
     if total <= 0:
         if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+            await anyio.to_thread.run_sync(lambda: tmp_path.unlink(missing_ok=True))
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     return ValidatedUpload(path=tmp_path, size_bytes=total, head=bytes(head))

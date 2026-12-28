@@ -100,6 +100,8 @@ class Settings(BaseSettings):
     # Only honor X-Forwarded-For when a trusted reverse proxy strips user-supplied
     # forwarding headers before requests reach the app.
     rate_limit_trust_forwarded_for: bool = False
+    # Only enable RFC 2544 fake-IP DNS compatibility (198.18.0.0/15) in local dev environments.
+    allow_fake_ip_dns: bool = False
 
     # P1 input/egress guardrails. Host allowlist is optional: empty means any
     # public DNS/IP is allowed after private/link-local/loopback blocking.

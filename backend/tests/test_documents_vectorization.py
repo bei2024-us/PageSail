@@ -78,7 +78,9 @@ class StructuredChunkTest(unittest.TestCase):
         self.assertEqual(list(dict.fromkeys(c.stable_paragraph_id for c in chunks)), anchors)
         for chunk in chunks:
             self.assertEqual(chunk.chunk_strategy, "academic_parent_child")
-            self.assertTrue(chunk.text.startswith(f"Paper > {title}\n"))
+            self.assertEqual(chunk.section_title, f"Paper > {title}")
+            expected_prefix = f"Paper > {title}"[:vectorizer.MAX_SECTION_CONTEXT_CHARS]
+            self.assertTrue(chunk.text.startswith(f"{expected_prefix}\n"))
             self.assertLessEqual(len(chunk.text), vectorizer.MAX_SENTENCE_CHARS)
             self.assertRegex(chunk.stable_paragraph_id, r"^rvp-[a-z0-9]{7}(-2)?$")
             index = anchors.index(chunk.stable_paragraph_id)
