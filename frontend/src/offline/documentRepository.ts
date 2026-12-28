@@ -12,6 +12,7 @@ const DOCUMENT_CACHE_IDB_KEY = `${DOCUMENT_CACHE_KEY}:full`;
 const DOCUMENT_CACHE_MAX_ITEMS = 200;
 const DOCUMENT_CACHE_MAX_BYTES = 1_500_000;
 const DOCUMENT_CACHE_PREVIEW_CHARS = 1200;
+const DOCUMENT_CACHE_TOMBSTONE_LIMIT = 200;
 
 type DocumentCachePayload = {
   version: 1;
@@ -19,6 +20,30 @@ type DocumentCachePayload = {
   documents: DocumentItem[];
   storageBackend?: 'localStorage' | 'indexedDB';
   deviceUuid?: string;
+  cacheRevision?: number;
+  deletedDocIds?: string[];
+};
+
+const readLocalMeta = (): { cacheRevision: number; deletedDocIds: string[] } => {
+  if (typeof window === 'undefined') {
+    return { cacheRevision: 0, deletedDocIds: [] };
+  }
+  try {
+    const raw = window.localStorage.getItem(DOCUMENT_CACHE_KEY);
+    if (!raw) return { cacheRevision: 0, deletedDocIds: [] };
+    const parsed = JSON.parse(raw) as Partial<DocumentCachePayload>;
+    if (!belongsToCurrentDevice(parsed)) return { cacheRevision: 0, deletedDocIds: [] };
+    return {
+      cacheRevision: typeof parsed.cacheRevision === 'number' && Number.isFinite(parsed.cacheRevision)
+        ? parsed.cacheRevision
+        : 0,
+      deletedDocIds: Array.isArray(parsed.deletedDocIds)
+        ? parsed.deletedDocIds.filter((id): id is string => typeof id === 'string')
+        : [],
+    };
+  } catch {
+    return { cacheRevision: 0, deletedDocIds: [] };
+  }
 };
 
 let documentCacheMemory: DocumentItem[] | null = null;
@@ -205,11 +230,18 @@ export const writeCachedDocuments = (documents: DocumentItem[]): void => {
       documentsEqual(previous.documents, snapshot.documents)) return;
 
   const write = { ...snapshot, sequence: ++writeSequence };
+  const localMeta = readLocalMeta();
+  const nextRevision = Math.max(localMeta.cacheRevision, cacheWriteVersion) + 1;
+  cacheWriteVersion = nextRevision;
+  const activeIds = new Set(unique.map((doc) => doc.id));
+  const retainedTombstones = localMeta.deletedDocIds.filter((id) => !activeIds.has(id));
   const payload: DocumentCachePayload = {
     version: 1,
     updatedAt: new Date().toISOString(),
     deviceUuid,
     documents: unique,
+    cacheRevision: nextRevision,
+    deletedDocIds: retainedTombstones,
   };
   documentCacheMemoryDeviceUuid = deviceUuid;
   if (indexedDb) {
@@ -236,6 +268,7 @@ export const writeCachedDocuments = (documents: DocumentItem[]): void => {
 
 export const hydrateCachedDocumentsFromIndexedDb = async (): Promise<DocumentItem[]> => {
   const startVersion = cacheWriteVersion;
+  const localMeta = readLocalMeta();
   resetWriteFingerprint();
   const payload = await getIndexedDbJsonRecord<Partial<DocumentCachePayload>>(DOCUMENT_CACHE_IDB_KEY);
   if (cacheWriteVersion !== startVersion) {
@@ -244,7 +277,15 @@ export const hydrateCachedDocumentsFromIndexedDb = async (): Promise<DocumentIte
   if (!payload || !belongsToCurrentDevice(payload)) {
     return [];
   }
-  const documents = normalizeDocuments(payload?.documents);
+  const idbRevision = typeof payload.cacheRevision === 'number' && Number.isFinite(payload.cacheRevision)
+    ? payload.cacheRevision
+    : 0;
+  if (localMeta.cacheRevision > 0 && idbRevision < localMeta.cacheRevision) {
+    // Reject stale IndexedDB snapshot after a newer local mutation/deletion failed IDB persistence.
+    return readCachedDocuments();
+  }
+  const tombstoneSet = new Set(localMeta.deletedDocIds);
+  const documents = normalizeDocuments(payload?.documents).filter((doc) => !tombstoneSet.has(doc.id));
   if (documents.length === 0) {
     return [];
   }
@@ -257,6 +298,8 @@ export const hydrateCachedDocumentsFromIndexedDb = async (): Promise<DocumentIte
       deviceUuid: documentCacheMemoryDeviceUuid,
       documents: documentCacheMemory,
       storageBackend: 'indexedDB',
+      cacheRevision: Math.max(idbRevision, localMeta.cacheRevision),
+      deletedDocIds: localMeta.deletedDocIds,
     }, true);
   }
   return documentCacheMemory;
@@ -268,12 +311,33 @@ export const findCachedDocumentById = (documentId: string): DocumentItem | null 
 };
 
 export const removeCachedDocumentById = (documentId: string): DocumentItem[] => {
-  cacheWriteVersion += 1;
+  const localMeta = readLocalMeta();
+  const nextTombstones = Array.from(new Set([documentId, ...localMeta.deletedDocIds]))
+    .slice(0, DOCUMENT_CACHE_TOMBSTONE_LIMIT);
   const documents = readCachedDocuments();
   const nextDocuments = documents.filter((item) => item.id !== documentId);
-  writeCachedDocuments(nextDocuments);
-  if (nextDocuments.length === 0) {
-    void deleteIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY).catch(() => undefined);
+  const nextRevision = Math.max(localMeta.cacheRevision, cacheWriteVersion) + 1;
+  cacheWriteVersion = nextRevision;
+  const deviceUuid = currentDeviceUuid();
+  const payload: DocumentCachePayload = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    deviceUuid,
+    documents: uniqueDocuments(nextDocuments),
+    cacheRevision: nextRevision,
+    deletedDocIds: nextTombstones,
+  };
+  documentCacheMemoryDeviceUuid = deviceUuid;
+  if (typeof window !== 'undefined' && canUseIndexedDbJsonStore()) {
+    documentCacheMemory = payload.documents;
+    writeLocalCache({ ...payload, storageBackend: 'indexedDB' }, true);
+    if (nextDocuments.length === 0) {
+      void deleteIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY).catch(() => undefined);
+    } else {
+      void putIndexedDbJsonRecord(DOCUMENT_CACHE_IDB_KEY, payload).catch(() => undefined);
+    }
+  } else {
+    writeCachedDocuments(nextDocuments);
   }
   return nextDocuments;
 };

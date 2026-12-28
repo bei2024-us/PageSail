@@ -115,12 +115,12 @@ export type LocalVectorAdmissionDecision = {
   reason: LocalVectorAdmissionReason;
 };
 
-const buildScopedStoreKey = (): string => {
-  const deviceUuid = getOrCreateDeviceUUID();
-  return `${VECTOR_STORE_KEY}:${deviceUuid}`;
+const buildScopedStoreKey = (deviceUuid?: string): string => {
+  const resolved = deviceUuid || getOrCreateDeviceUUID();
+  return `${VECTOR_STORE_KEY}:${resolved}`;
 };
 
-const buildIndexedDbStoreKey = (): string => `${buildScopedStoreKey()}:full`;
+const buildIndexedDbStoreKey = (deviceUuid?: string): string => `${buildScopedStoreKey(deviceUuid)}:full`;
 
 const readDocumentCacheRaw = (): string | null => {
   if (typeof window === 'undefined') {
@@ -631,11 +631,22 @@ const rememberAutoEvictedDocs = (chunks: LocalVectorChunk[], keptChunks: LocalVe
   }
 };
 
+export type VectorPersistResult = {
+  ok: boolean;
+  backend: 'indexedDB' | 'localStorage' | 'failed';
+  version?: string;
+};
+
+let lastVectorPersistResult: VectorPersistResult = { ok: true, backend: 'indexedDB' };
+
 const writeIndexedDbVectorStore = (snapshot: LocalVectorStoreSnapshot): LocalVectorStoreSnapshot => {
-  const storeKey = buildScopedStoreKey();
+  const frozenDeviceUuid = snapshot.deviceUuid || getOrCreateDeviceUUID();
+  const storeKey = buildScopedStoreKey(frozenDeviceUuid);
+  const frozenIdbKey = buildIndexedDbStoreKey(frozenDeviceUuid);
   const prepared = pruneChunksToMaxCount(sortChunks(snapshot.chunks));
   const snapshotToWrite: LocalVectorStoreSnapshot = {
     ...snapshot,
+    deviceUuid: frozenDeviceUuid,
     chunks: prepared.chunks,
   };
   const storeRaw = serializeIndexedDbManifest(snapshotToWrite, 'pending');
@@ -646,13 +657,14 @@ const writeIndexedDbVectorStore = (snapshot: LocalVectorStoreSnapshot): LocalVec
   }
   vectorStorePersistencePromise = vectorStorePersistencePromise
     .catch(() => undefined)
-    .then(() => putIndexedDbJsonRecord(buildIndexedDbStoreKey(), snapshotToWrite))
+    .then(() => putIndexedDbJsonRecord(frozenIdbKey, snapshotToWrite))
     .then(() => {
       const readyRaw = serializeIndexedDbManifest(snapshotToWrite, 'ready');
       window.localStorage.setItem(storeKey, readyRaw);
       if (vectorStoreReadCache?.storeKey === storeKey) {
         vectorStoreReadCache = { ...vectorStoreReadCache, storeRaw: readyRaw };
       }
+      lastVectorPersistResult = { ok: true, backend: 'indexedDB', version: snapshotToWrite.version };
     })
     .catch(() => {
       // Keep a real localStorage snapshot rather than a manifest that points at
@@ -667,8 +679,10 @@ const writeIndexedDbVectorStore = (snapshot: LocalVectorStoreSnapshot): LocalVec
           documentRaw: readDocumentCacheRaw(),
           snapshot: fallback,
         };
+        lastVectorPersistResult = { ok: false, backend: 'localStorage', version: fallback.version };
       } catch {
         window.localStorage.removeItem(storeKey);
+        lastVectorPersistResult = { ok: false, backend: 'failed', version: snapshotToWrite.version };
       }
       window.dispatchEvent(new CustomEvent('readverse:vector-store-error'));
     });
@@ -847,8 +861,14 @@ export const hydrateLocalVectorStoreFromIndexedDb = async (): Promise<LocalVecto
   }
 
   try {
-    const payload = await getIndexedDbJsonRecord<Partial<LocalVectorStoreSnapshot>>(buildIndexedDbStoreKey());
+    const activeDeviceUuid = getOrCreateDeviceUUID();
+    const payload = await getIndexedDbJsonRecord<Partial<LocalVectorStoreSnapshot>>(
+      buildIndexedDbStoreKey(activeDeviceUuid),
+    );
     if (!payload) {
+      return null;
+    }
+    if (payload.deviceUuid && payload.deviceUuid !== activeDeviceUuid) {
       return null;
     }
     const snapshot = normalizeSnapshotPayload(payload, buildCachedDocumentMap());
@@ -856,7 +876,7 @@ export const hydrateLocalVectorStoreFromIndexedDb = async (): Promise<LocalVecto
       return null;
     }
 
-    const storeKey = buildScopedStoreKey();
+    const storeKey = buildScopedStoreKey(activeDeviceUuid);
     const storeRaw = serializeIndexedDbManifest(snapshot);
     try {
       window.localStorage.setItem(storeKey, storeRaw);
@@ -885,7 +905,10 @@ export const ensureLocalVectorStoreHydrated = (): Promise<LocalVectorStoreSnapsh
   return vectorStoreHydrationPromise;
 };
 
-export const ensureLocalVectorStorePersisted = (): Promise<void> => vectorStorePersistencePromise;
+export const ensureLocalVectorStorePersisted = async (): Promise<VectorPersistResult> => {
+  await vectorStorePersistencePromise;
+  return lastVectorPersistResult;
+};
 
 export const getLocalVectorChunkCount = (): number => {
   const snapshot = readLocalVectorStore();

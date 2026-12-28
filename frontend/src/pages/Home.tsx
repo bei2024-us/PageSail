@@ -58,6 +58,7 @@ import {
   enqueuePendingTextDraft,
   enqueuePendingVoiceUpload,
   getPendingUploadLabel,
+  LocalUploadStorageError,
   markPendingFileUploadAsProcessing,
   markPendingVoiceUploadAsProcessing,
   readLatestReplaySummary,
@@ -1519,6 +1520,15 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             message: '文件仍在解析中，稍后会继续跟进。',
           });
         } catch (error) {
+          if (error instanceof LocalUploadStorageError) {
+            consecutiveReplayFailures = Math.min(consecutiveReplayFailures + 1, 10);
+            const backoffMs = Math.min(
+              AUTO_NETWORK_BACKOFF_MS * Math.pow(2, consecutiveReplayFailures),
+              MAX_AUTO_NETWORK_BACKOFF_MS,
+            );
+            enterAutoNetworkBackoff(backoffMs);
+            break;
+          }
           const message = error instanceof Error ? error.message : 'offline replay failed';
           const shouldRetryLater =
             task.kind === 'link'

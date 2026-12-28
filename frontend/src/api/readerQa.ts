@@ -217,6 +217,9 @@ export const askReaderQaStream = async (
   let receivedDone = false;
 
   const handleEvent = (block: string) => {
+    if (receivedDone) {
+      return;
+    }
     const parsed = parseSseBlock(block.trim());
     if (!parsed) {
       return;
@@ -282,7 +285,10 @@ export const askReaderQaStream = async (
         buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
         const blocks = buffer.split(/\r?\n\r?\n/);
         buffer = blocks.pop() ?? '';
-        blocks.forEach(handleEvent);
+        for (const block of blocks) {
+          handleEvent(block);
+          if (receivedDone) break;
+        }
         if (done) break;
       } catch (error) {
         if (abortReason === 'external_abort') {

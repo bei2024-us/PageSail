@@ -47,7 +47,18 @@ const getStorage = (): Storage | null => {
 
 const canUseIndexedDb = (): boolean => typeof indexedDB !== 'undefined';
 
-const createBlobKey = (kind: AudioCacheKind, ownerId: string) => `audio_${kind}_${ownerId}`;
+const scopedDeviceUuid = (): string => {
+  try {
+    return getOrCreateDeviceUUID();
+  } catch {
+    return 'volatile-device';
+  }
+};
+
+const scopedAudioMetaKey = (): string => `${AUDIO_CACHE_META_KEY}:${scopedDeviceUuid()}`;
+
+const createBlobKey = (kind: AudioCacheKind, ownerId: string) =>
+  `${scopedDeviceUuid()}:audio_${kind}_${ownerId}`;
 
 const isBrowserOffline = (): boolean =>
   typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -85,7 +96,7 @@ const readAudioCacheIndex = (): AudioCacheRecord[] => {
     return [];
   }
 
-  const raw = storage.getItem(AUDIO_CACHE_META_KEY);
+  const raw = storage.getItem(scopedAudioMetaKey());
   if (!raw) {
     return [];
   }
@@ -106,7 +117,7 @@ const writeAudioCacheIndex = (records: AudioCacheRecord[]): void => {
   if (!storage) {
     return;
   }
-  storage.setItem(AUDIO_CACHE_META_KEY, JSON.stringify(records));
+  storage.setItem(scopedAudioMetaKey(), JSON.stringify(records));
 };
 
 const openAudioCacheDb = async (): Promise<IDBDatabase> =>
@@ -131,15 +142,20 @@ const putAudioBlobRecord = async (blobKey: string, record: CachedBlobRecord): Pr
   }
 
   const db = await openAudioCacheDb();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(AUDIO_CACHE_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(AUDIO_CACHE_STORE_NAME);
-    store.put(record, blobKey);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('write audio cache blob failed'));
-  });
-  db.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(AUDIO_CACHE_STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(AUDIO_CACHE_STORE_NAME);
+      store.put(record, blobKey);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('write audio cache blob failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('write audio cache blob aborted'));
+    });
+  } finally {
+    db.close();
+  }
 };
 
 const deleteAudioBlobRecord = async (blobKey: string): Promise<void> => {
@@ -149,15 +165,20 @@ const deleteAudioBlobRecord = async (blobKey: string): Promise<void> => {
   }
 
   const db = await openAudioCacheDb();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(AUDIO_CACHE_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(AUDIO_CACHE_STORE_NAME);
-    store.delete(blobKey);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('delete audio cache blob failed'));
-  });
-  db.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(AUDIO_CACHE_STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(AUDIO_CACHE_STORE_NAME);
+      store.delete(blobKey);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('delete audio cache blob failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('delete audio cache blob aborted'));
+    });
+  } finally {
+    db.close();
+  }
 };
 
 const listAudioBlobKeys = async (): Promise<string[]> => {
@@ -183,15 +204,18 @@ const getAudioBlobRecord = async (blobKey: string): Promise<CachedBlobRecord | n
   }
 
   const db = await openAudioCacheDb();
-  const result = await new Promise<CachedBlobRecord | null>((resolve, reject) => {
-    const transaction = db.transaction(AUDIO_CACHE_STORE_NAME, 'readonly');
-    const store = transaction.objectStore(AUDIO_CACHE_STORE_NAME);
-    const request = store.get(blobKey);
-    request.onsuccess = () => resolve((request.result as CachedBlobRecord | undefined) ?? null);
-    request.onerror = () => reject(request.error ?? new Error('read audio cache blob failed'));
-  });
-  db.close();
-  return result;
+  try {
+    return await new Promise<CachedBlobRecord | null>((resolve, reject) => {
+      const transaction = db.transaction(AUDIO_CACHE_STORE_NAME, 'readonly');
+      const store = transaction.objectStore(AUDIO_CACHE_STORE_NAME);
+      const request = store.get(blobKey);
+      request.onsuccess = () => resolve((request.result as CachedBlobRecord | undefined) ?? null);
+      request.onerror = () => reject(request.error ?? new Error('read audio cache blob failed'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('read audio cache blob aborted'));
+    });
+  } finally {
+    db.close();
+  }
 };
 
 const createObjectUrlForBlob = (blobKey: string, blob: Blob): string => {
@@ -392,12 +416,16 @@ export const removeCachedAudio = async (
 };
 
 export const clearAllCachedAudio = async (): Promise<void> => {
-  await Promise.all((await listAudioBlobKeys()).map(deleteAudioBlobRecord));
+  const prefix = `${scopedDeviceUuid()}:`;
+  const deviceBlobKeys = (await listAudioBlobKeys()).filter((key) => key.startsWith(prefix));
+  await Promise.all(deviceBlobKeys.map(deleteAudioBlobRecord));
 
-  objectUrlStore.forEach((objectUrl) => {
-    URL.revokeObjectURL(objectUrl);
-  });
-  objectUrlStore.clear();
+  for (const [key, objectUrl] of objectUrlStore.entries()) {
+    if (key.startsWith(prefix)) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrlStore.delete(key);
+    }
+  }
 
   writeAudioCacheIndex([]);
 };

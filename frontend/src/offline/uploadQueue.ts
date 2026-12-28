@@ -140,6 +140,16 @@ const openUploadQueueFileDb = async (): Promise<IDBDatabase> =>
     request.onerror = () => reject(request.error ?? new Error('open indexedDB failed'));
   });
 
+export class LocalUploadStorageError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message);
+    this.name = 'LocalUploadStorageError';
+    if (options?.cause !== undefined) {
+      (this as Error & { cause?: unknown }).cause = options.cause;
+    }
+  }
+}
+
 const putPendingUploadFileRecord = async (
   blobKey: string,
   record: PendingUploadFileRecord,
@@ -155,15 +165,20 @@ const putPendingUploadFileRecord = async (
 
   try {
     const db = await openUploadQueueFileDb();
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readwrite');
-      const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
-      store.put(record, blobKey);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () =>
-        reject(transaction.error ?? new Error('write indexedDB blob failed'));
-    });
-    db.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readwrite');
+        const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
+        store.put(record, blobKey);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () =>
+          reject(transaction.error ?? new Error('write indexedDB blob failed'));
+        transaction.onabort = () =>
+          reject(transaction.error ?? new Error('write indexedDB blob aborted'));
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     if (isDomRuntime() && !options?.allowMemoryFallback) {
       throw durableQueueStorageError();
@@ -179,16 +194,23 @@ const getPendingUploadFileRecord = async (
     return memoryBlobStore.get(blobKey) ?? null;
   }
 
-  const db = await openUploadQueueFileDb();
-  const result = await new Promise<PendingUploadFileRecord | null>((resolve, reject) => {
-    const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readonly');
-    const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
-    const request = store.get(blobKey);
-    request.onsuccess = () => resolve((request.result as PendingUploadFileRecord | undefined) ?? null);
-    request.onerror = () => reject(request.error ?? new Error('read indexedDB blob failed'));
-  });
-  db.close();
-  return result;
+  try {
+    const db = await openUploadQueueFileDb();
+    try {
+      return await new Promise<PendingUploadFileRecord | null>((resolve, reject) => {
+        const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readonly');
+        const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
+        const request = store.get(blobKey);
+        request.onsuccess = () => resolve((request.result as PendingUploadFileRecord | undefined) ?? null);
+        request.onerror = () => reject(request.error ?? new Error('read indexedDB blob failed'));
+        transaction.onabort = () => reject(transaction.error ?? new Error('read indexedDB blob aborted'));
+      });
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    throw new LocalUploadStorageError('读取本机待上传文件失败，任务已保留等待重试', { cause: error });
+  }
 };
 
 const deletePendingUploadFileRecord = async (blobKey: string): Promise<void> => {
@@ -198,15 +220,20 @@ const deletePendingUploadFileRecord = async (blobKey: string): Promise<void> => 
   }
 
   const db = await openUploadQueueFileDb();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
-    store.delete(blobKey);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('delete indexedDB blob failed'));
-  });
-  db.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(UPLOAD_QUEUE_FILE_STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(UPLOAD_QUEUE_FILE_STORE_NAME);
+      store.delete(blobKey);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('delete indexedDB blob failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('delete indexedDB blob aborted'));
+    });
+  } finally {
+    db.close();
+  }
 };
 
 const isValidReplaySummary = (value: unknown): value is ReplaySummary => {
@@ -297,7 +324,7 @@ const currentDeviceUuid = (): string => {
   }
 };
 const isCurrentDeviceTask = (task: PendingUploadTask): boolean =>
-  !task.deviceUuid || task.deviceUuid === currentDeviceUuid();
+  task.deviceUuid === currentDeviceUuid();
 
 const writePendingUploads = (tasks: PendingUploadTask[]): void => {
   const storage = getStorage();
@@ -572,12 +599,14 @@ export const getPendingUploadLabel = (task: PendingUploadTask): string => {
   return task.payload.name || '离线文件导入';
 };
 
+const getScopedSummaryKey = (): string => `${UPLOAD_QUEUE_REPLAY_SUMMARY_KEY}:${currentDeviceUuid()}`;
+
 export const writeLatestReplaySummary = (summary: ReplaySummary): void => {
   const storage = getStorage();
   if (!storage) {
     return;
   }
-  storage.setItem(UPLOAD_QUEUE_REPLAY_SUMMARY_KEY, JSON.stringify(summary));
+  storage.setItem(getScopedSummaryKey(), JSON.stringify(summary));
 };
 
 export const readLatestReplaySummary = (): ReplaySummary | null => {
@@ -586,7 +615,7 @@ export const readLatestReplaySummary = (): ReplaySummary | null => {
     return null;
   }
   try {
-    const raw = storage.getItem(UPLOAD_QUEUE_REPLAY_SUMMARY_KEY);
+    const raw = storage.getItem(getScopedSummaryKey());
     if (!raw) {
       return null;
     }
@@ -602,7 +631,7 @@ export const clearLatestReplaySummary = (): void => {
   if (!storage) {
     return;
   }
-  storage.removeItem(UPLOAD_QUEUE_REPLAY_SUMMARY_KEY);
+  storage.removeItem(getScopedSummaryKey());
 };
 
 export const __resetUploadQueueForTests = (): void => {

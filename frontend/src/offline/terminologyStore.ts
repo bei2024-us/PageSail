@@ -19,6 +19,7 @@ export type ConfirmedTermEntry = {
   sourceAnchor?: string | null;
   status: ConfirmedTermStatus;
   allowRagIndex?: boolean;
+  localRevision?: number;
   remoteId?: string | null;
   remoteUpdatedAt?: string | null;
   hasConflict?: boolean;
@@ -452,6 +453,7 @@ export const updateConfirmedTerm = (
     ...(patch.hasConflict !== undefined
       ? { hasConflict: Boolean(patch.hasConflict) }
       : (existing.hasConflict ? { hasConflict: true } : {})),
+    localRevision: (existing.localRevision ?? 0) + 1,
     updatedAt: new Date().toISOString(),
   };
 
@@ -474,6 +476,7 @@ export const setConfirmedTermSyncMeta = (
     remoteUpdatedAt?: string | null;
     allowRagIndex?: boolean;
     hasConflict?: boolean;
+    expectedLocalRevision?: number;
   },
   deviceUuid?: string,
 ): boolean => {
@@ -483,8 +486,17 @@ export const setConfirmedTermSyncMeta = (
   const idx = state.entries.findIndex((entry) => entry.id === targetId);
   if (idx < 0) return false;
   const existing = state.entries[idx];
+  const currentRevision = existing.localRevision ?? 0;
+  if (
+    meta.expectedLocalRevision !== undefined &&
+    currentRevision !== meta.expectedLocalRevision
+  ) {
+    // Reject stale sync receipt so it cannot revert a newer local allowRagIndex toggle.
+    return false;
+  }
   const updated: ConfirmedTermEntry = {
     ...existing,
+    localRevision: currentRevision,
     remoteId: meta.remoteId !== undefined ? meta.remoteId : (existing.remoteId ?? null),
     remoteUpdatedAt:
       meta.remoteUpdatedAt !== undefined ? meta.remoteUpdatedAt : (existing.remoteUpdatedAt ?? null),

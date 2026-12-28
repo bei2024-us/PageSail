@@ -260,6 +260,8 @@ export default function QuickLookupSheet({
     setTranslateBusy(false);
     setCloudBusy(false);
     setChecklistBusy(false);
+    setSearching(false);
+    setGroups([]);
     searchSeqRef.current += 1;
   };
 

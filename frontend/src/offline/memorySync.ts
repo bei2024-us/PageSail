@@ -158,6 +158,7 @@ export async function syncConfirmedTermToServer(
   },
 ): Promise<{ synced: boolean; item?: LearningMemoryItem; conflict?: boolean; error?: string }> {
   const createFn = options?.deps?.createMemoryFn ?? createMemory;
+  const sentLocalRevision = entry.localRevision ?? 0;
   try {
     const payload = mapTermToMemoryPayload(entry, {
       allowRagIndex: options?.allowRagIndex,
@@ -170,6 +171,7 @@ export async function syncConfirmedTermToServer(
         remoteId: item.id,
         remoteUpdatedAt: item.updated_at ?? null,
         allowRagIndex: item.allow_rag_index,
+        expectedLocalRevision: sentLocalRevision,
       },
       options?.deviceUuid,
     );
@@ -179,7 +181,11 @@ export async function syncConfirmedTermToServer(
     if (message.includes('409')) {
       setConfirmedTermSyncMeta(
         entry.id,
-        { remoteUpdatedAt: entry.remoteUpdatedAt ?? null, hasConflict: true },
+        {
+          remoteUpdatedAt: entry.remoteUpdatedAt ?? null,
+          hasConflict: true,
+          expectedLocalRevision: sentLocalRevision,
+        },
         options?.deviceUuid,
       );
     }

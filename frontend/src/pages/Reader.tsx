@@ -578,6 +578,8 @@ export default function Reader({
   const [isPodcastLoading, setIsPodcastLoading] = useState(false);
   const [wormholeParagraphId, setWormholeParagraphId] = useState<string | null>(null);
   const [qaQuestion, setQaQuestion] = useState('');
+  const qaQuestionRef = useRef('');
+  qaQuestionRef.current = qaQuestion;
   const [qaLoading, setQaLoading] = useState(false);
   const [qaError, setQaError] = useState<string | null>(null);
   const [qaStreamingItem, setQaStreamingItem] = useState<ReaderQaHistoryItem | null>(null);
@@ -3109,6 +3111,7 @@ export default function Reader({
     }
     const actionMode = options?.actionMode ?? 'freeform';
     const question = (options?.questionOverride ?? qaQuestion).trim();
+    const submittedDraft = options?.questionOverride === undefined ? qaQuestion : null;
     if (!question) {
       setQaError('请输入问题后再提问');
       return;
@@ -3269,7 +3272,9 @@ export default function Reader({
         stage: 'reader-qa',
       });
       appendReaderQaHistory(docIdAtSubmit, historyItem);
-      setQaQuestion('');
+      if (submittedDraft !== null && qaQuestionRef.current === submittedDraft) {
+        setQaQuestion('');
+      }
       setQaStreamingItem(null);
     } catch (error) {
       if (!isCurrentQa()) return;

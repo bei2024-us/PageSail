@@ -202,12 +202,18 @@ test('cacheAudioFile follows an external cancellation signal', async () => {
   }
 });
 
+import { getOrCreateDeviceUUID } from '../utils/device';
+
 test('audio metadata without its blob does not count as cached', async () => {
   const storage = installStorage();
-  storage.setItem('readverse.offline.audio-cache.v1', JSON.stringify([{
-    kind: 'document', ownerId: 'orphan', blobKey: 'missing', remoteUrl: '/audio', title: 'audio',
+  const deviceUuid = getOrCreateDeviceUUID();
+  storage.setItem(`readverse.offline.audio-cache.v1:${deviceUuid}`, JSON.stringify([{
+    kind: 'document', ownerId: 'orphan', blobKey: `${deviceUuid}:missing`, remoteUrl: '/audio', title: 'audio',
     mimeType: 'audio/mp3', byteSize: 100, cachedAt: new Date().toISOString(),
   }]));
   assert.ok(await getCachedAudioRecord('document', 'orphan'));
   assert.equal(await isAudioCached('document', 'orphan'), false);
+  // Switching device UUID isolates cached audio metadata.
+  storage.setItem('readverse_device_uuid', '22222222-2222-4222-8222-222222222222');
+  assert.equal(await getCachedAudioRecord('document', 'orphan'), null);
 });
