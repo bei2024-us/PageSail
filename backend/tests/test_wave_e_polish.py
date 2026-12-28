@@ -179,19 +179,21 @@ def test_upload_task_eviction(monkeypatch):
 
 
 def test_generation_eviction_invalidates_inflight(monkeypatch):
+    from app.services import rag_cache
+
     generations = OrderedDict()
-    monkeypatch.setattr(rag, '_device_cache_generations', generations)
-    monkeypatch.setattr(rag, '_inline_cache', OrderedDict())
-    monkeypatch.setattr(rag, '_global_cache_generation', 0)
-    monkeypatch.setattr(rag, '_MAX_DEVICE_GENERATIONS', 2)
+    monkeypatch.setattr(rag_cache, '_device_cache_generations', generations)
+    monkeypatch.setattr(rag_cache, '_inline_cache', OrderedDict())
+    monkeypatch.setattr(rag_cache, '_global_cache_generation', 0)
+    monkeypatch.setattr(rag_cache, '_MAX_DEVICE_GENERATIONS', 2)
     rag.clear_inline_rag_cache('a')
     old = rag._capture_cache_generation('b')
     assert rag._capture_cache_generation('a') == (0, 1)
     rag.clear_inline_rag_cache('c')
-    assert list(generations) == ['a', 'c'] and rag._global_cache_generation == 1
+    assert list(generations) == ['a', 'c'] and rag_cache._global_cache_generation == 1
     rag.clear_inline_rag_cache('a')
     assert rag._capture_cache_generation('b') != old
-    assert list(generations) == ['a', 'b'] and rag._global_cache_generation == 2
+    assert list(generations) == ['a', 'b'] and rag_cache._global_cache_generation == 2
 
 
 @pytest.mark.parametrize('auto', [False, True])
