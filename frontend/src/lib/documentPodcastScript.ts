@@ -30,31 +30,48 @@ export function buildPodcastScript(docId: string, title: string, raw: string, bl
   if (!blocks.length) throw new Error('请先缓存完整正文。');
   const hiddenHeading = rawSegments.length - blocks.length;
   const comparable = (s: string) => s.replace(/\s+/g, '').toLowerCase();
-  // Keep the prototype's source slices, but anchor to the block actually rendered.
-  let candidates = rawSegments.slice(0, 12).map((segment, i) => {
-    const index = Math.max(0, i - hiddenHeading);
+  // Keep all source paragraphs so long docs anchor to the real closing paragraph.
+  let candidates = rawSegments.map((segment, i) => {
+    const index = Math.min(blocks.length - 1, Math.max(0, i - hiddenHeading));
     return { markdown: segment, id: blocks[index].id, index };
   });
   const firstPlain = stripMarkdownSyntax(rawSegments[0] || '');
   if (candidates.length > 1 && comparable(firstPlain) === comparable(stripMarkdownSyntax(name)))
     candidates = candidates.slice(1);
   if (!candidates.length) throw new Error('请先缓存完整正文。');
-  const last = candidates.length - 1;
-  const indices = [0, Math.min(1, last), Math.floor(candidates.length / 2), last];
-  const limits = [92, 108, 104, 104];
-  const transcript = indices.map((index, i) => {
-    const block = candidates[index];
-    const paragraph = clean(block.markdown, limits[i] * 2);
-    const sentence = clean(paragraph.split(/[。！？.!?]/u).map(s => s.trim()).find(Boolean) || paragraph, limits[i]);
-    const lines = [
-      '这篇《' + name + '》可以先从一个具体入口听起：' + sentence + '。它不是泛泛介绍，而是后面判断的起点。',
-      '我会把注意力放在这里：' + sentence + '。如果只记一句，就先记这句背后的问题意识。',
-      '再往下读时，可以追问一个小问题：' + sentence + '。它和前面的说法之间，是补充、转折，还是条件限制？',
-      '收束时别急着下结论。原文最后能支持到的是：' + sentence + '。超出这部分的判断，最好回到正文再核对。',
-    ];
-    return { id: 'chunk-' + (i + 1), speaker: i % 2 ? '主持人B' : '主持人A', voice: i % 2 ? hostB : hostA,
-      text: lines[i], source_doc_id: docId, source_paragraph_id: block.id, source_paragraph_index: block.index,
-      startTime: 0, endTime: 0 };
-  });
+  const count = candidates.length;
+  const last = count - 1;
+  const indices = count <= 4
+    ? Array.from({ length: count }, (_, i) => i)
+    : [0, 1, Math.max(2, Math.floor(count / 2)), last];
+  const templates = [
+    { limit: 92, render: (s: string) => '这篇《' + name + '》可以先从一个具体入口听起：' + s + '。它不是泛泛介绍，而是后面判断的起点。' },
+    { limit: 108, render: (s: string) => '我会把注意力放在这里：' + s + '。如果只记一句，就先记这句背后的问题意识。' },
+    { limit: 104, render: (s: string) => '再往下读时，可以追问一个小问题：' + s + '。它和前面的说法之间，是补充、转折，还是条件限制？' },
+    { limit: 104, render: (s: string) => '收束时别急着下结论。原文最后能支持到的是：' + s + '。超出这部分的判断，最好回到正文再核对。' },
+  ];
+  const transcript = count === 1
+    ? (() => {
+        const block = candidates[0];
+        const paragraph = clean(block.markdown, 208);
+        const sentence = clean(paragraph.split(/[。！？.!?]/u).map(s => s.trim()).find(Boolean) || paragraph, 104);
+        return [{
+          id: 'chunk-1', speaker: '主持人A', voice: hostA,
+          text: '这篇《' + name + '》目前只有一段核心内容：' + sentence + '。超出这部分的判断，最好回到正文再核对。',
+          source_doc_id: docId, source_paragraph_id: block.id, source_paragraph_index: block.index,
+          startTime: 0, endTime: 0,
+        }];
+      })()
+    : (count >= 4 ? templates : count === 2 ? [templates[0], templates[3]] : [templates[0], templates[1], templates[3]])
+        .map((tpl, i) => {
+          const block = candidates[indices[i]];
+          const paragraph = clean(block.markdown, tpl.limit * 2);
+          const sentence = clean(paragraph.split(/[。！？.!?]/u).map(s => s.trim()).find(Boolean) || paragraph, tpl.limit);
+          return {
+            id: 'chunk-' + (i + 1), speaker: i % 2 ? '主持人B' : '主持人A', voice: i % 2 ? hostB : hostA,
+            text: tpl.render(sentence), source_doc_id: docId, source_paragraph_id: block.id, source_paragraph_index: block.index,
+            startTime: 0, endTime: 0,
+          };
+        });
   return { theme: '单篇伴读：' + Array.from(name).slice(0, 30).join('').trim(), transcript };
 }

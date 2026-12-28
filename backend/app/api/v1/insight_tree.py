@@ -323,44 +323,80 @@ def _normalize_search_text(text: str) -> str:
 def _build_search_variants(label: str) -> list[str]:
     base = re.sub(r"\s+", " ", str(label or "")).strip()
     compact = re.sub(r"\s+", "", base)
-    variants = {
+    raw_variants = [
         base,
         compact,
         compact.lower(),
         compact.replace("/", ""),
         compact.lower().replace("/", ""),
-    }
+    ]
     if base == "A/B测试":
-        variants.update({"AB测试", "ab测试"})
-    if base == "RAG":
-        variants.add("rag")
-    return [item for item in variants if item]
+        raw_variants.extend(["AB测试", "ab测试"])
+    deduped: dict[str, str] = {}
+    for item in raw_variants:
+        norm = _normalize_search_text(item)
+        if norm and norm not in deduped:
+            deduped[norm] = item
+    return list(deduped.values())
+
+
+def _find_variant_match_spans(text: str, variants: list[str]) -> list[tuple[int, int]]:
+    compacted = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not compacted:
+        return []
+    compacted_lower = compacted.lower()
+    seen_variants = {
+        norm for variant in variants if (norm := _normalize_search_text(variant))
+    }
+    spans: list[tuple[int, int]] = []
+    for variant in sorted(seen_variants, key=len, reverse=True):
+        if variant.isascii() and variant.replace("-", "").isalnum():
+            pattern = re.compile(rf"(?<![a-z0-9]){re.escape(variant)}(?![a-z0-9])")
+            spans.extend((m.start(), m.end()) for m in pattern.finditer(compacted_lower))
+        else:
+            # Map space-insensitive CJK matching back to compacted text via optional whitespace between chars.
+            pattern_str = r"\s*".join(re.escape(ch) for ch in variant)
+            if not pattern_str:
+                continue
+            pattern = re.compile(pattern_str, re.IGNORECASE)
+            spans.extend((m.start(), m.end()) for m in pattern.finditer(compacted))
+    spans.sort()
+    # Deduplicate overlapping spans so one occurrence is never double-counted.
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start < merged[-1][1]:
+            if end > merged[-1][1]:
+                merged[-1] = (merged[-1][0], end)
+            continue
+        merged.append((start, end))
+    return merged
 
 
 def _count_variant_hits(text: str, variants: list[str]) -> int:
-    normalized = _normalize_search_text(text)
-    if not normalized:
-        return 0
-    total = 0
-    for variant in variants:
-        normalized_variant = _normalize_search_text(variant)
-        if not normalized_variant:
-            continue
-        start = 0
-        while True:
-            index = normalized.find(normalized_variant, start)
-            if index < 0:
-                break
-            total += 1
-            start = index + max(1, len(normalized_variant))
-    return total
+    return len(_find_variant_match_spans(text, variants))
 
 
-def _compact_snippet(text: str, limit: int = _EVIDENCE_SNIPPET_CHARS) -> str:
+def _compact_snippet(
+    text: str,
+    limit: int = _EVIDENCE_SNIPPET_CHARS,
+    match_span: tuple[int, int] | None = None,
+) -> str:
     compacted = re.sub(r"\s+", " ", str(text or "")).strip()
     if len(compacted) <= limit:
         return compacted
-    return f"{compacted[:limit]}..."
+    if match_span is None:
+        return f"{compacted[:limit]}..."
+    match_start, match_end = match_span
+    if match_end <= limit:
+        return f"{compacted[:limit]}..."
+    half = max(0, (limit - (match_end - match_start)) // 2)
+    window_start = max(0, match_start - half)
+    window_end = min(len(compacted), window_start + limit)
+    if window_end == len(compacted):
+        window_start = max(0, window_end - limit)
+    prefix = "..." if window_start > 0 else ""
+    suffix = "..." if window_end < len(compacted) else ""
+    return f"{prefix}{compacted[window_start:window_end]}{suffix}"
 
 
 def _pick_evidence_paragraph(paragraphs: list[dict[str, str | int]], variants: list[str]) -> dict[str, str | int] | None:
@@ -368,10 +404,12 @@ def _pick_evidence_paragraph(paragraphs: list[dict[str, str | int]], variants: l
         return None
 
     best: dict[str, str | int] | None = None
-    best_score = -1
+    best_score = 0
     for candidate in paragraphs:
         text = str(candidate.get("text") or "")
         score = _count_variant_hits(text, variants)
+        if score <= 0:
+            continue
         if (
             score > best_score
             or (
@@ -393,19 +431,26 @@ def _build_evidence_items(label: str, docs: list[dict]) -> list[InsightTreeEvide
             continue
         title = re.sub(r"\s+", " ", str(doc.get("title") or "未命名文档")).strip() or "未命名文档"
         raw_content = str(doc.get("raw_content") or "")[:_EVIDENCE_MAX_CONTENT_CHARS]
+        title_hits = _count_variant_hits(title, variants)
+        body_hits = _count_variant_hits(raw_content, variants)
+        if title_hits == 0 and body_hits == 0:
+            continue
         paragraphs = _split_reader_like_paragraphs(raw_content, title)
         evidence_paragraph = _pick_evidence_paragraph(paragraphs, variants)
+        if evidence_paragraph is None:
+            # Title matched even though no body paragraph matched; pick the opening paragraph cleanly.
+            evidence_paragraph = paragraphs[0] if paragraphs else None
         paragraph_text = str(evidence_paragraph.get("text") or "") if evidence_paragraph else raw_content
         paragraph_index = evidence_paragraph.get("paragraph_index") if evidence_paragraph else None
         paragraph_id = evidence_paragraph.get("paragraph_id") if evidence_paragraph else None
-        title_hits = _count_variant_hits(title, variants)
-        body_hits = _count_variant_hits(raw_content, variants)
+        compacted_para = re.sub(r"\s+", " ", paragraph_text).strip()
+        match_spans = _find_variant_match_spans(compacted_para, variants)
         items.append(
             InsightTreeEvidenceItem(
                 doc_id=doc_id,
                 title=title,
-                snippet=_compact_snippet(paragraph_text) or "暂无摘要",
-                relevance="标题命中" if title_hits > 0 else "正文命中" if body_hits > 0 else "关联证据",
+                snippet=_compact_snippet(compacted_para, match_span=match_spans[0] if match_spans else None) or "暂无摘要",
+                relevance="标题命中" if title_hits > 0 else "正文命中",
                 score=title_hits * 4 + min(4, body_hits) * 1.5,
                 paragraph_id=str(paragraph_id) if paragraph_id else None,
                 paragraph_index=int(paragraph_index) if isinstance(paragraph_index, int) else None,
