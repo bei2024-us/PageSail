@@ -241,6 +241,19 @@ def delete_document_sync(deps: DocumentDeletionDeps, doc_id: UUID, device_uuid: 
                     status_code=503,
                     detail="Unable to detach learning memories; document deletion can be retried",
                 ) from exc
+        try:
+            from app.services.knowledge_graph_service import revoke_document_from_knowledge_graph
+
+            revoke_document_from_knowledge_graph(client, device_uuid, str(doc_id))
+        except Exception as exc:
+            if deps.is_optional_missing_table_error(exc):
+                deps.logger.info("Optional table unavailable during knowledge graph revoke")
+            else:
+                deps.logger.warning(
+                    "Knowledge graph revoke skipped for deleted document: doc_id=%s",
+                    doc_id,
+                    exc_info=True,
+                )
         deleted_vector_count = deps.delete_document_vectors(device_uuid=device_uuid, doc_id=str(doc_id))
         deps.delete_document_source_objects(client=client, device_uuid=device_uuid, document=existing.data[0])
         if object_key := existing.data[0].get("source_object_key"):
