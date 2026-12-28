@@ -8,9 +8,9 @@
 
 | 批次 | 分支 / Commit | 覆盖编号 | 核心改动 |
 | --- | --- | --- | --- |
-| **PR B2-1** | `fix/phase-b2-upload-queue-idb-tx` (`6337da4`) | `FE-02` | `uploadQueue.ts` 升级为 IndexedDB v2（保留 `pending-upload-files`，新增 `pending-upload-tasks` 与 `replay-leases`），文件/语音元数据与 Blob 单事务原子写入，增加 `revision` CAS 校验与多标签回放租约、`localStorage` 旧队列一次性迁移及 `BroadcastChannel` 跨标签计数同步。 |
-| **PR B2-2** | `feat/migration-023-idempotency-fk-and-device-auth` (`fb9e0f7`) | `CON-02`, `CON-04`, `BE-09` | 新增幂等 Migration `023`（幂等操作/指纹列、`documents_device_uuid_id_unique`、孤儿清理与 3 张衍生表复合 `ON DELETE CASCADE` 外键）；5 条幂等写入口校验操作+SHA-256 指纹冲突返回 `409`（缺列与旧 `NULL` 行优雅兼容）；`ensure_uuid` 规范化、存量未绑定设备拒绑（`ALLOW_LEGACY_UNBOUND_DEVICE_BIND=false`）及 `APP_ENV=production` 禁关鉴权启动拦截。 |
-| **PR B2-3** | `fix/phase-b2-runtime-noise-and-dead-code` (`c5cdd55`) | `RT-02`, `CON-06`, `DEAD-01` | `GET /api/v1/mind-sync/latest` 空库改为 `200 null`（消除控制台 404）；`client.ts` 支持 `204` 与顶层 `{code,trace_id,message}` 报错；`InsightTree.tsx` 去重并发生成请求并抽离 `insightEvidence.ts` 对齐后端 `KG-01` 词边界/零命中/居中摘要规则；清理零引用死代码（`ReaderModeToolbar.tsx`、`quiet-bay.svg`、死向量中心处理器、死 CSS、`pullVectorSync`）。 |
+| **PR B2-1** | `fix/phase-b2-upload-queue-idb-tx` (`6337da4`) · [#59](https://github.com/bei2024-us/PageSail/pull/59) | `FE-02` | `uploadQueue.ts` 升级为 IndexedDB v2（保留 `pending-upload-files`，新增 `pending-upload-tasks` 与 `replay-leases`），文件/语音元数据与 Blob 单事务原子写入，增加 `revision` CAS 校验与多标签回放租约、`localStorage` 旧队列一次性迁移及 `BroadcastChannel` 跨标签计数同步。 |
+| **PR B2-2** | `feat/migration-023-idempotency-fk-and-device-auth` (`fb9e0f7`) · [#60](https://github.com/bei2024-us/PageSail/pull/60) | `CON-02`, `CON-04`, `BE-09` | 新增幂等 Migration `023`（幂等操作/指纹列、`documents_device_uuid_id_unique`、孤儿清理与 3 张衍生表复合 `ON DELETE CASCADE` 外键）；5 条幂等写入口校验操作+SHA-256 指纹冲突返回 `409`（缺列与旧 `NULL` 行优雅兼容）；`ensure_uuid` 规范化、存量未绑定设备拒绑（`ALLOW_LEGACY_UNBOUND_DEVICE_BIND=false`）及 `APP_ENV=production` 禁关鉴权启动拦截。 |
+| **PR B2-3** | `fix/phase-b2-runtime-noise-and-dead-code` (`c5cdd55`) · [#61](https://github.com/bei2024-us/PageSail/pull/61) | `RT-02`, `CON-06`, `DEAD-01` | `GET /api/v1/mind-sync/latest` 空库改为 `200 null`（消除控制台 404）；`client.ts` 支持 `204` 与顶层 `{code,trace_id,message}` 报错；`InsightTree.tsx` 去重并发生成请求并抽离 `insightEvidence.ts` 对齐后端 `KG-01` 词边界/零命中/居中摘要规则；清理零引用死代码（`ReaderModeToolbar.tsx`、`quiet-bay.svg`、死向量中心处理器、死 CSS、`pullVectorSync`）。 |
 | **PR B2-4** | `fix/phase-b2-mobile-cls-and-avd-smoke`（当前分支） | `RT-01`, AVD 冒烟, 文档同步 | 慢网冷缓存双视口 CLS 实测与移动端 13 处 `<44px` 热区补齐（`HomeLibraryView` / `HomeFolderShelf` / `HomeDocumentRow`）；`Pixel_9` AVD Debug APK 冷启动冒烟与文档签核。 |
 
 ## 二、验证证据汇总
