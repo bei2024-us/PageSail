@@ -201,8 +201,14 @@ export function mergeDocumentTranslations(
   }
 
   if (!changed) return;
+  let maxUpdatedAt = 0;
+  for (const doc of Object.values(store.docs)) {
+    if (typeof doc.updatedAt === 'number' && Number.isFinite(doc.updatedAt) && doc.updatedAt > maxUpdatedAt) {
+      maxUpdatedAt = doc.updatedAt;
+    }
+  }
   existingDoc.langs[targetLang] = langMap;
-  existingDoc.updatedAt = Date.now();
+  existingDoc.updatedAt = Math.max(Date.now(), maxUpdatedAt + 1);
   store.docs[docId] = existingDoc;
   writeStore(storage, deviceKey, store);
 }
