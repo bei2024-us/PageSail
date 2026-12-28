@@ -34,7 +34,7 @@ export function HomeFolderShelf({
         <button
           type="button"
           onClick={onNewFolder}
-          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[13px] font-medium text-[var(--ps-accent)] hover:bg-[var(--ps-accent-soft)] transition-colors"
+          className="inline-flex items-center gap-1.5 h-11 sm:h-8 px-3 sm:px-2.5 rounded-lg text-[13px] font-medium text-[var(--ps-accent)] hover:bg-[var(--ps-accent-soft)] transition-colors"
         >
           <FolderPlus className="w-4 h-4" />
           <span>新建文件夹</span>

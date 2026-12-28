@@ -129,7 +129,7 @@ export function HomeDocumentRow({
             aria-label={`移动 ${title}`}
             title="移动到文件夹"
             onClick={() => onMove(doc.id)}
-            className="ps-btn-ghost h-8 w-8 p-0"
+            className="ps-btn-ghost h-11 w-11 sm:h-8 sm:w-8 p-0"
           >
             <FolderInput className="w-4 h-4" />
           </button>
@@ -138,7 +138,7 @@ export function HomeDocumentRow({
             aria-label={`管理 ${title}`}
             title="管理资料"
             onClick={(e) => onManage(doc, e.currentTarget.getBoundingClientRect())}
-            className="ps-btn-ghost h-8 w-8 p-0"
+            className="ps-btn-ghost h-11 w-11 sm:h-8 sm:w-8 p-0"
           >
             <Ellipsis className="w-4 h-4" />
           </button>
