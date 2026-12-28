@@ -142,6 +142,24 @@ import type { PodcastEpisodeItem, PodcastHostVoice } from '../types/podcastStudi
 import type { AppView } from '../lib/navigation';
 
 const PodcastStudioDrawer = lazy(() => import('../components/PodcastStudioDrawer'));
+import {
+  FALLBACK_TITLE,
+  NO_PARAGRAPHS,
+  READER_RAG_CLOUD_HARD_TIMEOUT_MS,
+  READER_RAG_CLOUD_SOFT_TIMEOUT_MS,
+  READING_POSITION_WRITE_DEBOUNCE_MS,
+  VOICE_NOTE_EMPTY_PARAGRAPHS,
+  applyReaderRagDisplayState,
+  isHttpSourceUrl,
+  type ReaderRagCloudResult,
+  type ReaderRagDebugInfo,
+} from '../lib/readerHelpers';
+import { useReaderAnnotations } from '../hooks/useReaderAnnotations';
+import { useReaderPodcast } from '../hooks/useReaderPodcast';
+import { useReaderTranslations } from '../hooks/useReaderTranslations';
+import { ReaderOverlays } from '../components/reader/ReaderOverlays';
+const SHOW_RAG_DEBUG = import.meta.env.VITE_SHOW_RAG_DEBUG === 'true';
+const SHOW_RAG_TRACE = SHOW_RAG_DEBUG && import.meta.env.VITE_SHOW_RAG_TRACE === 'true';
 import VoiceNoteCard from '../components/VoiceNoteCard';
 import { parseVoiceNoteContent } from '../lib/voiceNote';
 import { resolveDegradedNotice } from '../lib/degradedDocument';
@@ -221,22 +239,6 @@ import { generateLocalPodcast } from '../offline/localPodcast';
 
 import { isClientPodcast, podcastOwner, describePodcast } from '../lib/podcastBackend';
 
-type AnchoredTranscriptChunk = {
-  voice?: string;
-  startTime?: number;
-  endTime?: number;
-  id?: string;
-  speaker?: string;
-  text?: string;
-  source_doc_id?: string | null;
-  source_paragraph_id?: string | null;
-  source_paragraph_index?: number | null;
-};
-
-type AnchoredDocumentPodcastItem = DocumentPodcastItem & {
-  transcript?: AnchoredTranscriptChunk[];
-};
-
 const READER_QA_ACTIONS: Array<{
   mode: Exclude<ReaderQaActionMode, 'freeform'>;
   label: string;
@@ -262,163 +264,6 @@ const READER_QA_ACTIONS: Array<{
     icon: AlertTriangle,
   },
 ];
-
-const FALLBACK_TITLE = '端侧大模型部署白皮书：重塑移动计算的未来';
-const NO_PARAGRAPHS: string[] = [];
-const VOICE_NOTE_EMPTY_PARAGRAPHS = [
-  '原始录音已保存。',
-  '自动转写能力接入后，这里会展示整理后的正文内容。',
-];
-const SHOW_RAG_DEBUG = import.meta.env.VITE_SHOW_RAG_DEBUG === 'true';
-const SHOW_RAG_TRACE = SHOW_RAG_DEBUG && import.meta.env.VITE_SHOW_RAG_TRACE === 'true';
-const READER_RAG_CLOUD_SOFT_TIMEOUT_MS = 1200;
-const READER_RAG_CLOUD_HARD_TIMEOUT_MS = 2500;
-// 阅读位置写盘防抖窗口：快速滚动时段落 index 频繁变化，合并为停顿后单次写，避免每段同步写 localStorage 掉帧。
-const READING_POSITION_WRITE_DEBOUNCE_MS = 500;
-
-type ReaderRagDebugInfo = {
-  stage: 'idle' | 'scheduled' | 'local-ready' | 'cloud-waiting' | 'cloud-done';
-  activeParagraphId: string | null;
-  paragraphPreview: string;
-  localVectorChunks: number;
-  localHits: number;
-  cloudHits: number | null;
-  displayedHits: number;
-  hitSource: ReaderRagHitSource;
-  loading: boolean;
-  error: string | null;
-  cloudStatus: 'idle' | 'skipped' | 'pending' | 'soft-timeout' | 'hard-timeout' | 'responded' | 'error';
-  highlightPhrase: string | null;
-  noHighlightReason: string | null;
-  preserveReason: string | null;
-  updatedAt: string;
-};
-
-type ReaderRagCloudResult =
-  | { kind: 'response'; response: RagInlineResponse }
-  | { kind: 'error'; error: unknown };
-
-const applyReaderRagDisplayState = (
-  state: ReaderRagDisplayState,
-  setters: {
-    setRagHits: (hits: RagInlineHit[]) => void;
-    setRagTrace: (trace: RagRetrievalTrace | null) => void;
-    setRagError: (error: string | null) => void;
-    setRagLoading: (loading: boolean) => void;
-  },
-) => {
-  setters.setRagHits(state.hits);
-  setters.setRagTrace(state.trace);
-  setters.setRagError(state.error);
-  setters.setRagLoading(state.loading);
-};
-
-const isHttpSourceUrl = (sourceUrl: string | null | undefined): sourceUrl is string => {
-  if (!sourceUrl) {
-    return false;
-  }
-  return /^https?:\/\//i.test(sourceUrl.trim());
-};
-
-const PODCAST_RESUME_RESTART_THRESHOLD_SEC = 2;
-
-const buildFallbackTranscript = (theme: string): TranscriptItem[] => [
-  {
-    id: '1',
-    speaker: '主持人A',
-    text: `这里是本篇单篇伴读播客：${theme}。`,
-    startTime: 0,
-    endTime: 8,
-    sourceDocId: null,
-    sourceParagraphIndex: 0,
-  },
-  {
-    id: '2',
-    speaker: '主持人B',
-    text: '播客正文准备中，请稍后在本页再次点击耳机进入播放。',
-    startTime: 8,
-    endTime: 20,
-    sourceDocId: null,
-    sourceParagraphIndex: 1,
-  },
-];
-
-const buildTranscriptFromScript = (
-  scriptText: string,
-  theme: string,
-  sourceDocId?: string,
-): TranscriptItem[] => {
-  const normalized = scriptText.trim();
-  if (!normalized) {
-    return buildFallbackTranscript(theme);
-  }
-
-  const segments = normalized
-    .split(/(?=主持人[AB]：)/g)
-    .map((item) => item.trim())
-    .filter(Boolean);
-
-  if (segments.length === 0) {
-    return buildFallbackTranscript(theme);
-  }
-
-  return segments.map((segment, index) => {
-    const match = segment.match(/^主持人([AB])：(.+)$/);
-    const speaker = match ? `主持人${match[1]}` : '主持人';
-    const text = match ? match[2].trim() : segment;
-    const startTime = index * 8;
-    return {
-      id: String(index + 1),
-      speaker,
-      text,
-      startTime,
-      endTime: startTime + 8,
-      sourceDocId: sourceDocId || null,
-      sourceParagraphIndex: index,
-    };
-  });
-};
-
-const buildTranscriptFromAnchors = (
-  transcript: AnchoredTranscriptChunk[] | undefined,
-  scriptText: string,
-  theme: string,
-  fallbackDocId: string,
-): TranscriptItem[] => {
-  const normalizedTranscript: TranscriptItem[] = [];
-  const sourceTranscript = transcript || [];
-
-  for (let index = 0; index < sourceTranscript.length; index += 1) {
-    const item = sourceTranscript[index];
-    const text = item.text?.trim() || '';
-    if (!text) {
-      continue;
-    }
-    const paragraphIndex =
-      typeof item.source_paragraph_index === 'number' && item.source_paragraph_index >= 0
-        ? item.source_paragraph_index
-        : index;
-    const startTime = item.startTime ?? index * 8;
-    normalizedTranscript.push({
-      id: item.id?.trim() || String(index + 1),
-      speaker: item.speaker?.trim() || '主持人',
-      text,
-      startTime,
-      endTime: item.endTime ?? startTime + 8,
-      measuredTiming: typeof item.endTime === 'number',
-      voice: item.voice,
-      sourceDocId: item.source_doc_id?.trim() || fallbackDocId,
-      sourceParagraphId: item.source_paragraph_id?.trim() || null,
-      sourceParagraphIndex: paragraphIndex,
-    });
-  }
-
-  if (normalizedTranscript.length > 0) {
-    return normalizedTranscript;
-  }
-
-  return buildTranscriptFromScript(scriptText, theme, fallbackDocId);
-};
 
 export default function Reader({
   onNavigate,
@@ -528,14 +373,6 @@ export default function Reader({
   const [sourceJumpNotice, setSourceJumpNotice] = useState<string | null>(null);
   const sourceJumpNoticeTimerRef = useRef<number | null>(null);
   const [annotations, setAnnotations] = useState<ReaderAnnotation[]>([]);
-  const [pendingSelection, setPendingSelection] = useState<{
-    paragraphId: string;
-    text: string;
-  } | null>(null);
-  const [isRecallOpen, setRecallOpen] = useState(false);
-  const [isNoteInputOpen, setIsNoteInputOpen] = useState(false);
-  const [noteDraft, setNoteDraft] = useState('');
-
   useEffect(() => {
     return () => {
       if (sourceJumpNoticeTimerRef.current !== null) {
@@ -568,13 +405,6 @@ export default function Reader({
     preserveReason: null,
     updatedAt: '',
   });
-  const [podcastModalOpen, setPodcastModalOpen] = useState(false);
-  const [podcastModalTitle, setPodcastModalTitle] = useState('生成本篇伴读播客');
-  const podcastDescription = describePodcast(ttsPreferences.hostA, ttsPreferences.hostB);
-  const [podcastModalMessage, setPodcastModalMessage] = useState(podcastDescription);
-  const [podcastModalCanGenerate, setPodcastModalCanGenerate] = useState(true);
-  const [podcastStudioOpen, setPodcastStudioOpen] = useState(false);
-  const [isPodcastLoading, setIsPodcastLoading] = useState(false);
   const [wormholeParagraphId, setWormholeParagraphId] = useState<string | null>(null);
   const [qaQuestion, setQaQuestion] = useState('');
   const qaQuestionRef = useRef('');
@@ -589,14 +419,6 @@ export default function Reader({
   );
   const [layoutMode, setLayoutMode] = useState<ReaderLayoutMode>('markdown');
   const [textFoldLevel, setTextFoldLevel] = useState<TextFoldLevel>('l3_full');
-  const [translationViewMode, setTranslationViewMode] = useState<TranslationViewMode>('original');
-  const [translationTargetLang, setTranslationTargetLang] = useState<TargetLang>('zh-CN');
-  const [translationsByAnchor, setTranslationsByAnchor] = useState<Record<string, TranslationItem>>({});
-  const [translationStatus, setTranslationStatus] = useState<ReaderTranslationStatus>('idle');
-  const [translationError, setTranslationError] = useState<string | null>(null);
-  const [translationRetryNonce, setTranslationRetryNonce] = useState(0);
-  const translationAbortRef = useRef<AbortController | null>(null);
-  const translationRunSeqRef = useRef(0);
   const [purposeSaving, setPurposeSaving] = useState(false);
   const [dismissedSkyKeys, setDismissedSkyKeys] = useState<Set<string>>(() => new Set());
   const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
@@ -642,9 +464,6 @@ export default function Reader({
   const activeReadingDocIdRef = useRef(currentReadingDocumentId);
   activeReadingDocIdRef.current = currentReadingDocumentId;
   useEffect(() => {
-    setTranslationViewMode('original');
-  }, [currentReadingDocumentId]);
-  useEffect(() => {
     qaAbortRef.current?.abort();
     qaAbortRef.current = null;
     qaRequestSeqRef.current += 1;
@@ -663,25 +482,9 @@ export default function Reader({
     qaAbortRef.current = null;
     qaRequestSeqRef.current += 1;
   }, []);
-  const podcastLookup = useRef<AbortController | null>(null);
-  const [checkingPodcast, setCheckingPodcast] = useState(false);
-
   useEffect(() => {
-    setCheckingPodcast(false);
-    setPodcastModalOpen(false);
     setLayoutMode('markdown');
-    return () => {
-      podcastLookup.current?.abort();
-      podcastLookup.current = null;
-    };
   }, [currentReadingDocumentId]);
-
-  const dismissPodcastModal = () => {
-    podcastLookup.current?.abort();
-    podcastLookup.current = null;
-    setCheckingPodcast(false);
-    setPodcastModalOpen(false);
-  };
 
   const activeParagraphIdRef = useRef<string | null>(null);
   const focusScanFrameRef = useRef<number | null>(null);
@@ -1013,7 +816,7 @@ export default function Reader({
     });
   }, [readingBlocks, scrollToReaderParagraph, textFoldLevel]);
 
-  const showSourceJumpNotice = (message: string) => {
+  const showSourceJumpNotice = useCallback((message: string) => {
     setSourceJumpNotice(message);
     if (sourceJumpNoticeTimerRef.current) {
       window.clearTimeout(sourceJumpNoticeTimerRef.current);
@@ -1021,7 +824,7 @@ export default function Reader({
     sourceJumpNoticeTimerRef.current = window.setTimeout(() => {
       setSourceJumpNotice(null);
     }, 2600);
-  };
+  }, []);
 
   // F-Q2 来源回跳：当前文按段落锚点回滚；跨文档按本机缓存打开并尽力定位，无正文给说明。
   const handleJumpToCurrentDocParagraph = (paragraphId: string | null | undefined) => {
@@ -1205,10 +1008,6 @@ export default function Reader({
     setAnnotations(
       currentReadingDocumentId ? listReaderAnnotationsByDoc(currentReadingDocumentId) : [],
     );
-    setRecallOpen(false);
-    setPendingSelection(null);
-    setIsNoteInputOpen(false);
-    setNoteDraft('');
   }, [currentReadingDocumentId]);
 
   const jumpRef = useRef(handleOpenRagSourceDoc);
@@ -1284,175 +1083,6 @@ export default function Reader({
     }
     return best;
   }, [nearby, readingBlocks]);
-
-  const saveConnection = (id: string, question: string, hit: Connection, selection?: string) => {
-    if (!currentReadingDocumentId) return false;
-    const preview = readingTextByParagraphId.get(id) || '';
-    const saved = addReaderAnnotation({
-      kind: 'recall', docId: currentReadingDocumentId, paragraphId: id,
-      paragraphIndex: resolveParagraphIndex(id), paragraphPreview: preview,
-      selectedText: selection || preview.slice(0, 65), question, note: hit.excerpt,
-      sourceDocId: hit.docId, sourceTitle: hit.title,
-      via: hit.via ? hit.reason + ' · ' + hit.via.title : undefined,
-    });
-    if (saved) {
-      refreshAnnotations();
-      showSourceJumpNotice('已连接两篇资料。展开问题，去原文看看另一端。');
-    }
-    return Boolean(saved);
-  };
-
-  // WD-Q4：正文变短/重导入后，paragraphIndex 越界的批注会挂不上当前段落而静默消失——
-  // 检测越界批注数并对每篇提示一次「可能错位」，而非让用户以为批注丢了（不做完整再定位，
-  // 见 F-Q1 锚点稳定性边界）。
-  const misalignedAnnotationCount = useMemo(() => {
-    if (readingBlocks.length === 0) {
-      return 0;
-    }
-    return annotations.filter((item) => !resolveStoredParagraphId(item)).length;
-  }, [annotations, readingBlocks, readingParagraphs]);
-
-  const misalignNoticeDocRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!currentReadingDocumentId || readingBlocks.length === 0) {
-      return;
-    }
-    if (
-      misalignedAnnotationCount > 0 &&
-      misalignNoticeDocRef.current !== currentReadingDocumentId
-    ) {
-      misalignNoticeDocRef.current = currentReadingDocumentId;
-      showSourceJumpNotice(`原文可能已变化，${misalignedAnnotationCount} 条批注位置可能错位`);
-    }
-  }, [currentReadingDocumentId, misalignedAnnotationCount, readingBlocks.length]);
-
-  const handleReaderTextSelection = () => {
-    window.setTimeout(() => {
-      const selection = window.getSelection();
-      if (!selection || selection.isCollapsed) {
-        return;
-      }
-      const text = selection.toString().replace(/\s+/g, ' ').trim();
-      if (text.length < 2) {
-        return;
-      }
-      const anchorNode = selection.anchorNode;
-      const element =
-        anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement || null;
-      const paragraphId = element
-        ?.closest('[data-rag-paragraph]')
-        ?.getAttribute('data-rag-paragraph');
-      if (!paragraphId) {
-        return;
-      }
-      setRecallOpen(false);
-      setPendingSelection({ paragraphId, text: text.slice(0, 300) });
-      setIsNoteInputOpen(false);
-      setNoteDraft('');
-    }, 0);
-  };
-
-  const clearPendingSelection = () => {
-    setRecallOpen(false);
-    setPendingSelection(null);
-    setIsNoteInputOpen(false);
-    setNoteDraft('');
-    window.getSelection()?.removeAllRanges();
-  };
-
-  const handleSaveHighlight = () => {
-    if (!pendingSelection || !currentReadingDocumentId) {
-      return;
-    }
-    const created = addReaderAnnotation({
-      docId: currentReadingDocumentId,
-      paragraphId: pendingSelection.paragraphId,
-      paragraphIndex: resolveParagraphIndex(pendingSelection.paragraphId),
-      paragraphPreview: readingTextByParagraphId.get(pendingSelection.paragraphId) || pendingSelection.text,
-      kind: 'highlight',
-      selectedText: pendingSelection.text,
-    });
-    clearPendingSelection();
-    if (created) {
-      refreshAnnotations();
-      showSourceJumpNotice('已保存高亮（仅本机）');
-    } else if (isReaderAnnotationLimitReached(currentReadingDocumentId)) {
-      showSourceJumpNotice('已达本文批注上限（200 条），高亮未能保存');
-    } else {
-      showSourceJumpNotice('本机存储已满，高亮未能保存');
-    }
-  };
-
-  const handleSaveNote = () => {
-    if (!pendingSelection || !currentReadingDocumentId || !noteDraft.trim()) {
-      return;
-    }
-    const created = addReaderAnnotation({
-      docId: currentReadingDocumentId,
-      paragraphId: pendingSelection.paragraphId,
-      paragraphIndex: resolveParagraphIndex(pendingSelection.paragraphId),
-      paragraphPreview: readingTextByParagraphId.get(pendingSelection.paragraphId) || pendingSelection.text,
-      kind: 'note',
-      selectedText: pendingSelection.text,
-      note: noteDraft,
-    });
-    clearPendingSelection();
-    if (created) {
-      refreshAnnotations();
-      showSourceJumpNotice('已保存笔记（仅本机）');
-    } else if (isReaderAnnotationLimitReached(currentReadingDocumentId)) {
-      showSourceJumpNotice('已达本文批注上限（200 条），笔记未能保存');
-    } else {
-      showSourceJumpNotice('本机存储已满，笔记未能保存');
-    }
-  };
-
-  const saveIdea = (paragraphId: string, question: string, idea: string, selectedText?: string) => {
-    if (!currentReadingDocumentId) return false;
-    const saved = addReaderAnnotation({
-      docId: currentReadingDocumentId, paragraphId, paragraphIndex: resolveParagraphIndex(paragraphId),
-      paragraphPreview: readingTextByParagraphId.get(paragraphId),
-      kind: 'qa_excerpt', selectedText, question: (import.meta.env.VITE_READER_LAB === 'true'
-        ? '本地对照 · ' : 'AI 探索 · 待查证 · ') + question, note: idea,
-    });
-    if (saved) refreshAnnotations();
-    return Boolean(saved);
-  };
-
-  const handleSaveQaExcerpt = (item: ReaderQaHistoryItem) => {
-    if (!currentReadingDocument?.id || !item.answer.trim()) {
-      return;
-    }
-    const anchoredParagraphId =
-      item.ragContext && item.ragContext.documentId === currentReadingDocument.id
-        ? item.ragContext.paragraphId
-        : activeParagraphId;
-    const created = addReaderAnnotation({
-      docId: currentReadingDocument.id,
-      paragraphId: anchoredParagraphId,
-      paragraphIndex: resolveParagraphIndex(anchoredParagraphId),
-      paragraphPreview:
-        (anchoredParagraphId && readingTextByParagraphId.get(anchoredParagraphId)) ||
-        item.ragContext?.paragraphPreview ||
-        activeParagraphText,
-      kind: 'qa_excerpt',
-      question: item.question,
-      note: item.answer,
-    });
-    if (created) {
-      refreshAnnotations();
-      showSourceJumpNotice('已把问答摘录保存到对应段落（仅本机）');
-    } else if (isReaderAnnotationLimitReached(currentReadingDocument.id)) {
-      showSourceJumpNotice('已达本文批注上限（200 条），摘录未能保存');
-    } else {
-      showSourceJumpNotice('本机存储已满，摘录未能保存');
-    }
-  };
-
-  const handleRemoveAnnotation = useCallback((annotationId: string) => {
-    removeReaderAnnotation(annotationId);
-    refreshAnnotations();
-  }, [refreshAnnotations]);
 
   useEffect(() => {
     if (!SHOW_RAG_DEBUG || typeof window === 'undefined') {
@@ -1538,212 +1168,87 @@ export default function Reader({
     readingBlocks[activeParagraphIndex + 1]?.plainText || '',
   ].filter((item): item is string => !!item && item.trim().length > 0);
 
-  const translationProgress = useMemo(
-    () => computeTranslationProgress(readingBlocks, translationsByAnchor),
-    [readingBlocks, translationsByAnchor],
-  );
+  const {
+    pendingSelection,
+    isRecallOpen,
+    setRecallOpen,
+    isNoteInputOpen,
+    setIsNoteInputOpen,
+    noteDraft,
+    setNoteDraft,
+    saveConnection,
+    handleReaderTextSelection,
+    clearPendingSelection,
+    handleSaveHighlight,
+    handleSaveNote,
+    saveIdea,
+    handleSaveQaExcerpt,
+    handleRemoveAnnotation,
+  } = useReaderAnnotations({
+    currentReadingDocumentId,
+    readingBlocksLength: readingBlocks.length,
+    readingParagraphs,
+    annotations,
+    readingTextByParagraphId,
+    activeParagraphId,
+    activeParagraphText,
+    resolveParagraphIndex,
+    resolveStoredParagraphId,
+    refreshAnnotations,
+    showSourceJumpNotice,
+  });
 
-  const cancelActiveTranslation = useCallback(() => {
-    translationRunSeqRef.current += 1;
-    translationAbortRef.current?.abort();
-    translationAbortRef.current = null;
-  }, []);
-
-  useEffect(() => {
-    cancelActiveTranslation();
-    setTranslationsByAnchor({});
-    setTranslationStatus('idle');
-    setTranslationError(null);
-  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation]);
-
-  useEffect(() => () => cancelActiveTranslation(), [cancelActiveTranslation]);
-
-  useEffect(() => {
-    if (
-      translationViewMode === 'original' ||
-      textFoldLevel !== 'l3_full' ||
-      effectiveOpenMode !== 'library' ||
-      !currentReadingDocumentId ||
-      (currentReadingDocument?.parse_status && currentReadingDocument.parse_status !== 'ready') ||
-      readingBlocks.length === 0
-    ) {
-      cancelActiveTranslation();
-      return;
-    }
-    if (translationStatus === 'paused') {
-      cancelActiveTranslation();
-      return;
-    }
-
-    const docId = currentReadingDocumentId;
-    const lang = translationTargetLang;
-    const seq = translationRunSeqRef.current + 1;
-    translationRunSeqRef.current = seq;
-    translationAbortRef.current?.abort();
-    const controller = new AbortController();
-    translationAbortRef.current = controller;
-
-    const originalByAnchor = new Map<string, string>();
-    for (const block of readingBlocks) {
-      originalByAnchor.set(block.id, block.markdown);
-      for (const seg of splitTranslationBlockSegments(block)) {
-        originalByAnchor.set(seg.anchor_id, seg.text);
-      }
-    }
-
-    const run = async () => {
-      setTranslationError(null);
-      setTranslationStatus('loading_cache');
-
-      const deviceUuid = getOrCreateDeviceUUID();
-      const pendingMarkedAt = listPendingDocumentTranslationDeletes(deviceUuid).find(
-        (entry) => entry.docId === docId && entry.targetLang === lang,
-      )?.markedAt;
-      if (isDocumentTranslationPendingDelete(docId, lang, deviceUuid)) {
-        try {
-          await deleteDocumentTranslations(docId, lang);
-          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-          clearDocumentTranslationPendingDelete(docId, lang, deviceUuid, undefined, pendingMarkedAt);
-        } catch {
-          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-          setTranslationError('云端旧译文尚未同步清除，请联网后重试。');
-          setTranslationStatus('error');
-          return;
-        }
-      }
-
-      const merged: Record<string, TranslationItem> = {
-        ...readDocumentTranslationCache(docId, lang, deviceUuid),
-      };
-      if (Object.keys(merged).length > 0 && translationRunSeqRef.current === seq) {
-        setTranslationsByAnchor({ ...merged });
-      }
-
-      try {
-        const remote = await fetchDocumentTranslations(docId, lang, { signal: controller.signal });
-        if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-        if (remote.items.length > 0) {
-          for (const item of remote.items) {
-            merged[item.anchor_id] = item;
-          }
-          mergeDocumentTranslations(docId, lang, remote.items, { originalByAnchor, deviceUuid });
-          setTranslationsByAnchor({ ...merged });
-        }
-      } catch {
-        // Keep local cache and proceed to attempt batch translation if network allows.
-      }
-
-      if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-      const batches = buildTranslationBatches({
-        blocks: readingBlocks,
-        activeIndex: activeParagraphIndex,
-        cachedAnchorIds: new Set(Object.keys(merged)),
-        batchSize: 4,
-      });
-
-      if (batches.length === 0) {
-        setTranslationStatus('completed');
-        return;
-      }
-
-      setTranslationStatus('translating');
-      for (const anchors of batches) {
-        if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-        try {
-          const res = await translateDocumentBatch(
-            docId,
-            { target_lang: lang, anchors },
-            { signal: controller.signal },
-          );
-          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-          for (const item of res.items) {
-            merged[item.anchor_id] = item;
-          }
-          mergeDocumentTranslations(docId, lang, res.items, { originalByAnchor, deviceUuid });
-          setTranslationsByAnchor({ ...merged });
-        } catch (err) {
-          if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
-          const message = err instanceof Error ? err.message : '渐进翻译失败，已保留已译内容';
-          setTranslationError(message);
-          setTranslationStatus('error');
-          return;
-        }
-      }
-
-      if (!controller.signal.aborted && translationRunSeqRef.current === seq) {
-        setTranslationStatus('completed');
-      }
-    };
-
-    void run();
-    return () => {
-      controller.abort();
-    };
-  }, [
+  const {
     translationViewMode,
+    setTranslationViewMode,
     translationTargetLang,
+    setTranslationTargetLang,
+    translationsByAnchor,
+    translationStatus,
+    setTranslationStatus,
+    translationError,
+    setTranslationError,
+    setTranslationRetryNonce,
+    translationProgress,
+    handleToggleTranslationPause,
+    handleClearCurrentTranslations,
+  } = useReaderTranslations({
+    currentReadingDocumentId,
+    parseStatus: currentReadingDocument?.parse_status,
+    readingBlocks,
+    activeParagraphIndex,
     textFoldLevel,
     effectiveOpenMode,
-    currentReadingDocumentId,
-    currentReadingDocument?.parse_status,
+  });
+
+  const {
+    podcastDescription,
+    podcastModalOpen,
+    podcastModalTitle,
+    podcastModalMessage,
+    podcastModalCanGenerate,
+    podcastStudioOpen,
+    setPodcastStudioOpen,
+    isPodcastLoading,
+    checkingPodcast,
+    dismissPodcastModal,
+    handleOpenPodcast,
+    handleConfirmGeneratePodcast,
+  } = useReaderPodcast({
+    currentReadingDocument,
+    readingTitle,
+    readingSourceContent,
     readingBlocks,
-    translationStatus === 'paused',
-    translationRetryNonce,
-  ]);
-
-  const handleToggleTranslationPause = useCallback(() => {
-    setTranslationStatus((prev) => (prev === 'paused' ? 'idle' : 'paused'));
-    setTranslationRetryNonce((n) => n + 1);
-  }, []);
-
-  const handleClearCurrentTranslations = useCallback(() => {
-    if (!currentReadingDocumentId || effectiveOpenMode !== 'library') return;
-    const docId = currentReadingDocumentId;
-    const lang = translationTargetLang;
-    const deviceUuid = getOrCreateDeviceUUID();
-    cancelActiveTranslation();
-    clearDocumentTranslationCache(docId, lang, deviceUuid);
-    const markedAt = markDocumentTranslationPendingDelete(docId, lang, deviceUuid);
-    setTranslationsByAnchor({});
-    setTranslationError(null);
-    setTranslationStatus('paused');
-    void deleteDocumentTranslations(docId, lang)
-      .then(() => {
-        clearDocumentTranslationPendingDelete(docId, lang, deviceUuid, undefined, markedAt);
-      })
-      .catch(() => {
-        if (currentReadingDocumentId === docId && translationTargetLang === lang) {
-          setTranslationError('已清除本机译文，但云端删除失败；联网后将自动重试同步删除。');
-        }
-      });
-  }, [currentReadingDocumentId, translationTargetLang, cancelActiveTranslation, effectiveOpenMode]);
-
-  useEffect(() => {
-    if (!currentReadingDocumentId) return;
-    let active = true;
-    const flush = () => {
-      if (isPassiveCloudBlocked() || effectiveOpenMode !== 'library') return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      const deviceUuid = getOrCreateDeviceUUID();
-      void flushPendingDocumentTranslationDeletes(
-        (docId, targetLang) => deleteDocumentTranslations(docId, targetLang),
-        { deviceUuid, isOnline: true },
-      ).then((stats) => {
-        if (!active) return;
-        if (stats.flushed > 0 && stats.failed === 0) {
-          setTranslationError((prev) =>
-            prev && prev.includes('云端删除失败') ? null : prev,
-          );
-        }
-      });
-    };
-    flush();
-    window.addEventListener('online', flush);
-    return () => {
-      active = false;
-      window.removeEventListener('online', flush);
-    };
-  }, [currentReadingDocumentId, effectiveOpenMode]);
+    readerReadBlockReason,
+    currentAudioKind,
+    currentAudioDocumentId,
+    audioUrl,
+    ttsPreferences,
+    setAudioData,
+    seekTo,
+    togglePlay,
+    onNavigate,
+  });
 
   const buildReaderQaRagContext = (
     paragraphId: string | null,
@@ -2867,243 +2372,6 @@ export default function Reader({
     );
   };
 
-  const openDocumentPodcastPlayer = async (archive: DocumentPodcastItem, signal: AbortSignal) => {
-    const anchoredArchive = archive as AnchoredDocumentPodcastItem;
-    const savedProgress = Math.max(0, archive.progress_sec || 0);
-    const savedDuration = Math.max(0, archive.duration_sec || 0);
-    const nearEnd =
-      savedDuration > 0 &&
-      savedProgress >= Math.max(0, savedDuration - PODCAST_RESUME_RESTART_THRESHOLD_SEC);
-    const resumeSec = nearEnd ? 0 : savedProgress;
-    const source = await resolveArchiveAudio({kind: 'document', ownerId: archive.doc_id, remoteUrl: archive.audio_url,
-      podcastId: archive.podcast_id, title: readingTitle, theme: archive.theme, scriptText: archive.script_text,
-      transcript: anchoredArchive.transcript, durationSec: archive.duration_sec});
-    if (signal.aborted) return;
-    const sourceRecord = source.record;
-    const effectiveTheme = source.source === 'local' ? sourceRecord?.theme || archive.theme : archive.theme;
-    const effectiveScript =
-      source.source === 'local'
-        ? sourceRecord?.scriptText || archive.script_text
-        : archive.script_text;
-    const effectiveTranscript =
-      source.source === 'local'
-        ? ((sourceRecord?.transcript as AnchoredTranscriptChunk[] | undefined) || anchoredArchive.transcript)
-        : anchoredArchive.transcript;
-    const effectivePodcastId =
-      source.source === 'local'
-        ? sourceRecord?.podcastId || archive.podcast_id
-        : archive.podcast_id;
-
-    setAudioData(
-      source.playbackUrl,
-      buildTranscriptFromAnchors(
-        effectiveTranscript,
-        effectiveScript,
-        effectiveTheme || archive.theme,
-        archive.doc_id,
-      ),
-      {
-        documentPodcastId: effectivePodcastId,
-        documentId: currentReadingDocument?.id || null,
-        theme: effectiveTheme || archive.theme,
-        audioKind: 'document',
-      },
-    );
-    seekTo(resumeSec);
-    togglePlay();
-    onNavigate('player');
-  };
-
-  const openCachedDocumentPodcastPlayer = async (signal: AbortSignal) => {
-    if (!currentReadingDocument?.id) {
-      throw new Error('当前文档不可用');
-    }
-
-    const docId = currentReadingDocument.id;
-    const records = await listCachedAudioRecords('document');
-    const cachedId = records.find(r => r.ownerId === docId)?.ownerId ?? records.find(r =>
-      r.ownerId.startsWith('tts-cloud:') && r.ownerId.endsWith(':' + docId))?.ownerId ?? records.find(r =>
-      r.ownerId.startsWith('tts-mock:') && r.ownerId.endsWith(':' + docId))?.ownerId ?? podcastOwner(docId);
-    const source = await resolvePreferredAudioSource('document', cachedId, null);
-    if (signal.aborted) return;
-    const cached = source.record;
-    if (!cached) throw new Error('未找到本地播客缓存');
-    setAudioData(
-      source.playbackUrl,
-      buildTranscriptFromAnchors(
-        (cached.transcript as AnchoredTranscriptChunk[] | undefined) || [],
-        cached.scriptText || '',
-        cached.theme || readingTitle,
-        currentReadingDocument.id,
-      ),
-      {
-        documentPodcastId: cached.podcastId || null,
-        cacheOwnerId: cached.ownerId,
-        documentId: currentReadingDocument.id,
-        theme: cached.theme || readingTitle,
-        audioKind: 'document',
-      },
-    );
-    seekTo(0);
-    togglePlay();
-    onNavigate('player');
-  };
-
-  const handleOpenPodcast = async () => {
-    if (isPodcastLoading || podcastLookup.current) {
-      return;
-    }
-    if (!currentReadingDocument?.id) {
-      setPodcastModalTitle('当前文章暂不可生成');
-      setPodcastModalMessage('请先进入真实上传文档，再使用单篇伴读播客能力。');
-      setPodcastModalCanGenerate(false);
-      setPodcastModalOpen(true);
-      return;
-    }
-    if (readerReadBlockReason) {
-      setPodcastModalTitle('文章仍在处理');
-      setPodcastModalMessage(readerReadBlockReason);
-      setPodcastModalCanGenerate(false);
-      setPodcastModalOpen(true);
-      return;
-    }
-
-    if (
-      currentAudioKind === 'document' &&
-      currentAudioDocumentId === currentReadingDocument.id &&
-      !!audioUrl
-    ) {
-      onNavigate('player');
-      return;
-    }
-
-    const controller = new AbortController();
-    const { signal } = controller;
-    podcastLookup.current = controller;
-    setCheckingPodcast(true);
-    setPodcastModalTitle('正在检查本篇播客…');
-    setPodcastModalMessage('正在查找可播放的伴读播客。');
-    setPodcastModalCanGenerate(false);
-    setPodcastModalOpen(true);
-    try {
-      if (isClientPodcast) {
-        try {
-          await openCachedDocumentPodcastPlayer(signal);
-          return;
-        } catch {
-          if (signal.aborted) return;
-        }
-        if (!navigator.onLine) throw new Error('offline');
-      }
-      const matched = await fetchLatestDocumentPodcast(currentReadingDocument.id, signal);
-      if (signal.aborted) return;
-
-      if (matched?.status === 'ready' && matched.audio_url) {
-        await openDocumentPodcastPlayer(matched, signal);
-        return;
-      }
-
-      if (!isClientPodcast && (matched?.status === 'processing' || matched?.status === 'pending')) {
-        setPodcastModalTitle('播客正在生成中');
-        setPodcastModalMessage('这篇文章的单篇伴读播客已在后台生成中，请稍后在本页再次点击耳机播放。');
-        setPodcastModalCanGenerate(false);
-        setPodcastModalOpen(true);
-        return;
-      }
-
-      if (matched?.status === 'failed') {
-        setPodcastModalTitle('重新生成本篇播客');
-        setPodcastModalMessage('上次生成未成功，是否现在重新异步生成？');
-        setPodcastModalCanGenerate(true);
-        setPodcastModalOpen(true);
-        return;
-      }
-
-      setPodcastModalTitle('生成本篇伴读播客');
-      setPodcastModalMessage(podcastDescription);
-      setPodcastModalCanGenerate(true);
-      setPodcastModalOpen(true);
-    } catch (error) {
-      if (signal.aborted) return;
-      const message = error instanceof Error ? error.message : '';
-      try {
-        await openCachedDocumentPodcastPlayer(signal);
-        return;
-      } catch {
-        if (signal.aborted) return;
-      }
-      if (isClientPodcast || message.startsWith('API request failed: 404 ')) {
-        setPodcastModalTitle('生成本篇伴读播客');
-        setPodcastModalMessage(podcastDescription);
-        setPodcastModalCanGenerate(true);
-        setPodcastModalOpen(true);
-      } else {
-        setPodcastModalTitle('播客服务暂不可用');
-        setPodcastModalMessage(message.startsWith('API request failed: 429 ')
-          ? '请求过于频繁，请稍后再试。'
-          : '暂时无法读取单篇伴读播客状态，请检查网络后重试。');
-        setPodcastModalCanGenerate(false);
-        setPodcastModalOpen(true);
-      }
-    } finally {
-      if (podcastLookup.current === controller) {
-        podcastLookup.current = null;
-        setCheckingPodcast(false);
-      }
-    }
-  };
-
-  const handleConfirmGeneratePodcast = async () => {
-    if (isPodcastLoading) {
-      return;
-    }
-    const controller = new AbortController();
-    if (podcastLookup.current) return;
-    podcastLookup.current = controller;
-    setIsPodcastLoading(true);
-    try {
-      if (!currentReadingDocument?.id) {
-        setPodcastModalTitle('当前文章暂不可生成');
-        setPodcastModalMessage('请先进入真实上传文档，再使用单篇伴读播客能力。');
-        setPodcastModalCanGenerate(false);
-        return;
-      }
-      if (isClientPodcast) {
-        if (!readingSourceContent.trim() || currentReadingDocument.content_is_preview)
-          throw new Error('请先打开并缓存完整正文，再生成伴读播客。');
-        setPodcastModalTitle('正在生成本篇伴读播客');
-        setPodcastModalMessage(podcastDescription);
-        await generateLocalPodcast(currentReadingDocument.id, readingTitle, readingSourceContent, readingBlocks, ttsPreferences.speechRate, controller.signal, ttsPreferences.hostA, ttsPreferences.hostB);
-        if (!controller.signal.aborted) await openCachedDocumentPodcastPlayer(controller.signal);
-        return;
-      }
-      let task = await generateDocumentPodcast(currentReadingDocument.id, {
-        host_a: ttsPreferences.hostA, host_b: ttsPreferences.hostB,
-        force_regenerate: true,
-        speech_rate: ttsPreferences.speechRate,
-      });
-      setPodcastModalTitle('正在生成本篇伴读播客');
-      setPodcastModalMessage(podcastDescription);
-      while (task.status === 'pending' || task.status === 'processing') {
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        if (controller.signal.aborted) return;
-        const latest = await fetchLatestDocumentPodcast(currentReadingDocument.id, controller.signal);
-        if (latest.podcast_id !== task.podcast_id) throw new Error('播客记录已更新，请重新打开。');
-        task = latest;
-      }
-      if (task.status !== 'ready') throw new Error(task.error_message || '生成失败，请重试。');
-      await openDocumentPodcastPlayer(task, controller.signal);
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setPodcastModalTitle('生成请求失败');
-      setPodcastModalMessage(error instanceof Error ? error.message : '生成失败，请稍后重试。');
-      setPodcastModalCanGenerate(true);
-    } finally {
-      if (podcastLookup.current === controller) podcastLookup.current = null;
-      setIsPodcastLoading(false);
-    }
-  };
-
   const handleSubmitReaderQa = async (options?: { actionMode?: ReaderQaActionMode; questionOverride?: string }) => {
     if (qaLoading) {
       return;
@@ -4159,345 +3427,56 @@ export default function Reader({
 
       {renderRagDebugPanel()}
 
-      {/* Selection annotation bar */}
-      <AnimatePresence>
-        {pendingSelection && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className={cn(
-              'fixed bottom-24 left-5 right-5 z-[58] mx-auto max-h-[65dvh] overflow-y-auto max-w-[456px] rounded-[20px] border p-3 font-sans shadow-[0_16px_48px_rgba(0,0,0,0.18)] backdrop-blur-2xl',
-              isDarkMode ? 'bg-[#1B1D22]/92 text-gray-100 border-[#5C6683]/28' : 'bg-white/95 text-gray-800 border-[#A9B5C8]/40',
-            )}
-          >
-            <div className="flex items-start gap-2">
-              <p className={cn('min-w-0 flex-1 truncate text-xs leading-5', isDarkMode ? 'text-gray-300' : 'text-gray-600')}>
-                「{pendingSelection.text}」
-              </p>
-              <button
-                type="button"
-                aria-label="取消选区"
-                onClick={clearPendingSelection}
-                className={cn('shrink-0 rounded-full p-1 transition-colors', isDarkMode ? 'hover:bg-white/10 text-gray-400' : 'hover:bg-black/5 text-gray-500')}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {isRecallOpen && currentReadingDocumentId ? (
-              <RecallPicker nearby={nearby} onConnect={(question, hit) => {
-                  const ok = saveConnection(pendingSelection.paragraphId, question, hit, pendingSelection.text);
-                  if (ok) clearPendingSelection();
-                  return ok;
-                }} key={pendingSelection.paragraphId + pendingSelection.text}
-                onQuestion={question => {
-                  const saved = addReaderAnnotation({
-                    kind: 'qa_excerpt', docId: currentReadingDocumentId,
-                    paragraphId: pendingSelection.paragraphId,
-                    paragraphIndex: resolveParagraphIndex(pendingSelection.paragraphId),
-                    paragraphPreview: readingTextByParagraphId.get(pendingSelection.paragraphId),
-                    selectedText: pendingSelection.text, question, note: '待补原文',
-                  });
-                  if (!saved) return showSourceJumpNotice('问题保存失败，请检查批注数量和本机空间');
-                  refreshAnnotations();
-                  clearPendingSelection();
-                  showSourceJumpNotice('已记下问题，可在书架的联想记录中补充原文');
-                }}
-                onIdea={(question, idea) => saveIdea(pendingSelection.paragraphId, question || pendingSelection.text, idea, pendingSelection.text)}
-                documents={documents} docId={currentReadingDocumentId} text={pendingSelection.text}
-                onSave={(question, source) => {
-                  const saved = addReaderAnnotation({
-                    kind: 'recall', docId: currentReadingDocumentId,
-                    paragraphId: pendingSelection.paragraphId,
-                    paragraphIndex: resolveParagraphIndex(pendingSelection.paragraphId),
-                    paragraphPreview: readingTextByParagraphId.get(pendingSelection.paragraphId),
-                    selectedText: pendingSelection.text, question,
-                    sourceDocId: source.docId, sourceTitle: source.title, note: source.excerpt,
-                  });
-                  if (!saved) {
-                    showSourceJumpNotice(isReaderAnnotationLimitReached(currentReadingDocumentId)
-                      ? '本文批注已满' : '联想保存失败，请检查本机存储空间');
-                    return;
-                  }
-                  refreshAnnotations();
-                  clearPendingSelection();
-                  showSourceJumpNotice('联想已保存在原段落下方');
-                }} />
-            ) : isNoteInputOpen ? (
-              <div className="mt-2 flex items-center gap-2">
-                <input
-                  autoFocus
-                  value={noteDraft}
-                  onChange={(event) => setNoteDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      handleSaveNote();
-                    }
-                  }}
-                  placeholder="一句话笔记（仅保存在本机）"
-                  className={cn(
-                    'h-9 min-w-0 flex-1 rounded-xl border px-3 text-base sm:text-sm outline-none',
-                    isDarkMode
-                      ? 'border-white/10 bg-black/20 text-gray-200 placeholder:text-gray-600'
-                      : 'border-[#C7D2E2] bg-white text-gray-800 placeholder:text-gray-400',
-                  )}
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveNote}
-                  disabled={!noteDraft.trim()}
-                  className="ps-btn-primary h-9 shrink-0 px-3 text-xs"
-                >
-                  保存
-                </button>
-              </div>
-            ) : (
-              <div className="mt-2 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRecallOpen(true)}
-                  className="ps-btn-primary h-9 flex-1 text-xs"
-                >
-                  联想
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveHighlight}
-                  className="ps-btn-secondary h-9 flex-1 text-xs"
-                  style={{ color: 'var(--ps-warm-ink)', backgroundColor: 'var(--ps-warm-soft)' }}
-                >
-                  <Highlighter className="h-3.5 w-3.5" />
-                  高亮
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsNoteInputOpen(true)}
-                  className="ps-btn-secondary h-9 flex-1 text-xs"
-                >
-                  <PenLine className="h-3.5 w-3.5" />
-                  一句话笔记
-                </button>
-              </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Source jump notice */}
-      <AnimatePresence>
-        {sourceJumpNotice && (
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 16 }}
-            className={cn(
-              'fixed bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-xs font-medium shadow-[0_12px_32px_rgba(0,0,0,0.18)] backdrop-blur-xl',
-              isDarkMode
-                ? 'border-white/12 bg-[#1C1C1E]/92 text-gray-200'
-                : 'border-black/8 bg-white/95 text-gray-700',
-            )}
-          >
-            {sourceJumpNotice}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Insight Bottom Sheet */}
-      <AnimatePresence>
-        {isInsightOpen && currentInsight && (
-          <>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              onClick={closeInsight}
-              className="fixed inset-0 bg-black/20 z-[60]"
-            />
-            <motion.div 
-              {...sheetMotion(matchMedia('(min-width: 1000px) and (orientation: landscape)').matches)}
-              style={insightAnchor ? { '--insight-left': `${insightAnchor.right + 12}px`, '--insight-top': `${insightAnchor.top}px` } as CSSProperties : undefined}
-              className={`reader-insight fixed bottom-0 left-0 right-0 max-w-[480px] mx-auto h-[55vh] backdrop-blur-2xl rounded-t-[32px] z-[61] shadow-[0_-10px_40px_rgba(0,0,0,0.08)] flex flex-col font-sans border transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]/90 border-gray-800' : 'bg-white/90 border-white/50'}`}
-            >
-              <div className="flex justify-center pt-4 pb-2">
-                <div className={`w-12 h-1.5 rounded-full ${isDarkMode ? 'bg-gray-600' : 'bg-gray-300/80'}`} />
-              </div>
-              
-              <div className="px-6 py-4 flex-1 overflow-y-auto hide-scrollbar">
-                <div className="flex items-center gap-2 mb-5">
-                  <Compass className="w-4 h-4" style={{ color: 'var(--ps-accent)' }} />
-                  <h3 className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--ps-accent)' }}>
-                    关联洞察
-                  </h3>
-                </div>
-                
-                <div className={`leading-[1.7] text-[15px] mb-8 transition-colors duration-700 ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-                  <MathRichText text={currentInsight.text} />
-                </div>
-
-                <div className={`mt-auto pt-5 border-t transition-colors duration-700 ${isDarkMode ? 'border-gray-800' : 'border-gray-200/60'}`}>
-                  <h4 className={`text-[11px] font-bold mb-3 uppercase tracking-widest ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>溯源参考</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {currentInsight.citations.map(citation => (
-                      <button
-                        key={citation.id}
-                        onClick={() => {
-                          if (citation.docId) {
-                            void handleOpenRagSourceDoc(citation.docId, citation.content);
-                          } else {
-                            showSourceJumpNotice('该来源未携带文档信息，无法打开');
-                          }
-                        }}
-                        className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium shadow-sm border transition-all ${isDarkMode ? 'bg-gray-800/60 hover:bg-gray-800 text-gray-300 border-gray-700' : 'bg-white/60 hover:bg-white text-gray-700 border-gray-100'}`}
-                      >
-                        <FileText className={`w-3.5 h-3.5 ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`} />
-                        {citation.title}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-
-      {/* Old floating Reader AI QA panel superseded by ReaderStudyInspector */}
-      {/* Sky Mode Whisper Card (only when Inspector closed & not in original_pdf view) */}
-      {(() => {
-        if (effectiveReadingMode !== 'sky' || inspectorOpen || effectiveLayoutMode === 'original_pdf') {
-          return null;
-        }
-        return (
-          <SkyModeWhisperCard
-            hits={selectSkyWhisperHits(ragHits, dismissedSkyKeys, 2, currentReadingDocument?.id)}
-            titleByDocId={readerTitleByDocId}
-            isDarkMode={isDarkMode}
-            placement={effectiveLayoutMode === 'split' ? 'left' : 'right'}
-            onOpenHit={(hit) => void handleOpenRagSourceDoc(hit.doc_id, hit.content)}
-            onDismissHit={(key) =>
-              setDismissedSkyKeys((prev) => {
-                const next = new Set(prev);
-                next.add(key);
-                return next;
-              })
-            }
-          />
-        );
-      })()}
-
-      {/* Mini Player Pill */}
-      <AnimatePresence>
-        {currentAudioKind === 'document' && (isPlaying || currentTime > 0) && (
-          <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.9 }}
-            className="fixed bottom-8 right-6 z-40"
-          >
-            <div className={cn(
-              "flex items-center gap-3 px-4 py-2.5 rounded-full cursor-pointer backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.12)] border transition-colors duration-700",
-              isDarkMode 
-                ? "bg-[#2C2C2E]/80 border-gray-700/50" 
-                : "bg-white/80 border-gray-200/50"
-            )}
-            onClick={() => togglePlay()}
-            >
-              <button 
-                onClick={(e) => { e.stopPropagation(); togglePlay(); }}
-                className={cn(
-                  "w-7 h-7 rounded-full flex items-center justify-center transition-colors",
-                  isDarkMode ? "bg-white text-black" : "bg-black text-white"
-                )}
-              >
-                {isPlaying ? <Pause className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current ml-0.5" />}
-              </button>
-              
-              <div className="flex items-center gap-1 h-4">
-                {[...Array(4)].map((_, i) => (
-                  <motion.div
-                    key={i}
-                    animate={{ height: isPlaying ? ['20%', '100%', '20%'] : '20%' }}
-                    transition={{ duration: 0.8, repeat: Infinity, delay: i * 0.15, ease: "easeInOut" }}
-                    className={cn(
-                      "w-0.5 rounded-full",
-                      isDarkMode ? "bg-gray-300" : "bg-gray-600"
-                    )}
-                  />
-                ))}
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {podcastModalOpen && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={dismissPodcastModal}
-              className="fixed inset-0 bg-black/35 z-[70] backdrop-blur-[2px]"
-            />
-            <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 16, scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 220, damping: 24 }}
-              className="podcast-confirm fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[71] w-[88%] max-w-[420px] rounded-2xl border p-6 shadow-2xl"
-              style={{
-                backgroundColor: 'var(--ps-surface-raised)',
-                borderColor: 'var(--ps-border-strong)',
-                color: 'var(--ps-ink)',
-              }}
-            >
-              <div className="relative">
-                <div className="mb-3 flex items-center gap-2" style={{ color: 'var(--ps-accent)' }}>
-                  <Headphones className="h-4 w-4" />
-                  <span className="text-[11px] tracking-[0.16em] uppercase font-semibold">伴读播客</span>
-                </div>
-                <h3 className="font-display text-lg font-semibold" style={{ color: 'var(--ps-ink)' }}>
-                  {podcastModalTitle}
-                </h3>
-                <p className="mt-2.5 text-sm leading-7" style={{ color: 'var(--ps-ink-secondary)' }}>
-                  {isClientPodcast && podcastModalCanGenerate && podcastModalTitle !== '生成请求失败' ? podcastDescription : podcastModalMessage}
-                </p>
-                <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
-                  <button
-                    onClick={dismissPodcastModal}
-                    className="ps-btn-secondary min-h-11 sm:min-h-9 px-4 text-sm"
-                  >
-                    {checkingPodcast || podcastModalCanGenerate ? '取消' : '我知道了'}
-                  </button>
-                  {podcastModalCanGenerate && currentReadingDocument?.id && !isClientPodcast && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        dismissPodcastModal();
-                        setPodcastStudioOpen(true);
-                      }}
-                      className="ps-btn-secondary min-h-11 sm:min-h-9 px-4 text-sm"
-                    >
-                      自定义编排
-                    </button>
-                  )}
-                  {podcastModalCanGenerate && (
-                    <button
-                      onClick={() => void handleConfirmGeneratePodcast()}
-                      disabled={isPodcastLoading}
-                      className="ps-btn-primary min-h-11 sm:min-h-9 px-4 text-sm"
-                    >
-                      {isPodcastLoading ? '生成中…' : '立即生成'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+      <ReaderOverlays
+        isDarkMode={isDarkMode}
+        currentReadingDocumentId={currentReadingDocumentId}
+        documents={documents}
+        pendingSelection={pendingSelection}
+        isRecallOpen={isRecallOpen}
+        setRecallOpen={setRecallOpen}
+        isNoteInputOpen={isNoteInputOpen}
+        setIsNoteInputOpen={setIsNoteInputOpen}
+        noteDraft={noteDraft}
+        setNoteDraft={setNoteDraft}
+        nearby={nearby}
+        readingTextByParagraphId={readingTextByParagraphId}
+        resolveParagraphIndex={resolveParagraphIndex}
+        saveConnection={saveConnection}
+        saveIdea={saveIdea}
+        refreshAnnotations={refreshAnnotations}
+        clearPendingSelection={clearPendingSelection}
+        handleSaveHighlight={handleSaveHighlight}
+        handleSaveNote={handleSaveNote}
+        sourceJumpNotice={sourceJumpNotice}
+        showSourceJumpNotice={showSourceJumpNotice}
+        isInsightOpen={isInsightOpen}
+        currentInsight={currentInsight}
+        closeInsight={closeInsight}
+        insightAnchor={insightAnchor}
+        handleOpenRagSourceDoc={handleOpenRagSourceDoc}
+        effectiveReadingMode={effectiveReadingMode}
+        inspectorOpen={inspectorOpen}
+        effectiveLayoutMode={effectiveLayoutMode}
+        ragHits={ragHits}
+        dismissedSkyKeys={dismissedSkyKeys}
+        setDismissedSkyKeys={setDismissedSkyKeys}
+        readerTitleByDocId={readerTitleByDocId}
+        currentAudioKind={currentAudioKind}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        togglePlay={togglePlay}
+        podcastModalOpen={podcastModalOpen}
+        dismissPodcastModal={dismissPodcastModal}
+        podcastModalTitle={podcastModalTitle}
+        podcastModalMessage={podcastModalMessage}
+        podcastModalCanGenerate={podcastModalCanGenerate}
+        isClientPodcast={isClientPodcast}
+        podcastDescription={podcastDescription}
+        checkingPodcast={checkingPodcast}
+        isPodcastLoading={isPodcastLoading}
+        onOpenPodcastStudio={() => setPodcastStudioOpen(true)}
+        handleConfirmGeneratePodcast={handleConfirmGeneratePodcast}
+      />
       {podcastStudioOpen && currentReadingDocument?.id && (
         <Suspense fallback={null}>
           <PodcastStudioDrawer
