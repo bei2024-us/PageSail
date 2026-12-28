@@ -27,6 +27,7 @@ import { useAppStore } from './store/useAppStore';
 import { fetchHealth } from './api/system';
 import { hydrateCachedDocumentsFromIndexedDb } from './offline/documentRepository';
 import { hydrateLocalVectorStoreFromIndexedDb } from './offline/vectorStore';
+import { hydrateUploadQueue, subscribeUploadQueueChange } from './offline/uploadQueue';
 import {
   applyNavigationTransition,
   getBackTarget,
@@ -224,6 +225,18 @@ export default function App() {
 
   useEffect(() => {
     void hydrateActiveFontPackOnStartup();
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeUploadQueueChange(() => {
+      useAppStore.getState().refreshPendingUploadCount();
+    });
+    void hydrateUploadQueue()
+      .then(() => {
+        useAppStore.getState().refreshPendingUploadCount();
+      })
+      .catch(() => undefined);
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
