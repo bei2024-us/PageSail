@@ -395,6 +395,10 @@ def _podcast_idempotency_fingerprint(doc_id: str, payload: DocumentPodcastGenera
                 "host_b": payload.host_b,
                 "tts_voice": payload.tts_voice,
                 "speech_rate": payload.speech_rate,
+                "mode": payload.mode,
+                "focus_topic": " ".join((payload.focus_topic or "").split()).lower(),
+                "target_length": payload.target_length,
+                "density": payload.density,
             },
         },
         ensure_ascii=False,
@@ -403,6 +407,36 @@ def _podcast_idempotency_fingerprint(doc_id: str, payload: DocumentPodcastGenera
         default=str,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _podcast_options_fingerprint(doc_id: str, payload: DocumentPodcastGenerateRequest) -> str:
+    from app.services.podcast_planner_service import compute_options_fingerprint
+
+    return compute_options_fingerprint(
+        scope="single_doc",
+        source_doc_ids=[doc_id],
+        mode=payload.mode,
+        focus_topic=payload.focus_topic,
+        target_length=payload.target_length,
+        density=payload.density,
+        host_a=payload.host_a or "Cherry",
+        host_b=payload.host_b or "Ethan",
+        speech_rate=payload.speech_rate,
+    )
+
+
+def _has_non_default_podcast_options(payload: DocumentPodcastGenerateRequest) -> bool:
+    return (
+        payload.mode != "overview"
+        or bool((payload.focus_topic or "").strip())
+        or payload.target_length != "medium"
+        or payload.density != "balanced"
+    )
+
+
+def _is_missing_podcast_options_column(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "options_fingerprint" in message or "episode_id" in message
 
 
 def _is_missing_podcast_idempotency_metadata_column(exc: Exception) -> bool:
@@ -492,15 +526,29 @@ def generate_document_podcast(
             str(doc_id),
             background_tasks=background_tasks,
         )
-        latest_result = (
-            client.table("document_podcasts")
-            .select("id, status, audio_url")
-            .eq("doc_id", str(doc_id))
-            .eq("device_uuid", device_uuid)
-            .order("created_at", desc=True)
-            .limit(1)
-            .execute()
-        )
+        options_fp = _podcast_options_fingerprint(str(doc_id), payload)
+        try:
+            latest_result = (
+                client.table("document_podcasts")
+                .select("id, status, audio_url, options_fingerprint")
+                .eq("doc_id", str(doc_id))
+                .eq("device_uuid", device_uuid)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            if not _is_missing_podcast_options_column(exc):
+                raise
+            latest_result = (
+                client.table("document_podcasts")
+                .select("id, status, audio_url")
+                .eq("doc_id", str(doc_id))
+                .eq("device_uuid", device_uuid)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
         latest = (latest_result.data or [])
         if latest:
             latest_item = latest[0]
@@ -512,7 +560,18 @@ def generate_document_podcast(
                 )
                 if in_progress:
                     return deps.to_document_podcast_item(in_progress[0])
-            if not payload.force_regenerate and latest_item.get("status") == "ready" and latest_item.get("audio_url"):
+            stored_options_fp = latest_item.get("options_fingerprint")
+            options_match = (
+                stored_options_fp == options_fp
+                if stored_options_fp is not None
+                else not _has_non_default_podcast_options(payload)
+            )
+            if (
+                not payload.force_regenerate
+                and options_match
+                and latest_item.get("status") == "ready"
+                and latest_item.get("audio_url")
+            ):
                 ready_data = deps.fetch_document_podcast_details(
                     client=client,
                     filters=[("id", latest_item["id"]), ("device_uuid", device_uuid)],
@@ -521,11 +580,44 @@ def generate_document_podcast(
                 if ready_data:
                     return deps.to_document_podcast_item(ready_data[0])
 
-        theme, script_text, transcript = deps.build_single_doc_theme_script_and_transcript(
-            str(doc_id),
-            doc.get("title", "未命名文章"),
-            doc.get("raw_content", ""),
-        )
+        if _has_non_default_podcast_options(payload):
+            from app.services.podcast_planner_service import plan_podcast_episode
+
+            plan = plan_podcast_episode(
+                docs=[{"id": str(doc_id), "title": doc.get("title", "未命名文章"), "raw_content": doc.get("raw_content", "")}],
+                scope="single_doc",
+                mode=payload.mode,
+                focus_topic=payload.focus_topic,
+                target_length=payload.target_length,
+                density=payload.density,
+                host_a=payload.host_a or deps.settings.qwen_tts_voice_a,
+                host_b=payload.host_b or deps.settings.qwen_tts_voice_b,
+                speech_rate=payload.speech_rate,
+                use_llm=False,
+            )
+            theme = plan.theme
+            transcript = []
+            for idx, seg in enumerate(plan.segments):
+                refs = [ref.model_dump() for ref in seg.evidence_refs]
+                primary = refs[0] if refs else {}
+                transcript.append(
+                    {
+                        "id": f"chunk-{idx + 1}",
+                        "speaker": seg.speaker,
+                        "text": seg.text,
+                        "source_doc_id": str(primary.get("doc_id") or doc_id),
+                        "source_paragraph_id": primary.get("paragraph_id"),
+                        "source_paragraph_index": int(primary["paragraph_index"]) if isinstance(primary.get("paragraph_index"), int) else 0,
+                        "evidence_refs": refs,
+                    }
+                )
+            script_text = "\n".join(f"{chunk['speaker']}：{chunk['text']}" for chunk in transcript)
+        else:
+            theme, script_text, transcript = deps.build_single_doc_theme_script_and_transcript(
+                str(doc_id),
+                doc.get("title", "未命名文章"),
+                doc.get("raw_content", ""),
+            )
         deps.logger.info("Document podcast anchors generated: %s turns", len(transcript))
         insert_payload = {
             "doc_id": str(doc_id),
@@ -539,6 +631,7 @@ def generate_document_podcast(
             "progress_sec": 0,
             "duration_sec": 0,
             "transcript": transcript,
+            "options_fingerprint": options_fp,
             **(
                 {
                     "idempotency_key": key,
@@ -552,7 +645,11 @@ def generate_document_podcast(
         try:
             create_result = client.table("document_podcasts").insert(insert_payload).execute()
         except Exception as exc:
-            if not deps.has_missing_transcript_column(exc) and not _is_missing_podcast_idempotency_metadata_column(exc):
+            if (
+                not deps.has_missing_transcript_column(exc)
+                and not _is_missing_podcast_idempotency_metadata_column(exc)
+                and not _is_missing_podcast_options_column(exc)
+            ):
                 raise
             if deps.has_missing_transcript_column(exc):
                 deps.logger.warning(
@@ -563,6 +660,8 @@ def generate_document_podcast(
             if _is_missing_podcast_idempotency_metadata_column(exc):
                 insert_payload.pop("idempotency_operation", None)
                 insert_payload.pop("idempotency_fingerprint", None)
+            if _is_missing_podcast_options_column(exc):
+                insert_payload.pop("options_fingerprint", None)
             create_result = client.table("document_podcasts").insert(insert_payload).execute()
         data = create_result.data or []
         if not data:

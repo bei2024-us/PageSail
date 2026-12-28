@@ -15,6 +15,7 @@ from app.api.v1.insight_tree import router as insight_tree_router
 from app.api.v1.llm import router as llm_router
 from app.api.v1.memories import router as memories_router
 from app.api.v1.mind_sync import router as mind_sync_router
+from app.api.v1.podcasts import router as podcasts_router
 from app.api.v1.rag import router as rag_router
 from app.api.v1.reader_qa import router as reader_qa_router
 from app.core.byok import build_byok_quota_store_from_settings
@@ -56,6 +57,7 @@ _DEVICE_SCOPED_PATHS = (
     "/api/v1/handwritten-cards",
     "/api/v1/memories",
     "/api/v1/mind-sync",
+    "/api/v1/podcasts",
     "/api/v1/rag",
     "/api/v1/insight-tree",
 )
@@ -137,6 +139,7 @@ app.include_router(translations_router)
 app.include_router(handwritten_cards_router)
 app.include_router(memories_router)
 app.include_router(mind_sync_router)
+app.include_router(podcasts_router)
 app.include_router(rag_router)
 app.include_router(reader_qa_router)
 app.include_router(llm_router)

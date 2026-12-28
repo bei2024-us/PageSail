@@ -490,6 +490,8 @@ def _build_theme_and_script(docs: list[dict], force_regenerate: bool) -> tuple[s
 
 
 def _to_trigger_response(item: dict) -> MindSyncTriggerResponse:
+    from app.schemas.podcast_orchestration import PODCAST_CAPABILITIES
+
     source_doc_ids_raw = item.get("source_doc_ids") or []
     source_doc_ids = [str(doc_id) for doc_id in source_doc_ids_raw]
     return MindSyncTriggerResponse(
@@ -503,11 +505,15 @@ def _to_trigger_response(item: dict) -> MindSyncTriggerResponse:
         error_message=item.get("error_message"),
         transcript=item.get("transcript") or [],
         source_doc_ids=source_doc_ids,
+        episode_id=item.get("episode_id"),
+        capabilities=list(PODCAST_CAPABILITIES),
         created_at=item["created_at"],
     )
 
 
 def _to_latest_response(item: dict) -> MindSyncLatestResponse:
+    from app.schemas.podcast_orchestration import PODCAST_CAPABILITIES
+
     source_doc_ids_raw = item.get("source_doc_ids") or []
     source_doc_ids = [str(doc_id) for doc_id in source_doc_ids_raw]
     return MindSyncLatestResponse(
@@ -523,6 +529,8 @@ def _to_latest_response(item: dict) -> MindSyncLatestResponse:
         source_doc_ids=source_doc_ids,
         progress_sec=item.get("progress_sec", 0),
         duration_sec=item.get("duration_sec", 0),
+        episode_id=item.get("episode_id"),
+        capabilities=list(PODCAST_CAPABILITIES),
         created_at=item["created_at"],
     )
 
@@ -738,9 +746,37 @@ def _create_mind_sync_archive(
     speech_rate: str | None,
     trigger_source: str,
     hosts: list[str] | None = None,
+    mode: str = "overview",
+    focus_topic: str = "",
+    target_length: str = "medium",
+    density: str = "balanced",
 ) -> MindSyncTriggerResponse:
     source_doc_ids = [str(item["id"]) for item in docs]
-    theme, script_text = _build_theme_and_script(docs, force_regenerate)
+    has_custom_options = (
+        mode != "overview"
+        or bool((focus_topic or "").strip())
+        or target_length != "medium"
+        or density != "balanced"
+    )
+    if has_custom_options and docs:
+        from app.services.podcast_planner_service import plan_podcast_episode
+
+        plan = plan_podcast_episode(
+            docs=docs,
+            scope="mind_sync",
+            mode=mode,  # type: ignore[arg-type]
+            focus_topic=focus_topic,
+            target_length=target_length,  # type: ignore[arg-type]
+            density=density,  # type: ignore[arg-type]
+            host_a=(hosts[0] if hosts else settings.qwen_tts_voice_a),
+            host_b=(hosts[1] if hosts and len(hosts) > 1 else settings.qwen_tts_voice_b),
+            speech_rate=(speech_rate or "normal"),  # type: ignore[arg-type]
+            use_llm=False,
+        )
+        theme = plan.theme
+        script_text = "\n".join(f"{seg.speaker}：{seg.text}" for seg in plan.segments)
+    else:
+        theme, script_text = _build_theme_and_script(docs, force_regenerate)
 
     result = (
         client.table("mind_sync_archives")
@@ -835,6 +871,10 @@ def _trigger_mind_sync_sync(
             speech_rate=payload.speech_rate,
             trigger_source="manual",
             hosts=[payload.host_a or settings.qwen_tts_voice_a, payload.host_b or settings.qwen_tts_voice_b] if payload.host_a or payload.host_b else None,
+            mode=payload.mode,
+            focus_topic=payload.focus_topic,
+            target_length=payload.target_length,
+            density=payload.density,
         )
     except HTTPException:
         raise
