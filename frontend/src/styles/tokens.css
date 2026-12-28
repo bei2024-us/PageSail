@@ -1,5 +1,5 @@
 /* PageSail UI Prototype — Multi-Aesthetic Design Token System
- * 3 Aesthetics × 2 Modes (Light / Dark)
+ * 8 Aesthetics × 2 Modes (Light / Dark)
  * Default: Editorial Paper & Ink (温润纸感编辑风)
  * Compatible with Android WebView 120+ (Baseline CSS Custom Properties & color-mix fallback-safe hex values).
  */
@@ -237,4 +237,407 @@ html[data-aesthetic='maritime'][data-theme='dark'] {
   --ps-selection-ink: #F7F3EA;
   --ps-wormhole-bg: rgba(125, 167, 217, 0.14);
   --ps-wormhole-ring: rgba(224, 108, 94, 0.45);
+}
+
+/* Preset D: Botanical Herbarium (繁花植物志) */
+html[data-aesthetic='floral'][data-theme='light'] {
+  --ps-bg: #FCF8F6;
+  --ps-bg-subtle: #F4ECE8;
+  --ps-surface: #FFFFFF;
+  --ps-surface-raised: #FFFCFB;
+  --ps-surface-tint: #F5EEEA;
+  --ps-ink: #231C1E;
+  --ps-ink-secondary: #53464A;
+  --ps-ink-muted: #706267;
+  --ps-border: rgba(35, 28, 30, 0.10);
+  --ps-border-strong: rgba(35, 28, 30, 0.19);
+  --ps-accent: #9D3B55;
+  --ps-accent-hover: #7F2D43;
+  --ps-accent-soft: #F9EBEF;
+  --ps-accent-ink: #FFFFFF;
+  --ps-warm: #4A7459;
+  --ps-warm-soft: #EAF3ED;
+  --ps-warm-ink: #2F503B;
+  --ps-success: #3B7055;
+  --ps-success-soft: #EAF4EE;
+  --ps-warn: #A3681B;
+  --ps-warn-soft: #FBF2E1;
+  --ps-danger: #B03642;
+  --ps-danger-soft: #FCECEE;
+  --ps-shadow-sm: 0 1px 2px rgba(35, 28, 30, 0.05), 0 4px 12px rgba(35, 28, 30, 0.04);
+  --ps-shadow-md: 0 6px 20px rgba(35, 28, 30, 0.08), 0 1px 3px rgba(35, 28, 30, 0.05);
+  --ps-shadow-lg: 0 16px 40px rgba(35, 28, 30, 0.12), 0 4px 12px rgba(35, 28, 30, 0.06);
+  --ps-radius-card: 16px;
+  --ps-radius-panel: 14px;
+  --ps-radius-control: 10px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(252, 248, 246, 0.96) 0%, rgba(252, 248, 246, 0.90) 42%, rgba(252, 248, 246, 0.30) 74%, rgba(252, 248, 246, 0.06) 100%);
+  --ps-selection-bg: #F5DFE5;
+  --ps-selection-ink: #5F1E30;
+  --ps-wormhole-bg: rgba(157, 59, 85, 0.10);
+  --ps-wormhole-ring: rgba(74, 116, 89, 0.34);
+  --ps-scrollbar-thumb: rgba(35, 28, 30, 0.22);
+}
+
+html[data-aesthetic='floral'][data-theme='dark'] {
+  --ps-bg: #171316;
+  --ps-bg-subtle: #1D181C;
+  --ps-surface: #211B1F;
+  --ps-surface-raised: #292227;
+  --ps-surface-tint: #2F272D;
+  --ps-ink: #F2EAEB;
+  --ps-ink-secondary: #C3B5B8;
+  --ps-ink-muted: #9B8B8F;
+  --ps-border: rgba(242, 234, 235, 0.11);
+  --ps-border-strong: rgba(242, 234, 235, 0.21);
+  --ps-accent: #E58A9F;
+  --ps-accent-hover: #EEA3B4;
+  --ps-accent-soft: rgba(229, 138, 159, 0.16);
+  --ps-accent-ink: #240D13;
+  --ps-warm: #85B89A;
+  --ps-warm-soft: rgba(133, 184, 154, 0.16);
+  --ps-warm-ink: #B7DAC5;
+  --ps-success: #7AC29C;
+  --ps-success-soft: rgba(122, 194, 156, 0.15);
+  --ps-warn: #E2B564;
+  --ps-warn-soft: rgba(226, 181, 100, 0.15);
+  --ps-danger: #EA7D89;
+  --ps-danger-soft: rgba(234, 125, 137, 0.16);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34), 0 4px 12px rgba(0, 0, 0, 0.24);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.26);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.54), 0 4px 14px rgba(0, 0, 0, 0.32);
+  --ps-radius-card: 16px;
+  --ps-radius-panel: 14px;
+  --ps-radius-control: 10px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(29, 24, 28, 0.96) 0%, rgba(29, 24, 28, 0.90) 44%, rgba(29, 24, 28, 0.44) 76%, rgba(29, 24, 28, 0.22) 100%);
+  --ps-selection-bg: rgba(229, 138, 159, 0.28);
+  --ps-selection-ink: #FDF4F6;
+  --ps-wormhole-bg: rgba(229, 138, 159, 0.15);
+  --ps-wormhole-ring: rgba(133, 184, 154, 0.45);
+  --ps-scrollbar-thumb: rgba(242, 234, 235, 0.22);
+}
+
+/* Preset E: Song Celadon (宋瓷青绿山水) */
+html[data-aesthetic='celadon'][data-theme='light'] {
+  --ps-bg: #F3F6F3;
+  --ps-bg-subtle: #E9EFEA;
+  --ps-surface: #FAFCFA;
+  --ps-surface-raised: #FFFFFF;
+  --ps-surface-tint: #EBF1EC;
+  --ps-ink: #1B2421;
+  --ps-ink-secondary: #44534D;
+  --ps-ink-muted: #61716B;
+  --ps-border: rgba(27, 36, 33, 0.11);
+  --ps-border-strong: rgba(27, 36, 33, 0.20);
+  --ps-accent: #2B6156;
+  --ps-accent-hover: #214D44;
+  --ps-accent-soft: #E4F0EC;
+  --ps-accent-ink: #FAFCFA;
+  --ps-warm: #A67C37;
+  --ps-warm-soft: #F7F0E2;
+  --ps-warm-ink: #74541F;
+  --ps-success: #2B6B56;
+  --ps-success-soft: #E5F2EC;
+  --ps-warn: #9C7125;
+  --ps-warn-soft: #F6EEDB;
+  --ps-danger: #AF3D3D;
+  --ps-danger-soft: #F9ECEC;
+  --ps-shadow-sm: 0 1px 2px rgba(27, 36, 33, 0.05), 0 4px 12px rgba(27, 36, 33, 0.04);
+  --ps-shadow-md: 0 6px 20px rgba(27, 36, 33, 0.08), 0 1px 3px rgba(27, 36, 33, 0.05);
+  --ps-shadow-lg: 0 16px 40px rgba(27, 36, 33, 0.13), 0 4px 12px rgba(27, 36, 33, 0.06);
+  --ps-radius-card: 14px;
+  --ps-radius-panel: 12px;
+  --ps-radius-control: 9px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(243, 246, 243, 0.96) 0%, rgba(243, 246, 243, 0.90) 42%, rgba(243, 246, 243, 0.30) 74%, rgba(243, 246, 243, 0.06) 100%);
+  --ps-selection-bg: #D9EBE5;
+  --ps-selection-ink: #183C35;
+  --ps-wormhole-bg: rgba(43, 97, 86, 0.10);
+  --ps-wormhole-ring: rgba(166, 124, 55, 0.35);
+  --ps-scrollbar-thumb: rgba(27, 36, 33, 0.22);
+}
+
+html[data-aesthetic='celadon'][data-theme='dark'] {
+  --ps-bg: #101715;
+  --ps-bg-subtle: #141D1A;
+  --ps-surface: #18221F;
+  --ps-surface-raised: #1F2C28;
+  --ps-surface-tint: #24332E;
+  --ps-ink: #E7EFEA;
+  --ps-ink-secondary: #B1C0B8;
+  --ps-ink-muted: #889A91;
+  --ps-border: rgba(231, 239, 234, 0.11);
+  --ps-border-strong: rgba(231, 239, 234, 0.21);
+  --ps-accent: #7CC4B2;
+  --ps-accent-hover: #96D2C3;
+  --ps-accent-soft: rgba(124, 196, 178, 0.16);
+  --ps-accent-ink: #0D1E1A;
+  --ps-warm: #D8B06A;
+  --ps-warm-soft: rgba(216, 176, 106, 0.16);
+  --ps-warm-ink: #ECD09A;
+  --ps-success: #76C7A8;
+  --ps-success-soft: rgba(118, 199, 168, 0.15);
+  --ps-warn: #DFB86B;
+  --ps-warn-soft: rgba(223, 184, 107, 0.15);
+  --ps-danger: #E27E7E;
+  --ps-danger-soft: rgba(226, 126, 126, 0.16);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.54);
+  --ps-radius-card: 14px;
+  --ps-radius-panel: 12px;
+  --ps-radius-control: 9px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(20, 29, 26, 0.96) 0%, rgba(20, 29, 26, 0.90) 44%, rgba(20, 29, 26, 0.44) 76%, rgba(20, 29, 26, 0.22) 100%);
+  --ps-selection-bg: rgba(124, 196, 178, 0.28);
+  --ps-selection-ink: #F2FAF7;
+  --ps-wormhole-bg: rgba(124, 196, 178, 0.15);
+  --ps-wormhole-ring: rgba(216, 176, 106, 0.45);
+  --ps-scrollbar-thumb: rgba(231, 239, 234, 0.22);
+}
+
+/* Preset F: Kyoto Tea & Cedar (京都枯山茶室) */
+html[data-aesthetic='matcha'][data-theme='light'] {
+  --ps-bg: #F5F3EC;
+  --ps-bg-subtle: #ECE9DF;
+  --ps-surface: #FCFBF7;
+  --ps-surface-raised: #FFFFFF;
+  --ps-surface-tint: #EEEBE2;
+  --ps-ink: #22201B;
+  --ps-ink-secondary: #4E4A40;
+  --ps-ink-muted: #6C675B;
+  --ps-border: rgba(34, 32, 27, 0.11);
+  --ps-border-strong: rgba(34, 32, 27, 0.21);
+  --ps-accent: #3F5E38;
+  --ps-accent-hover: #30492B;
+  --ps-accent-soft: #E8F0E5;
+  --ps-accent-ink: #FCFBF7;
+  --ps-warm: #9C5C31;
+  --ps-warm-soft: #F6ECE3;
+  --ps-warm-ink: #72401E;
+  --ps-success: #3F6B43;
+  --ps-success-soft: #E8F1E8;
+  --ps-warn: #A36B1E;
+  --ps-warn-soft: #F8EFE0;
+  --ps-danger: #AB3E3A;
+  --ps-danger-soft: #F9ECEB;
+  --ps-shadow-sm: 0 1px 2px rgba(34, 32, 27, 0.05), 0 4px 12px rgba(34, 32, 27, 0.04);
+  --ps-shadow-md: 0 6px 20px rgba(34, 32, 27, 0.08), 0 1px 3px rgba(34, 32, 27, 0.05);
+  --ps-shadow-lg: 0 16px 40px rgba(34, 32, 27, 0.13), 0 4px 12px rgba(34, 32, 27, 0.06);
+  --ps-radius-card: 12px;
+  --ps-radius-panel: 10px;
+  --ps-radius-control: 8px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(245, 243, 236, 0.96) 0%, rgba(245, 243, 236, 0.90) 42%, rgba(245, 243, 236, 0.30) 74%, rgba(245, 243, 236, 0.06) 100%);
+  --ps-selection-bg: #DDE9D8;
+  --ps-selection-ink: #263B21;
+  --ps-wormhole-bg: rgba(63, 94, 56, 0.10);
+  --ps-wormhole-ring: rgba(156, 92, 49, 0.35);
+  --ps-scrollbar-thumb: rgba(34, 32, 27, 0.22);
+}
+
+html[data-aesthetic='matcha'][data-theme='dark'] {
+  --ps-bg: #141511;
+  --ps-bg-subtle: #181A15;
+  --ps-surface: #1C1E18;
+  --ps-surface-raised: #24271F;
+  --ps-surface-tint: #2A2E25;
+  --ps-ink: #ECE9DF;
+  --ps-ink-secondary: #BAB6A8;
+  --ps-ink-muted: #928E80;
+  --ps-border: rgba(236, 233, 223, 0.11);
+  --ps-border-strong: rgba(236, 233, 223, 0.21);
+  --ps-accent: #94BC84;
+  --ps-accent-hover: #AACB9D;
+  --ps-accent-soft: rgba(148, 188, 132, 0.16);
+  --ps-accent-ink: #111D0E;
+  --ps-warm: #D69162;
+  --ps-warm-soft: rgba(214, 145, 98, 0.16);
+  --ps-warm-ink: #EBB895;
+  --ps-success: #8BBF89;
+  --ps-success-soft: rgba(139, 191, 137, 0.15);
+  --ps-warn: #DFB45F;
+  --ps-warn-soft: rgba(223, 180, 95, 0.15);
+  --ps-danger: #DF7E7A;
+  --ps-danger-soft: rgba(223, 126, 122, 0.16);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.54);
+  --ps-radius-card: 12px;
+  --ps-radius-panel: 10px;
+  --ps-radius-control: 8px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(24, 26, 21, 0.96) 0%, rgba(24, 26, 21, 0.90) 44%, rgba(24, 26, 21, 0.44) 76%, rgba(24, 26, 21, 0.22) 100%);
+  --ps-selection-bg: rgba(148, 188, 132, 0.28);
+  --ps-selection-ink: #F5F9F2;
+  --ps-wormhole-bg: rgba(148, 188, 132, 0.15);
+  --ps-wormhole-ring: rgba(214, 145, 98, 0.45);
+  --ps-scrollbar-thumb: rgba(236, 233, 223, 0.22);
+}
+
+/* Preset G: Bauhaus Printmaker (包豪斯几何印画) */
+html[data-aesthetic='bauhaus'][data-theme='light'] {
+  --ps-bg: #F6F4EE;
+  --ps-bg-subtle: #ECE9E0;
+  --ps-surface: #FFFDF9;
+  --ps-surface-raised: #FFFFFF;
+  --ps-surface-tint: #EFECE3;
+  --ps-ink: #181818;
+  --ps-ink-secondary: #454542;
+  --ps-ink-muted: #666560;
+  --ps-border: rgba(24, 24, 24, 0.14);
+  --ps-border-strong: rgba(24, 24, 24, 0.28);
+  --ps-accent: #C43728;
+  --ps-accent-hover: #A22B1E;
+  --ps-accent-soft: #FBE9E7;
+  --ps-accent-ink: #FFFFFF;
+  --ps-warm: #C88A1E;
+  --ps-warm-soft: #FBF2DE;
+  --ps-warm-ink: #84590E;
+  --ps-success: #1F6B54;
+  --ps-success-soft: #E6F3EE;
+  --ps-warn: #B37412;
+  --ps-warn-soft: #FBF1DB;
+  --ps-danger: #C43728;
+  --ps-danger-soft: #FBE9E7;
+  --ps-shadow-sm: 0 1px 2px rgba(24, 24, 24, 0.06);
+  --ps-shadow-md: 0 6px 18px rgba(24, 24, 24, 0.09);
+  --ps-shadow-lg: 0 16px 40px rgba(24, 24, 24, 0.13);
+  --ps-radius-card: 8px;
+  --ps-radius-panel: 6px;
+  --ps-radius-control: 6px;
+  --ps-font-display: "Inter", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(246, 244, 238, 0.96) 0%, rgba(246, 244, 238, 0.90) 42%, rgba(246, 244, 238, 0.28) 74%, rgba(246, 244, 238, 0.05) 100%);
+  --ps-selection-bg: #F9D9D5;
+  --ps-selection-ink: #7C1D13;
+  --ps-wormhole-bg: rgba(196, 55, 40, 0.09);
+  --ps-wormhole-ring: rgba(200, 138, 30, 0.38);
+  --ps-scrollbar-thumb: rgba(24, 24, 24, 0.24);
+}
+
+html[data-aesthetic='bauhaus'][data-theme='dark'] {
+  --ps-bg: #131312;
+  --ps-bg-subtle: #181816;
+  --ps-surface: #1B1B19;
+  --ps-surface-raised: #232320;
+  --ps-surface-tint: #292926;
+  --ps-ink: #F2EFE7;
+  --ps-ink-secondary: #BDB9AE;
+  --ps-ink-muted: #928E84;
+  --ps-border: rgba(242, 239, 231, 0.13);
+  --ps-border-strong: rgba(242, 239, 231, 0.25);
+  --ps-accent: #EC6A5B;
+  --ps-accent-hover: #F28578;
+  --ps-accent-soft: rgba(236, 106, 91, 0.17);
+  --ps-accent-ink: #240B08;
+  --ps-warm: #E9B44C;
+  --ps-warm-soft: rgba(233, 180, 76, 0.16);
+  --ps-warm-ink: #F4D28A;
+  --ps-success: #5CC4A0;
+  --ps-success-soft: rgba(92, 196, 160, 0.15);
+  --ps-warn: #E9B44C;
+  --ps-warn-soft: rgba(233, 180, 76, 0.16);
+  --ps-danger: #EC6A5B;
+  --ps-danger-soft: rgba(236, 106, 91, 0.17);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.56);
+  --ps-radius-card: 8px;
+  --ps-radius-panel: 6px;
+  --ps-radius-control: 6px;
+  --ps-font-display: "Inter", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(24, 24, 22, 0.96) 0%, rgba(24, 24, 22, 0.90) 44%, rgba(24, 24, 22, 0.44) 76%, rgba(24, 24, 22, 0.22) 100%);
+  --ps-selection-bg: rgba(236, 106, 91, 0.30);
+  --ps-selection-ink: #FFF7F5;
+  --ps-wormhole-bg: rgba(236, 106, 91, 0.15);
+  --ps-wormhole-ring: rgba(233, 180, 76, 0.46);
+  --ps-scrollbar-thumb: rgba(242, 239, 231, 0.24);
+}
+
+/* Preset H: Brass Observatory (观星台黄铜星图) */
+html[data-aesthetic='observatory'][data-theme='light'] {
+  --ps-bg: #F3F4F8;
+  --ps-bg-subtle: #E9ECF3;
+  --ps-surface: #FCFDFF;
+  --ps-surface-raised: #FFFFFF;
+  --ps-surface-tint: #ECEFF6;
+  --ps-ink: #181F2E;
+  --ps-ink-secondary: #434E66;
+  --ps-ink-muted: #626E87;
+  --ps-border: rgba(24, 31, 46, 0.11);
+  --ps-border-strong: rgba(24, 31, 46, 0.22);
+  --ps-accent: #2A3E6E;
+  --ps-accent-hover: #1F2F54;
+  --ps-accent-soft: #E7ECF7;
+  --ps-accent-ink: #FFFFFF;
+  --ps-warm: #9E7328;
+  --ps-warm-soft: #F7EFE0;
+  --ps-warm-ink: #6E4E16;
+  --ps-success: #2B6B5F;
+  --ps-success-soft: #E6F2F0;
+  --ps-warn: #9E7328;
+  --ps-warn-soft: #F7EFE0;
+  --ps-danger: #B13B49;
+  --ps-danger-soft: #FBECEE;
+  --ps-shadow-sm: 0 1px 2px rgba(24, 31, 46, 0.05), 0 4px 12px rgba(24, 31, 46, 0.04);
+  --ps-shadow-md: 0 6px 20px rgba(24, 31, 46, 0.08), 0 1px 3px rgba(24, 31, 46, 0.05);
+  --ps-shadow-lg: 0 16px 40px rgba(24, 31, 46, 0.13), 0 4px 12px rgba(24, 31, 46, 0.06);
+  --ps-radius-card: 14px;
+  --ps-radius-panel: 12px;
+  --ps-radius-control: 9px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(243, 244, 248, 0.96) 0%, rgba(243, 244, 248, 0.90) 42%, rgba(243, 244, 248, 0.30) 74%, rgba(243, 244, 248, 0.06) 100%);
+  --ps-selection-bg: #DAE3F7;
+  --ps-selection-ink: #18274B;
+  --ps-wormhole-bg: rgba(42, 62, 110, 0.10);
+  --ps-wormhole-ring: rgba(158, 115, 40, 0.36);
+  --ps-scrollbar-thumb: rgba(24, 31, 46, 0.22);
+}
+
+html[data-aesthetic='observatory'][data-theme='dark'] {
+  --ps-bg: #0D111B;
+  --ps-bg-subtle: #111624;
+  --ps-surface: #151B2B;
+  --ps-surface-raised: #1C2438;
+  --ps-surface-tint: #222B42;
+  --ps-ink: #EAEEF7;
+  --ps-ink-secondary: #B4BED4;
+  --ps-ink-muted: #8A96B2;
+  --ps-border: rgba(234, 238, 247, 0.11);
+  --ps-border-strong: rgba(234, 238, 247, 0.22);
+  --ps-accent: #89A8E8;
+  --ps-accent-hover: #A1BAEE;
+  --ps-accent-soft: rgba(137, 168, 232, 0.17);
+  --ps-accent-ink: #0C1529;
+  --ps-warm: #DFB462;
+  --ps-warm-soft: rgba(223, 180, 98, 0.16);
+  --ps-warm-ink: #F0D399;
+  --ps-success: #6FC2B1;
+  --ps-success-soft: rgba(111, 194, 177, 0.15);
+  --ps-warn: #DFB462;
+  --ps-warn-soft: rgba(223, 180, 98, 0.16);
+  --ps-danger: #E47E8B;
+  --ps-danger-soft: rgba(228, 126, 139, 0.16);
+  --ps-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --ps-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.46);
+  --ps-shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.58);
+  --ps-radius-card: 14px;
+  --ps-radius-panel: 12px;
+  --ps-radius-control: 9px;
+  --ps-font-latin: "Times New Roman", "Tinos", Georgia;
+  --ps-font-display: var(--ps-font-latin-override, var(--ps-font-latin)), "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --ps-hero-scrim: linear-gradient(90deg, rgba(17, 22, 36, 0.96) 0%, rgba(17, 22, 36, 0.90) 44%, rgba(17, 22, 36, 0.44) 76%, rgba(17, 22, 36, 0.22) 100%);
+  --ps-selection-bg: rgba(137, 168, 232, 0.30);
+  --ps-selection-ink: #F5F8FF;
+  --ps-wormhole-bg: rgba(137, 168, 232, 0.15);
+  --ps-wormhole-ring: rgba(223, 180, 98, 0.46);
+  --ps-scrollbar-thumb: rgba(234, 238, 247, 0.22);
 }
