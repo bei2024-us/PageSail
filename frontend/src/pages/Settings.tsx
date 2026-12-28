@@ -2,7 +2,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, BookOpen, Play, Square, Headphones, MessageCircle, RotateCcw, Check, Moon, SlidersHorizontal, Sun } from 'lucide-react';
-import { AESTHETIC_PRESETS } from '../lib/aestheticPreferences';
+import { AESTHETIC_PRESETS, getArtworkPath } from '../lib/aestheticPreferences';
 import { cn } from '../lib/utils';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -140,33 +140,48 @@ export default function Settings({ onBack }: { onBack: () => void }) {
               </button>
             </div>
           </div>
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {AESTHETIC_PRESETS.map(({ id, name, enName, desc, swatches }) => {
               const active = aesthetic === id;
               return (
                 <button key={id} type="button" aria-pressed={active} onClick={() => setAesthetic(id)}
                   className={cn(
-                    'flex flex-col rounded-[var(--ps-radius-panel)] border p-4 text-left transition-colors',
+                    'flex flex-col rounded-[var(--ps-radius-panel)] border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)]',
                     active
                       ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)]'
                       : 'border-[var(--ps-border)] hover:border-[var(--ps-border-strong)] hover:bg-[var(--ps-surface-tint)]',
                   )}
                 >
-                  <span aria-hidden="true" className="mb-3 flex w-full items-center gap-1">
-                    {Object.entries(swatches).map(([key, color]) => (
-                      <span key={key} className="size-5 rounded border border-[var(--ps-border)]" style={{ backgroundColor: color }} />
-                    ))}
-                    {active && <Check size={18} className="ml-auto text-[color:var(--ps-accent)]" />}
+                  <span className="relative mb-3 block h-20 w-full overflow-hidden rounded-[var(--ps-radius-control)] border border-[var(--ps-border)]">
+                    <img
+                      src={getArtworkPath(id, 'heroBanner')}
+                      alt=""
+                      loading="lazy"
+                      className="ps-artwork-adaptive size-full object-cover object-right"
+                    />
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-2 top-2 grid size-6 place-items-center rounded-full bg-[var(--ps-accent)] text-[color:var(--ps-accent-ink)] shadow-sm"
+                      >
+                        <Check size={14} />
+                      </span>
+                    )}
                   </span>
-                  <span className="font-display font-semibold">{name}</span>
-                  <span className="mt-1 text-xs text-[color:var(--ps-ink-muted)]">{enName}</span>
-                  <span className="mt-2 text-xs leading-5 text-[color:var(--ps-ink-secondary)]">{desc}</span>
+                  <span aria-hidden="true" className="mb-2 flex items-center gap-1.5">
+                    {Object.entries(swatches).map(([key, color]) => (
+                      <span key={key} className="size-4 rounded-full border border-[var(--ps-border)]" style={{ backgroundColor: color }} />
+                    ))}
+                  </span>
+                  <span className="font-display text-sm font-semibold">{name}</span>
+                  <span className="mt-0.5 text-[11px] text-[color:var(--ps-ink-muted)]">{enName}</span>
+                  <span className="mt-1.5 text-xs leading-5 text-[color:var(--ps-ink-secondary)]">{desc}</span>
                 </button>
               );
             })}
           </div>
           <p className="mt-3 text-xs leading-5 text-[color:var(--ps-ink-muted)]">
-            未来可在此添加「繁花」等新主题，也可接入自定义 DIY 模板。
+            内置 8 套主题均支持浅色 / 深色双模式与独立场景插画，未来亦可接入自定义 DIY 模板。
           </p>
         </section>
 

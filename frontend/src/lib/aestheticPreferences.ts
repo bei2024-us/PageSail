@@ -1,4 +1,12 @@
-export type BuiltinAestheticId = 'editorial' | 'swiss' | 'maritime';
+export type BuiltinAestheticId =
+  | 'editorial'
+  | 'swiss'
+  | 'maritime'
+  | 'floral'
+  | 'celadon'
+  | 'matcha'
+  | 'bauhaus'
+  | 'observatory';
 export type AestheticId = BuiltinAestheticId | (string & {});
 
 export type ArtworkSlotId =
@@ -77,6 +85,71 @@ export const AESTHETIC_PRESETS: AestheticPresetDefinition[] = [
       warm: '#B84336',
     },
     artworks: buildArtworkSet('maritime'),
+  },
+  {
+    id: 'floral',
+    name: '繁花植物志',
+    enName: 'Botanical Herbarium',
+    desc: '花瓣宣白底色 · 莓红玫瑰主色 · 鼠尾草压花绿',
+    swatches: {
+      lightBg: '#FCF8F6',
+      darkBg: '#171316',
+      accent: '#9D3B55',
+      warm: '#4A7459',
+    },
+    artworks: buildArtworkSet('floral'),
+  },
+  {
+    id: 'celadon',
+    name: '宋瓷青绿山水',
+    enName: 'Song Celadon',
+    desc: '浅青宣纸底色 · 汝窑松烟青釉 · 泥金微光点缀',
+    swatches: {
+      lightBg: '#F3F6F3',
+      darkBg: '#101715',
+      accent: '#2B6156',
+      warm: '#A67C37',
+    },
+    artworks: buildArtworkSet('celadon'),
+  },
+  {
+    id: 'matcha',
+    name: '京都枯山茶室',
+    enName: 'Kyoto Tea & Cedar',
+    desc: '和纸燕麦暖底 · 石磨抹茶苔绿 · 焙茶杉木韵',
+    swatches: {
+      lightBg: '#F5F3EC',
+      darkBg: '#141511',
+      accent: '#3F5E38',
+      warm: '#9C5C31',
+    },
+    artworks: buildArtworkSet('matcha'),
+  },
+  {
+    id: 'bauhaus',
+    name: '包豪斯几何印画',
+    enName: 'Bauhaus Printmaker',
+    desc: '新闻纸暖灰底 · 朱红几何版画 · 芥末赭黄构成',
+    swatches: {
+      lightBg: '#F6F4EE',
+      darkBg: '#131312',
+      accent: '#C43728',
+      warm: '#C88A1E',
+    },
+    artworks: buildArtworkSet('bauhaus'),
+  },
+  {
+    id: 'observatory',
+    name: '观星台黄铜星图',
+    enName: 'Brass Observatory',
+    desc: '羊皮星图雪白 · 暮夜天文靛蓝 · 黄铜浑仪鎏金',
+    swatches: {
+      lightBg: '#F3F4F8',
+      darkBg: '#0D111B',
+      accent: '#2A3E6E',
+      warm: '#9E7328',
+    },
+    artworks: buildArtworkSet('observatory'),
   },
 ];
 
