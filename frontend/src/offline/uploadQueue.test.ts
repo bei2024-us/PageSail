@@ -2,16 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  __injectUploadQueueWriteFailureForTests,
   __resetUploadQueueForTests,
+  acquireUploadReplayLease,
   enqueuePendingFileUpload,
   enqueuePendingLinkImport,
   enqueuePendingTextDraft,
   enqueuePendingVoiceUpload,
+  getPendingUploadCount,
   markPendingFileUploadAsProcessing,
   readLatestReplaySummary,
   readPendingFileBlob,
   readPendingUploads,
+  releaseUploadReplayLease,
   removePendingUploadById,
+  renewUploadReplayLease,
   writeLatestReplaySummary,
 } from './uploadQueue';
 
@@ -37,32 +42,35 @@ test.beforeEach(() => {
   __resetUploadQueueForTests();
 });
 
-test('a corrupt persisted queue is preserved instead of overwritten by a new draft', () => {
-  const storage = (globalThis as { window: { localStorage: Storage } }).window.localStorage;
-  storage.setItem('readverse.offline.upload-queue.v1', '{broken-json');
-  assert.throws(() => enqueuePendingTextDraft({ title: 'new', raw_content: 'draft' }), /数据异常/);
-  assert.equal(storage.getItem('readverse.offline.upload-queue.v1'), '{broken-json');
-  storage.removeItem('readverse.offline.upload-queue.v1');
-});
-
 test.afterEach(async () => {
-  const tasks = readPendingUploads();
+  __injectUploadQueueWriteFailureForTests(null);
+  const tasks = await readPendingUploads();
   for (const task of tasks) {
     await removePendingUploadById(task.id);
   }
   __resetUploadQueueForTests();
 });
 
+test('a corrupt legacy queue is preserved instead of overwritten by a new draft', async () => {
+  const storage = (globalThis as { window: { localStorage: Storage } }).window.localStorage;
+  storage.setItem('readverse.offline.upload-queue.v1', '{broken-json');
+  await assert.rejects(() => enqueuePendingTextDraft({ title: 'new', raw_content: 'draft' }), /数据异常/);
+  assert.equal(storage.getItem('readverse.offline.upload-queue.v1'), '{broken-json');
+  storage.removeItem('readverse.offline.upload-queue.v1');
+});
+
 test('enqueuePendingFileUpload stores file metadata and blob for later replay', async () => {
   const file = new File(['hello offline'], 'paper.pdf', { type: 'application/pdf' });
 
   const task = await enqueuePendingFileUpload(file);
-  const queued = readPendingUploads();
+  const queued = await readPendingUploads();
   const restored = await readPendingFileBlob(task.id);
 
   assert.equal(task.kind, 'file');
   assert.equal(task.status, 'pending');
+  assert.equal(task.revision, 1);
   assert.equal(queued.length, 1);
+  assert.equal(getPendingUploadCount(), 1);
   assert.equal(queued[0]?.kind, 'file');
   if (queued[0]?.kind === 'file') {
     assert.equal(queued[0].payload.name, 'paper.pdf');
@@ -72,21 +80,27 @@ test('enqueuePendingFileUpload stores file metadata and blob for later replay', 
   assert.equal(await restored?.text(), 'hello offline');
 });
 
-test('markPendingFileUploadAsProcessing updates remote task info and clears local blob', async () => {
+test('markPendingFileUploadAsProcessing bumps revision, updates remote task info, and clears local blob', async () => {
   const file = new File(['queue me'], 'slides.pptx', {
     type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   });
 
   const task = await enqueuePendingFileUpload(file);
-  await markPendingFileUploadAsProcessing(task.id, {
-    remoteTaskId: 'remote-task-1',
-    remoteDocId: 'remote-doc-1',
-  });
+  const updated = await markPendingFileUploadAsProcessing(
+    task.id,
+    {
+      remoteTaskId: 'remote-task-1',
+      remoteDocId: 'remote-doc-1',
+    },
+    { expectedRevision: 1, expectedStatus: 'pending' },
+  );
+  assert.equal(updated, true);
 
-  const queued = readPendingUploads();
+  const queued = await readPendingUploads();
   const restored = await readPendingFileBlob(task.id);
 
   assert.equal(queued[0]?.status, 'processing');
+  assert.equal(queued[0]?.revision, 2);
   assert.equal(queued[0]?.kind, 'file');
   if (queued[0]?.kind === 'file') {
     assert.equal(queued[0].payload.remoteTaskId, 'remote-task-1');
@@ -96,10 +110,55 @@ test('markPendingFileUploadAsProcessing updates remote task info and clears loca
   assert.equal(restored, null);
 });
 
-test('enqueuePendingLinkImport reuses existing task for the same url', () => {
-  const first = enqueuePendingLinkImport({ url: 'www.baidu.com' });
-  const second = enqueuePendingLinkImport({ url: 'https://www.baidu.com:443/' });
-  const queued = readPendingUploads();
+test('stale revision or status delete is rejected so concurrent replay cannot drop processing task', async () => {
+  const file = new File(['important'], 'report.pdf', { type: 'application/pdf' });
+  const task = await enqueuePendingFileUpload(file);
+
+  assert.equal(
+    await markPendingFileUploadAsProcessing(task.id, { remoteTaskId: 't1', remoteDocId: 'd1' }, { expectedRevision: 1 }),
+    true,
+  );
+  assert.equal(
+    await removePendingUploadById(task.id, { expectedRevision: 1, expectedStatus: 'pending' }),
+    false,
+  );
+  assert.equal((await readPendingUploads()).length, 1);
+
+  assert.equal(
+    await removePendingUploadById(task.id, { expectedRevision: 2, expectedStatus: 'processing' }),
+    true,
+  );
+  assert.equal((await readPendingUploads()).length, 0);
+});
+
+test('concurrent multi-tab enqueues do not lose any tasks', async () => {
+  const results = await Promise.all(
+    Array.from({ length: 12 }, (_, index) =>
+      enqueuePendingTextDraft({ title: `tab-${index}`, raw_content: `body-${index}` }),
+    ),
+  );
+  const queued = await readPendingUploads();
+  assert.equal(new Set(results.map((item) => item.id)).size, 12);
+  assert.equal(queued.length, 12);
+  assert.equal(getPendingUploadCount(), 12);
+});
+
+test('replay lease enforces mutual exclusion, renewal, and release', async () => {
+  assert.equal(await acquireUploadReplayLease('tab-a', 10_000), true);
+  assert.equal(await acquireUploadReplayLease('tab-b', 10_000), false);
+  assert.equal(await renewUploadReplayLease('tab-b', 10_000), false);
+  assert.equal(await renewUploadReplayLease('tab-a', 20_000), true);
+  await releaseUploadReplayLease('tab-b');
+  assert.equal(await acquireUploadReplayLease('tab-b', 10_000), false);
+  await releaseUploadReplayLease('tab-a');
+  assert.equal(await acquireUploadReplayLease('tab-b', 10_000), true);
+  await releaseUploadReplayLease('tab-b');
+});
+
+test('enqueuePendingLinkImport reuses existing task for the same url', async () => {
+  const first = await enqueuePendingLinkImport({ url: 'www.baidu.com' });
+  const second = await enqueuePendingLinkImport({ url: 'https://www.baidu.com:443/' });
+  const queued = await readPendingUploads();
 
   assert.equal(first.id, second.id);
   assert.equal(queued.length, 1);
@@ -109,31 +168,26 @@ test('enqueuePendingLinkImport reuses existing task for the same url', () => {
   }
 });
 
-test('offline text is not reported queued when local storage rejects the write', () => {
-  (globalThis as { window?: unknown }).window = {
-    localStorage: {
-      getItem: () => null,
-      setItem: () => { throw new Error('quota exceeded'); },
-      removeItem: () => undefined,
-    },
-  };
-  assert.throws(
+test('offline write failure leaves queue and count unchanged', async () => {
+  __injectUploadQueueWriteFailureForTests(new Error('quota exceeded'));
+  await assert.rejects(
     () => enqueuePendingTextDraft({ title: '草稿', raw_content: '不能丢失的内容' }),
-    /未加入待同步队列/,
+    /quota exceeded/,
   );
-  assert.equal(readPendingUploads().length, 0);
+  assert.equal((await readPendingUploads()).length, 0);
+  assert.equal(getPendingUploadCount(), 0);
 });
 
-test('full queue rejects a new task without silently dropping the oldest', () => {
-  const first = enqueuePendingTextDraft({ title: 'first', raw_content: 'first' });
+test('full queue rejects a new task without silently dropping the oldest', async () => {
+  const first = await enqueuePendingTextDraft({ title: 'first', raw_content: 'first' });
   for (let index = 1; index < 100; index += 1) {
-    enqueuePendingTextDraft({ title: `item-${index}`, raw_content: 'content' });
+    await enqueuePendingTextDraft({ title: `item-${index}`, raw_content: 'content' });
   }
-  assert.throws(
+  await assert.rejects(
     () => enqueuePendingTextDraft({ title: 'overflow', raw_content: 'overflow' }),
     /队列已满/,
   );
-  const tasks = readPendingUploads();
+  const tasks = await readPendingUploads();
   assert.equal(tasks.length, 100);
   assert.ok(tasks.some((task) => task.id === first.id));
 });
@@ -186,7 +240,7 @@ test('browser without IndexedDB rejects file queueing instead of claiming durabl
   }
 });
 
-test('upload queue reads and updates only the current device while preserving other entries', () => {
+test('legacy localStorage queue migrates cleanly while isolating devices and preserving other entries', async () => {
   const storage = (globalThis as { window: { localStorage: Storage } }).window.localStorage;
   storage.setItem('readverse_device_uuid', '11111111-1111-4111-8111-111111111111');
   storage.setItem('readverse.offline.upload-queue.v1', JSON.stringify([
@@ -208,20 +262,26 @@ test('upload queue reads and updates only the current device while preserving ot
     },
   ]));
 
-  assert.deepEqual(readPendingUploads().map((task) => task.id), ['current']);
-  return removePendingUploadById('current').then(() => {
-    const persisted = JSON.parse(storage.getItem('readverse.offline.upload-queue.v1') || '[]') as Array<{ id: string }>;
-    assert.deepEqual(persisted.map((task) => task.id), ['other']);
-  });
+  const currentTasks = await readPendingUploads();
+  assert.deepEqual(currentTasks.map((task) => task.id), ['current']);
+  assert.equal(storage.getItem('readverse.offline.upload-queue.v1'), null);
+
+  await removePendingUploadById('current');
+  assert.deepEqual(await readPendingUploads(), []);
+
+  storage.setItem('readverse_device_uuid', '22222222-2222-4222-8222-222222222222');
+  assert.deepEqual((await readPendingUploads()).map((task) => task.id), ['other']);
 });
 
 test('queued document purpose survives storage for all four upload kinds', async () => {
-  enqueuePendingTextDraft({ title: 'text', raw_content: 'draft', documentPurpose: 'record' });
-  enqueuePendingLinkImport({ url: 'https://example.com/article', documentPurpose: 'study' });
+  await enqueuePendingTextDraft({ title: 'text', raw_content: 'draft', documentPurpose: 'record' });
+  await enqueuePendingLinkImport({ url: 'https://example.com/article', documentPurpose: 'study' });
   await enqueuePendingFileUpload(new File(['doc'], 'doc.pdf'), 'record');
   await enqueuePendingVoiceUpload({
     file: new File(['audio'], 'voice.wav'), durationSec: 2, note: '', documentPurpose: 'study',
   });
-  assert.deepEqual(Object.fromEntries(readPendingUploads().map((task) => [task.kind, task.documentPurpose])),
-    { text: 'record', link: 'study', file: 'record', voice: 'study' });
+  assert.deepEqual(
+    Object.fromEntries((await readPendingUploads()).map((task) => [task.kind, task.documentPurpose])),
+    { text: 'record', link: 'study', file: 'record', voice: 'study' },
+  );
 });

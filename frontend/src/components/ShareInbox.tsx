@@ -302,9 +302,10 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
             : '已存入当前浏览器的体验书架。',
         );
       } else if (!navigator.onLine) {
-        setTaskId(
-          (link ? enqueuePendingLinkImport({ url: link }) : enqueuePendingTextDraft(draft)).id,
-        );
+        const queuedTask = link
+          ? await enqueuePendingLinkImport({ url: link })
+          : await enqueuePendingTextDraft(draft);
+        setTaskId(queuedTask.id);
         useAppStore.getState().refreshPendingUploadCount();
         setMessage('已加入本机待同步队列，联网后可在书架同步。');
       } else {

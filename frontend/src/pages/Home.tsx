@@ -54,6 +54,7 @@ import {
 } from '../offline/readingProgress';
 import { removeReaderAnnotationsByDoc } from '../offline/readerAnnotations';
 import {
+  acquireUploadReplayLease,
   clearLatestReplaySummary,
   enqueuePendingLinkImport,
   enqueuePendingFileUpload,
@@ -66,7 +67,9 @@ import {
   readLatestReplaySummary,
   readPendingFileBlob,
   readPendingUploadsForReplay,
+  releaseUploadReplayLease,
   removePendingUploadById,
+  renewUploadReplayLease,
   writeLatestReplaySummary,
   type ReplaySummary,
 } from '../offline/uploadQueue';
@@ -1221,12 +1224,21 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       return;
     }
 
-    const pendingTasks = readPendingUploadsForReplay();
+    const pendingTasks = await readPendingUploadsForReplay();
     if (pendingTasks.length === 0) {
       return;
     }
 
+    const leaseOwner = `home_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const hasLease = await acquireUploadReplayLease(leaseOwner, 45_000);
+    if (!hasLease) {
+      return;
+    }
+
     replayingQueueRef.current = true;
+    const leaseTimer = window.setInterval(() => {
+      void renewUploadReplayLease(leaseOwner, 45_000);
+    }, 15_000);
     let successCount = 0;
     let failedCount = 0;
     let processingCount = 0;
@@ -1246,20 +1258,25 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
       for (const task of pendingTasks) {
         if (!force && (!active || isPassiveCloudBlocked() || isNonLibrarySessionActive())) break;
+        const taskExpectation = {
+          expectedRevision: task.revision,
+          expectedStatus: task.status,
+        };
         try {
           if (task.kind === 'text') {
             const title = task.payload.title?.trim() || '离线文本速记';
             const rawContent = task.payload.raw_content?.trim();
             if (!rawContent) {
-              await removePendingUploadById(task.id);
-              failedCount += 1;
-              summaryItems.push({
-                taskId: task.id,
-                kind: task.kind,
-                label: getPendingUploadLabel(task),
-                outcome: 'failed',
-                message: '内容为空，已跳过该任务。',
-              });
+              if (await removePendingUploadById(task.id, taskExpectation)) {
+                failedCount += 1;
+                summaryItems.push({
+                  taskId: task.id,
+                  kind: task.kind,
+                  label: getPendingUploadLabel(task),
+                  outcome: 'failed',
+                  message: '内容为空，已跳过该任务。',
+                });
+              }
               continue;
             }
             const response = await createDocument({
@@ -1269,7 +1286,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             }, task.id);
             syncedDocIds.add(response.doc_id);
             completedImports.set(task.id, response.doc_id);
-            await removePendingUploadById(task.id);
+            await removePendingUploadById(task.id, taskExpectation);
             successCount += 1;
             shouldRefreshDocuments = true;
             summaryItems.push({
@@ -1285,21 +1302,22 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           if (task.kind === 'link') {
             const url = task.payload.url?.trim();
             if (!url) {
-              await removePendingUploadById(task.id);
-              failedCount += 1;
-              summaryItems.push({
-                taskId: task.id,
-                kind: task.kind,
-                label: getPendingUploadLabel(task),
-                outcome: 'failed',
-                message: '链接为空，已跳过该任务。',
-              });
+              if (await removePendingUploadById(task.id, taskExpectation)) {
+                failedCount += 1;
+                summaryItems.push({
+                  taskId: task.id,
+                  kind: task.kind,
+                  label: getPendingUploadLabel(task),
+                  outcome: 'failed',
+                  message: '链接为空，已跳过该任务。',
+                });
+              }
               continue;
             }
             const existingLinkDocument = findExistingLinkDocument(url);
             if (existingLinkDocument) {
               completedImports.set(task.id, existingLinkDocument.id);
-              await removePendingUploadById(task.id);
+              await removePendingUploadById(task.id, taskExpectation);
               successCount += 1;
               summaryItems.push({
                 taskId: task.id,
@@ -1313,7 +1331,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             const response = await importLinkDocument({ url, document_purpose: task.documentPurpose }, task.id);
             syncedDocIds.add(response.doc_id);
             completedImports.set(task.id, response.doc_id);
-            await removePendingUploadById(task.id);
+            await removePendingUploadById(task.id, taskExpectation);
             successCount += 1;
             shouldRefreshDocuments = true;
             summaryItems.push({
@@ -1331,15 +1349,16 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
               const voiceFile = await readPendingFileBlob(task.id);
               if (!force && isNonLibrarySessionActive()) break;
               if (!voiceFile) {
-                await removePendingUploadById(task.id);
-                failedCount += 1;
-                summaryItems.push({
-                  taskId: task.id,
-                  kind: task.kind,
-                  label: getPendingUploadLabel(task),
-                  outcome: 'failed',
-                  message: '本地录音副本缺失，任务已移除。',
-                });
+                if (await removePendingUploadById(task.id, taskExpectation)) {
+                  failedCount += 1;
+                  summaryItems.push({
+                    taskId: task.id,
+                    kind: task.kind,
+                    label: getPendingUploadLabel(task),
+                    outcome: 'failed',
+                    message: '本地录音副本缺失，任务已移除。',
+                  });
+                }
                 continue;
               }
 
@@ -1349,32 +1368,35 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
                 note: task.payload.note,
                 document_purpose: task.documentPurpose,
               }, task.id);
-              await markPendingVoiceUploadAsProcessing(task.id, {
+              const transitioned = await markPendingVoiceUploadAsProcessing(task.id, {
                 remoteDocId: response.doc_id,
-              });
-              processingCount += 1;
-              shouldRefreshDocuments = true;
-              summaryItems.push({
-                taskId: task.id,
-                kind: task.kind,
-                label: getPendingUploadLabel(task),
-                outcome: 'processing',
-                message: '录音已上传，正在后台转写与生成总结。',
-              });
+              }, taskExpectation);
+              if (transitioned) {
+                processingCount += 1;
+                shouldRefreshDocuments = true;
+                summaryItems.push({
+                  taskId: task.id,
+                  kind: task.kind,
+                  label: getPendingUploadLabel(task),
+                  outcome: 'processing',
+                  message: '录音已上传，正在后台转写与生成总结。',
+                });
+              }
               continue;
             }
 
             const remoteDocId = task.payload.remoteDocId?.trim();
             if (!remoteDocId) {
-              await removePendingUploadById(task.id);
-              failedCount += 1;
-              summaryItems.push({
-                taskId: task.id,
-                kind: task.kind,
-                label: getPendingUploadLabel(task),
-                outcome: 'failed',
-                message: '远端语音文档标识缺失，任务已移除。',
-              });
+              if (await removePendingUploadById(task.id, taskExpectation)) {
+                failedCount += 1;
+                summaryItems.push({
+                  taskId: task.id,
+                  kind: task.kind,
+                  label: getPendingUploadLabel(task),
+                  outcome: 'failed',
+                  message: '远端语音文档标识缺失，任务已移除。',
+                });
+              }
               continue;
             }
 
@@ -1397,7 +1419,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
               if (task.documentPurpose && matchedVoiceDoc.document_purpose !== task.documentPurpose) {
                 await updateDocumentPurpose(remoteDocId, task.documentPurpose);
               }
-              await removePendingUploadById(task.id);
+              await removePendingUploadById(task.id, taskExpectation);
               successCount += 1;
               shouldRefreshDocuments = true;
               syncedDocIds.add(remoteDocId);
@@ -1412,7 +1434,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             }
 
             if (matchedVoiceDoc.parse_status === 'error') {
-              await removePendingUploadById(task.id);
+              await removePendingUploadById(task.id, taskExpectation);
               failedCount += 1;
               summaryItems.push({
                 taskId: task.id,
@@ -1439,52 +1461,56 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             const file = await readPendingFileBlob(task.id);
             if (!force && isNonLibrarySessionActive()) break;
             if (!file) {
-              await removePendingUploadById(task.id);
+              if (await removePendingUploadById(task.id, taskExpectation)) {
+                failedCount += 1;
+                summaryItems.push({
+                  taskId: task.id,
+                  kind: task.kind,
+                  label: getPendingUploadLabel(task),
+                  outcome: 'failed',
+                  message: '本地文件副本缺失，任务已移除。',
+                });
+              }
+              continue;
+            }
+
+            const response = await uploadDocument(file, task.id, task.documentPurpose);
+            const transitioned = await markPendingFileUploadAsProcessing(task.id, {
+              remoteTaskId: response.task_id,
+              remoteDocId: response.doc_id,
+            }, taskExpectation);
+            if (transitioned) {
+              processingCount += 1;
+              shouldRefreshDocuments = true;
+              summaryItems.push({
+                taskId: task.id,
+                kind: task.kind,
+                label: getPendingUploadLabel(task),
+                outcome: 'processing',
+                message: '已上传，正在解析。',
+              });
+            }
+            continue;
+          }
+
+          const remoteTaskId = task.payload.remoteTaskId?.trim();
+          if (!remoteTaskId) {
+            if (await removePendingUploadById(task.id, taskExpectation)) {
               failedCount += 1;
               summaryItems.push({
                 taskId: task.id,
                 kind: task.kind,
                 label: getPendingUploadLabel(task),
                 outcome: 'failed',
-                message: '本地文件副本缺失，任务已移除。',
+                message: '远端任务标识缺失，任务已移除。',
               });
-              continue;
             }
-
-            const response = await uploadDocument(file, task.id, task.documentPurpose);
-            await markPendingFileUploadAsProcessing(task.id, {
-              remoteTaskId: response.task_id,
-              remoteDocId: response.doc_id,
-            });
-            processingCount += 1;
-            shouldRefreshDocuments = true;
-            summaryItems.push({
-              taskId: task.id,
-              kind: task.kind,
-              label: getPendingUploadLabel(task),
-              outcome: 'processing',
-              message: '已上传，正在解析。',
-            });
-            continue;
-          }
-
-          const remoteTaskId = task.payload.remoteTaskId?.trim();
-          if (!remoteTaskId) {
-            await removePendingUploadById(task.id);
-            failedCount += 1;
-            summaryItems.push({
-              taskId: task.id,
-              kind: task.kind,
-              label: getPendingUploadLabel(task),
-              outcome: 'failed',
-              message: '远端任务标识缺失，任务已移除。',
-            });
             continue;
           }
 
           const parseTask = await fetchDocumentParseTask(remoteTaskId);
           if (parseTask.status === 'ready') {
-            await removePendingUploadById(task.id);
+            await removePendingUploadById(task.id, taskExpectation);
             successCount += 1;
             shouldRefreshDocuments = true;
             syncedDocIds.add(parseTask.doc_id);
@@ -1501,7 +1527,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           }
 
           if (parseTask.status === 'failed') {
-            await removePendingUploadById(task.id);
+            await removePendingUploadById(task.id, taskExpectation);
             failedCount += 1;
             summaryItems.push({
               taskId: task.id,
@@ -1545,7 +1571,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
             enterAutoNetworkBackoff(backoffMs);
             break;
           }
-          await removePendingUploadById(task.id);
+          await removePendingUploadById(task.id, taskExpectation);
           failedCount += 1;
           summaryItems.push({
             taskId: task.id,
@@ -1564,6 +1590,8 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         }
       }
     } finally {
+      window.clearInterval(leaseTimer);
+      await releaseUploadReplayLease(leaseOwner);
       replayingQueueRef.current = false;
     }
 
@@ -1611,8 +1639,12 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     let resumeTimer: number | undefined;
     const unsubscribe = subscribeActiveTempReadingOpenMode((mode) => {
       window.clearTimeout(resumeTimer);
-      if (active && mode === 'library' && !isPassiveCloudBlocked() && navigator.onLine && readPendingUploadsForReplay().length > 0) {
-        resumeTimer = window.setTimeout(() => void replayPendingUploads(), 0);
+      if (active && mode === 'library' && !isPassiveCloudBlocked() && navigator.onLine) {
+        resumeTimer = window.setTimeout(() => {
+          void readPendingUploadsForReplay().then((tasks) => {
+            if (tasks.length > 0) void replayPendingUploads();
+          });
+        }, 0);
       }
     });
 
@@ -2077,7 +2109,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       const message = error instanceof Error ? error.message : '文本保存失败';
       if (shouldQueueAsOfflineTask(message)) {
         try {
-          enqueuePendingTextDraft({ documentPurpose: importPurpose, title: deriveTextDocumentTitle(normalized), raw_content: normalized });
+          await enqueuePendingTextDraft({ documentPurpose: importPurpose, title: deriveTextDocumentTitle(normalized), raw_content: normalized });
           refreshPendingUploadCount();
           setQueueNoticeMessage('当前离线，文本速记已加入待同步队列。');
           setFabPanel(null);
@@ -2143,7 +2175,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         const title = `语音速记 ${new Date().toLocaleString('zh-CN', { hour12: false })}`;
         const rawContent = `【语音速记】\n录制时长：${getCurrentRecordedSeconds()} 秒\n\n${normalized}`;
         try {
-          enqueuePendingTextDraft({ documentPurpose: importPurpose, title, raw_content: rawContent });
+          await enqueuePendingTextDraft({ documentPurpose: importPurpose, title, raw_content: rawContent });
           refreshPendingUploadCount();
           setQueueNoticeMessage('当前离线，语音速记已加入待同步队列。');
           closeVoicePanel();
@@ -2207,7 +2239,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       const message = error instanceof Error ? error.message : '链接导入失败';
       if (shouldQueueLinkImportAsOfflineTask(message)) {
         try {
-          enqueuePendingLinkImport({ documentPurpose: importPurpose, url: normalized });
+          await enqueuePendingLinkImport({ documentPurpose: importPurpose, url: normalized });
           refreshPendingUploadCount();
           setQueueNoticeMessage('当前离线，网页导入已加入待同步队列。');
           setFabPanel(null);
