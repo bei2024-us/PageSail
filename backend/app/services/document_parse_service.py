@@ -1339,6 +1339,7 @@ async def upload_voice_note(
     note: str,
     device_uuid: str,
     idempotency_key: str | None,
+    document_purpose: DocumentPurpose | None = None,
 ) -> DocumentCreateResponse:
     """Upload a recorded voice note and persist a placeholder document row."""
     original_name = (file.filename or "").strip()
@@ -1393,6 +1394,7 @@ async def upload_voice_note(
                 parse_status="processing",
                 source_file_name=original_name,
                 idempotency_key=key,
+                document_purpose=document_purpose,
             )
             doc_id = str(created["id"])
             if created.get("_idempotent_replay"):
@@ -1882,10 +1884,27 @@ def revectorize_document_sync(
                     .eq("resource_id", resource_id).in_("status", ["pending", "processing"])
                     .limit(1).execute().data
                 )
-                job_id = existing[0]["id"] if existing else deps.create_background_job(
-                    client=client, device_uuid=device_uuid, job_type=job_type,
-                    resource_id=resource_id, metadata={"doc_id": resource_id, "source": "revectorize"},
-                )
+                if existing:
+                    job_id = existing[0]["id"]
+                else:
+                    try:
+                        job_id = deps.create_background_job(
+                            client=client, device_uuid=device_uuid, job_type=job_type,
+                            resource_id=resource_id, metadata={"doc_id": resource_id, "source": "revectorize"},
+                        )
+                    except Exception as enqueue_exc:
+                        err_text = str(enqueue_exc)
+                        if "23505" not in err_text and "idx_background_jobs_one_active_resource" not in err_text:
+                            raise
+                        raced = (
+                            client.table(deps.background_jobs_table).select("id")
+                            .eq("device_uuid", device_uuid).eq("job_type", job_type)
+                            .eq("resource_id", resource_id).in_("status", ["pending", "processing"])
+                            .limit(1).execute().data
+                        )
+                        if not raced:
+                            raise
+                        job_id = raced[0]["id"]
             if not job_id:
                 raise HTTPException(status_code=503, detail="Unable to queue vectorization")
             return DocumentRevectorizeResponse(**response_fields, rag_status="pending", job_id=str(job_id))
