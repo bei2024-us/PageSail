@@ -156,7 +156,7 @@ export default function AudioResourceManagement({ onBack, onNavigate }: {
           <div className="audio-records mt-4 space-y-3">
             {audioRecords.length === 0 ? (
               <div className="ps-card-subtle px-4 py-4 text-sm leading-6 text-[color:var(--ps-ink-muted)]">
-                当前还没有本地音频缓存。你可以先在播客播放器右上角 `...` 菜单中下载到本地。
+                当前还没有本地音频缓存。你可以先在播客播放器右上角「更多」菜单中下载到本地。
               </div>
             ) : (
               audioRecords.map((record) => (

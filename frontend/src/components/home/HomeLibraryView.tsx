@@ -23,7 +23,8 @@ import { getDocumentReadBlockReason } from '../../lib/documentReadiness';
 import { formatReadableDocumentTitle } from '../../lib/documentTitle';
 import { fileItems, loadFiling, nameFolder, removeFolder, type Filing } from '../../lib/folders';
 import { filterDocumentsByActiveCategory, resolveDocumentCategory } from '../../lib/document-category';
-import { MathRichText } from '../MathRichText';
+import { v4 as uuidv4 } from 'uuid';
+import { LazyMathText } from '../LazyMathText';
 import { HomeHeroCard } from './HomeHeroCard';
 import { HomeFolderShelf } from './HomeFolderShelf';
 import { HomeDocumentRow } from './HomeDocumentRow';
@@ -190,18 +191,13 @@ export function HomeLibraryView({
     <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-9 space-y-8">
       {/* Compact Top Utility Row (Desktop matches prototype 1:1; mobile uses shell header) */}
       <div className="flex items-end justify-between gap-4">
-        <div className="hidden lg:block">
-          <h1 className="font-display text-[26px] font-semibold tracking-tight leading-tight text-balance text-[var(--ps-ink)]">
+        <div>
+          <h1 className="font-display text-[22px] lg:text-[26px] font-semibold tracking-tight leading-tight text-balance text-[var(--ps-ink)]">
             书架与资料库
           </h1>
-          <p className="text-[13.5px] text-[var(--ps-ink-muted)] mt-1 tabular-nums">
+          <p className="hidden lg:block text-[13.5px] text-[var(--ps-ink-muted)] mt-1 tabular-nums">
             共 {docs.length} 份资料 · 待整理 {counts.get('inbox') ?? 0} 项
           </p>
-        </div>
-        <div className="lg:hidden">
-          <h1 className="font-display text-[22px] font-semibold tracking-tight leading-tight text-[var(--ps-ink)]">
-            书架与资料库
-          </h1>
         </div>
         <button
           type="button"
@@ -433,7 +429,7 @@ export function HomeLibraryView({
                         </span>
                       </div>
                       <h3 className="font-display text-[17px] font-semibold leading-[1.35] text-[var(--ps-ink)] line-clamp-2">
-                        <MathRichText text={title} inline compact />
+                        <LazyMathText text={title} inline compact />
                       </h3>
                       <p className="text-[13px] text-[var(--ps-ink-secondary)] line-clamp-2 leading-[1.5]">
                         {snippet || '点击打开正文精读。'}
@@ -683,7 +679,7 @@ export function HomeLibraryView({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const id = dialogMode === '新建文件夹' ? crypto.randomUUID() : folderView;
+                  const id = dialogMode === '新建文件夹' ? uuidv4() : folderView;
                   const moveAfter = dialogMode === '新建文件夹' && returnToMoveRef.current;
                   applyFiling(
                     () => {

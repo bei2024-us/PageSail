@@ -1,10 +1,13 @@
-import { createContext, startTransition, use, useMemo, useCallback, useEffect, useRef, useState, ViewTransition } from 'react';
+import { createContext, lazy, Suspense, startTransition, use, useMemo, useCallback, useEffect, useRef, useState, ViewTransition } from 'react';
 import { Columns2, FileText, Loader2, RefreshCw, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { fetchDocumentSourceUrl } from '../api/documentSource';
 import type { LocalPdfSource } from '../lib/localPdfSession';
 import type { ReaderLayoutMode } from '../lib/dualPaneMapping';
-import { LocalPdfViewer } from './LocalPdfViewer';
+
+const LazyLocalPdfViewer = lazy(() =>
+  import('./LocalPdfViewer').then((mod) => ({ default: mod.LocalPdfViewer })),
+);
 
 type Props = {
   docId: string;
@@ -247,13 +250,22 @@ function PdfPane() {
             </button>
           </div>
         ) : source ? (
-          <LocalPdfViewer
-            source={source}
-            fileName={fileName}
-            targetPage={targetPage}
-            dark={isDarkMode}
-            className="h-full"
-          />
+          <Suspense
+            fallback={
+              <div className="flex h-full min-h-[240px] items-center justify-center gap-2 text-xs opacity-70">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                正在加载 PDF 阅读组件…
+              </div>
+            }
+          >
+            <LazyLocalPdfViewer
+              source={source}
+              fileName={fileName}
+              targetPage={targetPage}
+              dark={isDarkMode}
+              className="h-full"
+            />
+          </Suspense>
         ) : null}
       </div>
     </div>

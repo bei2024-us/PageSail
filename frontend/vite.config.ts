@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'path';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 
-const PDFJS_STATIC_DIRS = ['cmaps', 'standard_fonts'] as const;
+const PDFJS_STATIC_DIRS = ['cmaps', 'standard_fonts', 'wasm'] as const;
 
 const MIME_TYPES: Record<string, string> = {
   '.bcmap': 'application/octet-stream',
@@ -12,6 +12,7 @@ const MIME_TYPES: Record<string, string> = {
   '.ttf': 'font/ttf',
   '.otf': 'font/otf',
   '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
 };
 
 function pdfjsStaticAssetsPlugin(): Plugin {
@@ -102,10 +103,11 @@ export default defineConfig(({ mode }) => {
               return undefined;
             }
             const normalized = id.split(path.sep).join('/');
+            if (normalized.includes('/@xyflow/')) {
+              return 'vendor-flow';
+            }
             if (
-              normalized.includes('/react/') ||
-              normalized.includes('/react-dom/') ||
-              normalized.includes('/scheduler/')
+              /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(normalized)
             ) {
               return 'vendor-react';
             }
@@ -132,9 +134,6 @@ export default defineConfig(({ mode }) => {
               normalized.includes('/vfile')
             ) {
               return 'vendor-markdown-core';
-            }
-            if (normalized.includes('/@xyflow/')) {
-              return 'vendor-flow';
             }
             if (
               normalized.includes('/@huggingface/transformers/') ||

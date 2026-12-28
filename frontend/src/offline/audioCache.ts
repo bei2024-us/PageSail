@@ -1,3 +1,4 @@
+import { v4 as uuidv4 } from 'uuid';
 import { buildApiUrl } from '../api/client';
 import { getOrCreateDeviceSecret, getOrCreateDeviceUUID } from '../utils/device';
 
@@ -328,7 +329,7 @@ export const cacheAudioFile = async (params: {
 
 export async function saveLocalPodcast(blob: Blob, metadata: Pick<AudioCacheRecord,
   'ownerId' | 'title' | 'theme' | 'transcript' | 'scriptText' | 'durationSec' | 'sourceDocIds'>, kind: AudioCacheKind = 'document') {
-  const blobKey = createBlobKey(kind, metadata.ownerId) + '_' + crypto.randomUUID();
+  const blobKey = createBlobKey(kind, metadata.ownerId) + '_' + uuidv4();
   await putAudioBlobRecord(blobKey, { blob, mimeType: blob.type });
   const record: AudioCacheRecord = { ...metadata, kind, blobKey, remoteUrl: '',
     mimeType: blob.type, cachedAt: new Date().toISOString(), byteSize: blob.size };

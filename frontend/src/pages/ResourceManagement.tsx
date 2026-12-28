@@ -301,7 +301,7 @@ export default function ResourceManagement({
         }
       />
 
-      <main className="mx-auto flex max-w-[1080px] flex-col gap-5 px-4 pb-16 pt-5 sm:px-6 lg:px-10">
+      <div className="mx-auto flex max-w-[1080px] flex-col gap-5 px-4 pb-16 pt-5 sm:px-6 lg:px-10">
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="资源关键指标">
           <div className="ps-card p-5 space-y-2">
             <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
@@ -543,7 +543,7 @@ export default function ResourceManagement({
             )}
           </div>
         </section>
-      </main>
+      </div>
     </motion.div>
   );
 }

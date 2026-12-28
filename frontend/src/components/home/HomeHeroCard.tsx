@@ -3,7 +3,7 @@ import type { DocumentItem } from '../../types/document';
 import { formatReadableDocumentTitle } from '../../lib/documentTitle';
 import { formatReadSeconds, type ReadingProgressEntry } from '../../offline/readingProgress';
 import { getArtworkPath, type AestheticId } from '../../lib/aestheticPreferences';
-import { MathRichText } from '../MathRichText';
+import { LazyMathText } from '../LazyMathText';
 
 interface HomeHeroCardProps {
   aesthetic: AestheticId;
@@ -61,7 +61,7 @@ export function HomeHeroCard({
               </button>
             </div>
           </div>
-          <div className="md:col-span-5 h-44 md:h-full min-h-[200px] relative overflow-hidden">
+          <div className="md:col-span-5 aspect-[16/10] md:aspect-auto md:h-full min-h-[180px] md:min-h-[200px] relative overflow-hidden">
             <img
               src={emptyArtwork}
               alt="页航书架空状态插画"
@@ -116,7 +116,7 @@ export function HomeHeroCard({
       <div className="relative z-10 flex flex-col justify-between p-6 sm:p-8 max-w-[580px]">
         <div className="space-y-2.5">
           <h2 className="font-display text-[22px] sm:text-[28px] font-semibold leading-[1.28] tracking-[-0.015em] text-[var(--ps-ink)] text-balance line-clamp-2">
-            <MathRichText text={title} inline compact />
+            <LazyMathText text={title} inline compact />
           </h2>
           <p className="text-[14px] text-[var(--ps-ink-secondary)] leading-[1.55] max-w-[46ch] line-clamp-2 text-pretty">
             {subtitleText}

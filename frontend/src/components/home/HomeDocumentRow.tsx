@@ -5,7 +5,7 @@ import { getDocumentReadBlockReason, getParseStatusLabel } from '../../lib/docum
 import { isDegradedDocument } from '../../lib/degradedDocument';
 import { resolveDocumentCategory } from '../../lib/document-category';
 import type { ReadingProgressEntry } from '../../offline/readingProgress';
-import { MathRichText } from '../MathRichText';
+import { LazyMathText } from '../LazyMathText';
 import { cn } from '../../lib/utils';
 
 interface HomeDocumentRowProps {
@@ -79,7 +79,7 @@ export function HomeDocumentRow({
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2">
             <span className="font-display text-[15.5px] font-medium leading-snug line-clamp-1 text-[var(--ps-ink)]">
-              <MathRichText text={title} inline compact />
+              <LazyMathText text={title} inline compact />
             </span>
             {parseLabel && (
               <span

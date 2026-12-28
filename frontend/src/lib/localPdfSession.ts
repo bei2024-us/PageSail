@@ -98,6 +98,7 @@ export function buildLocalPdfDocumentOptions(source: LocalPdfSource, baseUrl?: s
     cMapUrl: `${base}pdfjs/cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${base}pdfjs/standard_fonts/`,
+    wasmUrl: `${base}pdfjs/wasm/`,
     useSystemFonts: true,
     isOffscreenCanvasSupported: false,
   };
@@ -402,11 +403,18 @@ export async function openLocalPdfDocument(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const signal = options?.signal;
   let handleAbort: (() => void) | undefined;
+  let handedOff = false;
+  let destroyed = false;
+  const destroyOnce = () => {
+    if (destroyed) return;
+    destroyed = true;
+    void Promise.resolve().then(() => loadingTask.destroy()).catch(() => {});
+  };
   try {
     const pdfDocument = await new Promise<PDFDocumentProxy>((resolve, reject) => {
       const cancel = (error: Error) => {
         reject(error);
-        void Promise.resolve().then(() => loadingTask.destroy()).catch(() => {});
+        destroyOnce();
       };
       loadingTask.promise.then(resolve, reject);
       handleAbort = () => cancel(new DOMException('PDF load aborted', 'AbortError'));
@@ -423,7 +431,13 @@ export async function openLocalPdfDocument(
       initialScale: options?.initialScale,
       onDestroy: () => loadingTask.destroy(),
     });
+    handedOff = true;
     return { session, pdfDocument };
+  } catch (error) {
+    if (!handedOff) {
+      destroyOnce();
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
     if (handleAbort) signal?.removeEventListener('abort', handleAbort);

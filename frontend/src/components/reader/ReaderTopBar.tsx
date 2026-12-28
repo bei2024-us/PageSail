@@ -77,7 +77,7 @@ export function ReaderTopBar({
             aria-label="切换结构大纲栏"
             aria-pressed={structureRailOpen}
             className={cn(
-              'hidden md:grid place-items-center w-8.5 h-8.5 rounded-[7px] shrink-0 transition-colors',
+              'grid place-items-center w-9 h-9 rounded-[7px] shrink-0 transition-colors',
               structureRailOpen
                 ? 'bg-[var(--ps-surface-tint)] text-[var(--ps-ink)]'
                 : 'text-[var(--ps-ink-muted)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)]',

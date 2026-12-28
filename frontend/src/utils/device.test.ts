@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validate as isUUID } from 'uuid';
 
-import { getOrCreateDeviceSecret, getOrCreateDeviceUUID, normalizeConfiguredDeviceUUID } from './device';
+import { getOrCreateDeviceSecret, getOrCreateDeviceUUID, normalizeConfiguredDeviceUUID, tryInitDeviceIdentity } from './device';
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -73,4 +73,18 @@ test('replaces invalid cached device secret', () => {
 
   assert.notEqual(generated, 'too-short');
   assert.equal(storage.getItem('readverse_device_secret'), generated);
+});
+
+test('tryInitDeviceIdentity returns failure cleanly when localStorage throws', () => {
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem() { throw new Error('SecurityError'); },
+        setItem() { throw new Error('SecurityError'); },
+      },
+    },
+  });
+  const result = tryInitDeviceIdentity();
+  assert.equal(result.ok, false);
 });

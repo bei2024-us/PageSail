@@ -52,6 +52,14 @@ export const getOrCreateDeviceUUID = (): string => {
   return newUUID;
 };
 
+export const tryInitDeviceIdentity = (): { ok: true; uuid: string } | { ok: false; error: unknown } => {
+  try {
+    return { ok: true, uuid: getOrCreateDeviceUUID() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+};
+
 export const getOrCreateDeviceSecret = (): string => {
   const storage = typeof window !== 'undefined' ? window.localStorage : localStorage;
   const existingSecret = storage.getItem(DEVICE_SECRET_KEY);
