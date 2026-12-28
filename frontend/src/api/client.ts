@@ -90,7 +90,11 @@ export const apiFetch = async <T>(path: string, init?: ApiFetchInit): Promise<T>
       try {
         const contentType = response.headers.get('content-type') || '';
         if (contentType.includes('application/json')) {
-          const payload = (await raceWithAbort(response.json())) as { detail?: unknown };
+          const payload = (await raceWithAbort(response.json())) as {
+            detail?: unknown;
+            message?: unknown;
+            trace_id?: unknown;
+          };
           const rawDetail = payload.detail;
           if (typeof rawDetail === 'string') {
             detail = rawDetail;
@@ -99,6 +103,10 @@ export const apiFetch = async <T>(path: string, init?: ApiFetchInit): Promise<T>
             const obj = rawDetail as { message?: unknown; trace_id?: unknown };
             const message = typeof obj.message === 'string' ? obj.message : JSON.stringify(rawDetail);
             detail = typeof obj.trace_id === 'string' ? `${message}（trace ${obj.trace_id}）` : message;
+          } else if (typeof payload.message === 'string') {
+            detail = typeof payload.trace_id === 'string'
+              ? `${payload.message}（trace ${payload.trace_id}）`
+              : payload.message;
           } else {
             detail = '';
           }
@@ -117,6 +125,10 @@ export const apiFetch = async <T>(path: string, init?: ApiFetchInit): Promise<T>
       }
       const suffix = detail ? ` - ${detail}` : '';
       throw new Error(`API request failed: ${response.status} ${response.statusText}${suffix}`);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
     }
 
     return (await raceWithAbort(response.json())) as T;

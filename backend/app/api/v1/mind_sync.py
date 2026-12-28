@@ -972,13 +972,13 @@ def _auto_trigger_mind_sync_if_needed_sync(
         raise internal_error(exc, label="Mind sync auto trigger failed") from exc
 
 
-@router.get("/latest", response_model=MindSyncLatestResponse)
+@router.get("/latest", response_model=MindSyncLatestResponse | None)
 @_offload_sync_route
 def get_latest_mind_sync(
     background_tasks: BackgroundTasks,
     device_uuid: str = Depends(get_device_uuid),
-) -> MindSyncLatestResponse:
-    """Return latest mind sync archive for current anonymous device."""
+) -> MindSyncLatestResponse | None:
+    """Return latest mind sync archive for current anonymous device, or null if none exists."""
     try:
         client = scoped_client(get_supabase_client(), device_uuid)
         _reap_stale_pending(client, device_uuid, background_tasks=background_tasks)
@@ -992,7 +992,7 @@ def get_latest_mind_sync(
         )
         data = result.data or []
         if not data:
-            raise HTTPException(status_code=404, detail="No mind sync archive found")
+            return None
         return _to_latest_response(data[0])
     except HTTPException:
         raise

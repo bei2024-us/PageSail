@@ -30,13 +30,28 @@ export const autoTriggerMindSyncIfNeeded = async (payload: AutoMindSyncTriggerRe
 
 };
 
-export const fetchLatestMindSync = async () => {
-  try { return await apiFetch<MindSyncArchiveItem>('/api/v1/mind-sync/latest'); }
-  catch (error) {
-    const [latest] = await desktopArchives();
-    if (latest) return latest;
-    throw error;
+let latestMindSyncInFlight: Promise<MindSyncArchiveItem | null> | null = null;
+
+export const fetchLatestMindSync = async (): Promise<MindSyncArchiveItem | null> => {
+  if (latestMindSyncInFlight) {
+    return latestMindSyncInFlight;
   }
+  const request = (async () => {
+    try {
+      const remote = await apiFetch<MindSyncArchiveItem | null>('/api/v1/mind-sync/latest');
+      if (remote) return remote;
+      const [latest] = await desktopArchives();
+      return latest ?? null;
+    } catch (error) {
+      const [latest] = await desktopArchives();
+      if (latest) return latest;
+      throw error;
+    }
+  })().finally(() => {
+    latestMindSyncInFlight = null;
+  });
+  latestMindSyncInFlight = request;
+  return request;
 };
 
 export const fetchMindSyncArchives = async (limit = 20, offset = 0) => {

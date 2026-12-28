@@ -29,20 +29,18 @@ import { readInsightSnapshot, writeInsightSnapshot } from '../offline/insightSna
 import { readCachedDocuments } from '../offline/documentRepository';
 import { computeInsightTreeLayout, relayoutInsightRowPositions } from '../lib/insightTreeLayout';
 import { MathRichText } from '../components/MathRichText';
+import {
+  buildOfflineNodeEvidence,
+  normalizeNodeLabel,
+  summarizeDocument,
+  type OfflineNodeEvidenceItem,
+} from '../lib/insightEvidence';
 
 type GraphEdgeData = {
   weight: number;
 };
 
-type NodeEvidenceItem = {
-  docId: string;
-  title: string;
-  snippet: string;
-  relevance: string;
-  score: number;
-  paragraphId?: string | null;
-  paragraphIndex?: number | null;
-};
+type NodeEvidenceItem = Omit<OfflineNodeEvidenceItem, 'relevance'> & { relevance: string };
 
 const edgeStrokeWidth = (weight: number): number =>
   Math.max(1.2, Math.min(3.4, 0.9 + weight * 2.4));
@@ -50,9 +48,18 @@ const edgeStrokeWidth = (weight: number): number =>
 const edgeStrokeOpacity = (weight: number): number =>
   Math.max(0.38, Math.min(0.92, 0.28 + weight * 0.72));
 
-const EVIDENCE_SCAN_CHAR_LIMIT = 12_000;
 const FLOW_FIT_VIEW_OPTIONS = { padding: 0.2 };
 const FLOW_PRO_OPTIONS = { hideAttribution: true };
+
+let inFlightInsightTreeRequest: Promise<InsightTreeGenerateResponse> | null = null;
+const requestInsightTree = (): Promise<InsightTreeGenerateResponse> => {
+  if (!inFlightInsightTreeRequest) {
+    inFlightInsightTreeRequest = generateInsightTree({ max_nodes: 20 }).finally(() => {
+      inFlightInsightTreeRequest = null;
+    });
+  }
+  return inFlightInsightTreeRequest;
+};
 
 const buildEvidenceCacheKey = (label: string, docIds: string[]): string =>
   `${normalizeNodeLabel(label)}::${docIds.join('|')}`;
@@ -86,110 +93,7 @@ const buildGraphLayout = (data: InsightTreeGenerateResponse): { nodes: Node[]; e
   return { nodes, edges };
 };
 
-const normalizeNodeLabel = (label: string): string =>
-  label.replace(/\s+/g, ' ').trim();
-
-const normalizeSearchText = (text: string): string =>
-  text
-    .replace(/\s+/g, '')
-    .replace(/[“”"'`]/g, '')
-    .toLowerCase();
-
-const buildSearchVariants = (label: string): string[] => {
-  const base = normalizeNodeLabel(label);
-  const compact = base.replace(/\s+/g, '');
-  const lower = compact.toLowerCase();
-  const variants = new Set<string>([
-    base,
-    compact,
-    lower,
-    compact.replace(/\//g, ''),
-    lower.replace(/\//g, ''),
-  ]);
-  if (base === 'A/B测试') {
-    variants.add('AB测试');
-    variants.add('ab测试');
-  }
-  if (base === 'RAG') {
-    variants.add('rag');
-  }
-  return Array.from(variants).filter(Boolean);
-};
-
-const countVariantHits = (text: string, variants: string[]): number => {
-  const normalized = normalizeSearchText(text);
-  if (!normalized) {
-    return 0;
-  }
-  return variants.reduce((total, variant) => {
-    const normalizedVariant = normalizeSearchText(variant);
-    if (!normalizedVariant) {
-      return total;
-    }
-    let startIndex = 0;
-    let count = 0;
-    while (true) {
-      const index = normalized.indexOf(normalizedVariant, startIndex);
-      if (index < 0) {
-        break;
-      }
-      count += 1;
-      startIndex = index + normalizedVariant.length;
-    }
-    return total + count;
-  }, 0);
-};
-
-const summarizeDocument = (raw: string): string => {
-  const cleaned = raw.replace(/\s+/g, ' ').trim();
-  if (!cleaned) {
-    return '暂无摘要';
-  }
-  return cleaned.length > 56 ? `${cleaned.slice(0, 56)}...` : cleaned;
-};
-
-const extractEvidenceSnippet = (raw: string, variants: string[]): string => {
-  const candidates = raw
-    .replace(/\r\n/g, '\n')
-    .split(/\n{2,}|(?<=[。！？!?])/)
-    .map((item) => item.replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
-
-  let best = '';
-  let bestScore = -1;
-  for (const candidate of candidates) {
-    const score = countVariantHits(candidate, variants);
-    if (score > bestScore || (score === bestScore && candidate.length < best.length)) {
-      best = candidate;
-      bestScore = score;
-    }
-  }
-
-  if (!best) {
-    return summarizeDocument(raw);
-  }
-  return best.length > 84 ? `${best.slice(0, 84)}...` : best;
-};
-
-const buildNodeEvidence = (label: string, docs: DocumentItem[]): NodeEvidenceItem[] => {
-  const variants = buildSearchVariants(label);
-  return docs
-    .map((doc) => {
-      const searchableContent = doc.raw_content.slice(0, EVIDENCE_SCAN_CHAR_LIMIT);
-      const titleHits = countVariantHits(doc.title, variants);
-      const bodyHits = countVariantHits(searchableContent, variants);
-      const snippet = extractEvidenceSnippet(searchableContent, variants);
-      return {
-        docId: doc.id,
-        title: normalizeNodeLabel(doc.title),
-        snippet,
-        relevance: titleHits > 0 ? '标题命中' : bodyHits > 0 ? '正文命中' : '关联证据',
-        score: titleHits * 4 + Math.min(4, bodyHits) * 1.5,
-      } satisfies NodeEvidenceItem;
-    })
-    .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, 'zh-CN'))
-    .slice(0, 3);
-};
+const buildNodeEvidence = buildOfflineNodeEvidence;
 
 const buildServerEvidence = async (label: string, docIds: string[]): Promise<NodeEvidenceItem[]> => {
   const uniqueDocIds = Array.from(new Set(docIds.filter(Boolean)));
@@ -351,11 +255,13 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
   const nodeClickRequestSeqRef = React.useRef(0);
   const evidenceCacheRef = React.useRef<Map<string, NodeEvidenceItem[]>>(new Map());
 
-  const loadTree = useCallback(async () => {
+  const loadTree = useCallback(async (isActive?: () => boolean) => {
+    const canCommit = () => (isActive ? isActive() : true);
     setIsLoading(true);
     setLoadError(null);
     try {
-      const response = await generateInsightTree({ max_nodes: 20 });
+      const response = await requestInsightTree();
+      if (!canCommit()) return;
       const graph = buildGraphLayout(response);
       setNodes(graph.nodes);
       setEdges(graph.edges);
@@ -363,6 +269,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
       setLastUpdatedAt(new Date(snapshot.updatedAt));
       setIsUsingSnapshot(false);
     } catch (error) {
+      if (!canCommit()) return;
       const message = error instanceof Error ? error.message : '图谱加载失败';
       const snapshot = readInsightSnapshot();
       if (snapshot) {
@@ -371,62 +278,26 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
         setEdges(graph.edges);
         setLastUpdatedAt(new Date(snapshot.updatedAt));
         setIsUsingSnapshot(true);
-          setLoadError(null);
+        setLoadError(null);
       } else {
         setLoadError(message);
         setNodes([]);
         setEdges([]);
       }
     } finally {
-      setIsLoading(false);
+      if (canCommit()) {
+        setIsLoading(false);
+      }
     }
   }, [setNodes, setEdges]);
 
   useEffect(() => {
     let active = true;
-    const guardedLoad = async () => {
-      setIsLoading(true);
-      setLoadError(null);
-      try {
-        const response = await generateInsightTree({ max_nodes: 20 });
-        if (!active) {
-          return;
-        }
-        const graph = buildGraphLayout(response);
-        setNodes(graph.nodes);
-        setEdges(graph.edges);
-        const snapshot = writeInsightSnapshot(response);
-        setLastUpdatedAt(new Date(snapshot.updatedAt));
-        setIsUsingSnapshot(false);
-      } catch (error) {
-        if (!active) {
-          return;
-        }
-        const message = error instanceof Error ? error.message : '图谱加载失败';
-        const snapshot = readInsightSnapshot();
-        if (snapshot) {
-          const graph = buildGraphLayout(snapshot.data);
-          setNodes(graph.nodes);
-          setEdges(graph.edges);
-          setLastUpdatedAt(new Date(snapshot.updatedAt));
-          setIsUsingSnapshot(true);
-          setLoadError(null);
-        } else {
-          setLoadError(message);
-          setNodes([]);
-          setEdges([]);
-        }
-      } finally {
-        if (active) {
-          setIsLoading(false);
-        }
-      }
-    };
-    guardedLoad();
+    void loadTree(() => active);
     return () => {
       active = false;
     };
-  }, [setNodes, setEdges]);
+  }, [loadTree]);
 
   useEffect(() => {
     let active = true;

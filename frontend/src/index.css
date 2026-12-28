@@ -353,9 +353,6 @@ html[data-theme='dark'] .katex {
 }
 
 /* Semantic accent helpers (recolored from legacy violet to design tokens) */
-.text-gradient-ai {
-  color: var(--ps-accent);
-}
 .bg-gradient-ai {
   background-color: var(--ps-accent);
 }
@@ -380,25 +377,6 @@ html[data-theme='dark'] .katex {
 }
 
 /* Wormhole & Jump Highlights */
-@keyframes ps-wormhole-flash {
-  0% {
-    background-color: transparent;
-    box-shadow: 0 0 0 0 transparent;
-  }
-  18% {
-    background-color: var(--ps-wormhole-bg);
-    box-shadow: 0 0 0 1px var(--ps-wormhole-ring);
-  }
-  100% {
-    background-color: transparent;
-    box-shadow: 0 0 0 0 transparent;
-  }
-}
-.ps-wormhole-hit {
-  border-radius: 10px;
-  animation: ps-wormhole-flash 2.6s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
 .wormhole-vortex-shell {
   background: radial-gradient(circle, var(--ps-wormhole-bg) 0%, transparent 74%);
   border: 1px solid var(--ps-wormhole-ring);
@@ -443,15 +421,6 @@ html[data-theme='dark'] .katex {
 }
 
 /* Audio waveform & voice ripple */
-@keyframes ps-audio-wave {
-  0%, 100% { transform: scaleY(0.28); }
-  50% { transform: scaleY(1); }
-}
-.ps-wave-bar {
-  transform-origin: bottom center;
-  animation: ps-audio-wave 1.1s ease-in-out infinite;
-}
-
 @keyframes ps-ripple-expand {
   0% { transform: scale(0.65); opacity: 0.75; }
   100% { transform: scale(1.65); opacity: 0; }
@@ -684,8 +653,6 @@ dialog[aria-label="关于页航"] {
   .wormhole-jump-hit::before,
   .wormhole-jump-hit::after,
   .wormhole-jump-rail,
-  .ps-wormhole-hit,
-  .ps-wave-bar,
   .ps-ripple-ring,
   .animate-waveform,
   .voice-wave::before,
