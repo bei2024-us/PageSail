@@ -23,6 +23,15 @@ from app.core.db import check_db_connection
 from app.core.errors import log_sanitized_exception, new_trace_id
 from app.core.rate_limit import build_rate_limiter_from_settings
 
+def validate_startup_security_invariants() -> None:
+    if settings.app_env == "production" and not settings.device_secret_auth_required:
+        raise RuntimeError(
+            "DEVICE_SECRET_AUTH_REQUIRED must be true when APP_ENV=production"
+        )
+
+
+validate_startup_security_invariants()
+
 app = FastAPI(title="ReadVerse API", version="0.1.0")
 
 # WA-Q1：进程级限流器挂在 app.state 上；付费端点经 enforce_paid_rate_limit 依赖读取。

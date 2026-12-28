@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import logging
 from typing import Any, Callable
 from uuid import UUID
@@ -382,6 +384,71 @@ def get_latest_document_podcast(
         raise deps.internal_error(exc, label="Get document podcast failed") from exc
 
 
+def _podcast_idempotency_fingerprint(doc_id: str, payload: DocumentPodcastGenerateRequest) -> str:
+    canonical = json.dumps(
+        {
+            "operation": "generate_document_podcast",
+            "payload": {
+                "doc_id": doc_id,
+                "force_regenerate": bool(payload.force_regenerate),
+                "host_a": payload.host_a,
+                "host_b": payload.host_b,
+                "tts_voice": payload.tts_voice,
+                "speech_rate": payload.speech_rate,
+            },
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _is_missing_podcast_idempotency_metadata_column(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return "idempotency_operation" in message or "idempotency_fingerprint" in message
+
+
+def _find_idempotent_podcast(client, device_uuid: str, key: str, fingerprint: str) -> dict | None:
+    try:
+        replay = (
+            client.table("document_podcasts")
+            .select("id, idempotency_operation, idempotency_fingerprint")
+            .eq("device_uuid", device_uuid)
+            .eq("idempotency_key", key)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not _is_missing_podcast_idempotency_metadata_column(exc):
+            raise
+        replay = (
+            client.table("document_podcasts")
+            .select("id")
+            .eq("device_uuid", device_uuid)
+            .eq("idempotency_key", key)
+            .limit(1)
+            .execute()
+        )
+    row = (replay.data or [None])[0]
+    if not row:
+        return None
+    stored_op = row.get("idempotency_operation")
+    stored_fp = row.get("idempotency_fingerprint")
+    if (stored_op is not None and stored_op != "generate_document_podcast") or (
+        stored_fp is not None and stored_fp != fingerprint
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "idempotency_key_conflict",
+                "message": "Idempotency key already used with different request payload",
+            },
+        )
+    return row
+
+
 def generate_document_podcast(
     deps: DocumentPodcastDeps,
     doc_id: UUID,
@@ -393,6 +460,7 @@ def generate_document_podcast(
     """Generate a single-document podcast in isolated table (not mind sync archive)."""
     try:
         key = deps.normalize_idempotency_key(idempotency_key)
+        fingerprint = _podcast_idempotency_fingerprint(str(doc_id), payload)
         client = deps.scoped_client(deps.get_supabase_client(), device_uuid)
         doc_result = (
             client.table("documents")
@@ -408,18 +476,11 @@ def generate_document_podcast(
         doc = docs[0]
 
         if key:
-            replay = (
-                client.table("document_podcasts")
-                .select("id")
-                .eq("device_uuid", device_uuid)
-                .eq("idempotency_key", key)
-                .limit(1)
-                .execute()
-            )
-            if replay.data:
+            replay_row = _find_idempotent_podcast(client, device_uuid, key, fingerprint)
+            if replay_row:
                 details = deps.fetch_document_podcast_details(
                     client=client,
-                    filters=[("id", replay.data[0]["id"]), ("device_uuid", device_uuid)],
+                    filters=[("id", replay_row["id"]), ("device_uuid", device_uuid)],
                     limit=1,
                 )
                 if details:
@@ -466,53 +527,43 @@ def generate_document_podcast(
             doc.get("raw_content", ""),
         )
         deps.logger.info("Document podcast anchors generated: %s turns", len(transcript))
+        insert_payload = {
+            "doc_id": str(doc_id),
+            "device_uuid": device_uuid,
+            "theme": theme,
+            "script_text": script_text,
+            "audio_url": "",
+            "status": "pending",
+            "error_code": None,
+            "error_message": None,
+            "progress_sec": 0,
+            "duration_sec": 0,
+            "transcript": transcript,
+            **(
+                {
+                    "idempotency_key": key,
+                    "idempotency_operation": "generate_document_podcast",
+                    "idempotency_fingerprint": fingerprint,
+                }
+                if key
+                else {}
+            ),
+        }
         try:
-            create_result = (
-                client.table("document_podcasts")
-                .insert(
-                    {
-                        "doc_id": str(doc_id),
-                        "device_uuid": device_uuid,
-                        "theme": theme,
-                        "script_text": script_text,
-                        "audio_url": "",
-                        "status": "pending",
-                        "error_code": None,
-                        "error_message": None,
-                        "progress_sec": 0,
-                        "duration_sec": 0,
-                        "transcript": transcript,
-                        **({"idempotency_key": key} if key else {}),
-                    }
-                )
-                .execute()
-            )
+            create_result = client.table("document_podcasts").insert(insert_payload).execute()
         except Exception as exc:
-            if not deps.has_missing_transcript_column(exc):
+            if not deps.has_missing_transcript_column(exc) and not _is_missing_podcast_idempotency_metadata_column(exc):
                 raise
-            deps.logger.warning(
-                "document_podcasts.transcript column missing, storing legacy payload only. "
-                "Run migration 006_add_document_podcasts_transcript.sql to finish Quest 4.4."
-            )
-            create_result = (
-                client.table("document_podcasts")
-                .insert(
-                    {
-                        "doc_id": str(doc_id),
-                        "device_uuid": device_uuid,
-                        "theme": theme,
-                        "script_text": script_text,
-                        "audio_url": "",
-                        "status": "pending",
-                        "error_code": None,
-                        "error_message": None,
-                        "progress_sec": 0,
-                        "duration_sec": 0,
-                        **({"idempotency_key": key} if key else {}),
-                    }
+            if deps.has_missing_transcript_column(exc):
+                deps.logger.warning(
+                    "document_podcasts.transcript column missing, storing legacy payload only. "
+                    "Run migration 006_add_document_podcasts_transcript.sql to finish Quest 4.4."
                 )
-                .execute()
-            )
+                insert_payload.pop("transcript", None)
+            if _is_missing_podcast_idempotency_metadata_column(exc):
+                insert_payload.pop("idempotency_operation", None)
+                insert_payload.pop("idempotency_fingerprint", None)
+            create_result = client.table("document_podcasts").insert(insert_payload).execute()
         data = create_result.data or []
         if not data:
             raise HTTPException(status_code=500, detail="Failed to create document podcast")
@@ -552,22 +603,17 @@ def generate_document_podcast(
         ):
             try:
                 if key:
-                    replay = (
-                        client.table("document_podcasts")
-                        .select("id")
-                        .eq("device_uuid", device_uuid)
-                        .eq("idempotency_key", key)
-                        .limit(1)
-                        .execute()
-                    )
-                    if replay.data:
+                    replay_row = _find_idempotent_podcast(client, device_uuid, key, fingerprint)
+                    if replay_row:
                         details = deps.fetch_document_podcast_details(
                             client=client,
-                            filters=[("id", replay.data[0]["id"]), ("device_uuid", device_uuid)],
+                            filters=[("id", replay_row["id"]), ("device_uuid", device_uuid)],
                             limit=1,
                         )
                         if details:
                             return deps.to_document_podcast_item(details[0])
+            except HTTPException:
+                raise
             except Exception:
                 deps.logger.exception("Failed to recover idempotent podcast: doc_id=%s", doc_id)
         if "document_podcasts_one_active_per_document" in str(exc) or (

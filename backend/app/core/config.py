@@ -84,9 +84,14 @@ class Settings(BaseSettings):
     qwen_tts_max_input_length: int = 600
     ai_trust_env_proxy: bool = False
 
+    # Runtime environment: production enforces fail-closed security invariants.
+    app_env: Literal["development", "staging", "production"] = "development"
+
     # P0 device boundary hardening. When enabled, every request must provide
     # X-Device-Secret; the backend binds its hash to X-Device-UUID on first use.
     device_secret_auth_required: bool = True
+    # BE-09: refuse silent first-login binding for unbound UUIDs that already own data.
+    allow_legacy_unbound_device_bind: bool = False
 
     # WA-Q1 付费接口限流 + 全局每日配额硬上限（保护答辩现场账单）。
     # 默认阈值：单用户正常阅读/提问远低于 20/min、300/day，不会被误限；
