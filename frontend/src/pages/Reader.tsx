@@ -1,12 +1,9 @@
 import { useShallow } from 'zustand/react/shallow';
-import { classic } from '../lib/quietMode';
-import { scheduledFor } from '../lib/exploration';
 import { shouldDeferReaderBlock } from '../lib/readerBlockDefer';
-import { Ellipsis as ReaderMore, ChevronDown as ExpandIdeas } from 'lucide-react';
+import { Ellipsis as ReaderMore } from 'lucide-react';
 import { Fragment } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
 import { MathRichText } from '../components/MathRichText';
-import { ReaderModeToolbar } from '../components/ReaderModeToolbar';
 import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
 import { ReaderBlockView, ReaderMarkdownImage, renderInlineMarkdown } from '../components/ReaderContentBlocks';
 import { DegradedNoticeCard, WebImportFeedback, WebSourceCard } from '../components/ReaderSourceCards';
@@ -496,8 +493,6 @@ export default function Reader({
     ttsPreferences: state.ttsPreferences,
   })));
   const isDarkMode = theme === 'dark';
-  const moreTools = useRef<HTMLDialogElement>(null);
-  const [isTypographyOpen, setIsTypographyOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('qa');
   const openInspector = useCallback((tab: InspectorTab) => {
@@ -3547,7 +3542,6 @@ export default function Reader({
             setLayoutMode('markdown');
           }
           setIsOutlineOpen(next);
-          setIsTypographyOpen(false);
         }}
         hasOutlineOrFold={Boolean(!readerReadBlockReason && (readingBlocks.length > 0 || currentReadingDocument))}
         lowIndexable={currentReadingDocument?.indexability_level === 'caution' || currentReadingDocument?.indexability_level === 'blocked'}
@@ -3574,9 +3568,6 @@ export default function Reader({
           }
         }}
       />
-
-      {/* Hidden legacy dialog ref retained safely */}
-      <dialog ref={moreTools} className="hidden" />
 
       {/* Prototype 3-Pane Editorial Workbench */}
       <div className="flex-1 flex min-w-0">
@@ -4491,25 +4482,6 @@ export default function Reader({
           </>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-
-function ReaderIdeas({id,children}:{id:string;children:React.ReactNode}) {
-  const [expanded,setExpanded] = useState(()=>scheduledFor(id));
-  if (classic) return <>{children}</>;
-  return (
-    <div className="my-3 font-sans text-sm tracking-normal">
-      <button
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-        className="ps-btn-secondary h-8 px-3 text-xs"
-      >
-        <Compass size={13} />
-        <span>联想与探索</span>
-        <ExpandIdeas size={13} className={expanded ? 'rotate-180 transition-transform' : 'transition-transform'} />
-      </button>
-      <div hidden={!expanded}>{children}</div>
     </div>
   );
 }

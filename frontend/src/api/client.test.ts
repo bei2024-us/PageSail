@@ -171,3 +171,24 @@ test('apiFetch preserves structured backend error message and trace_id', async (
     globalThis.fetch = originalFetch;
   }
 });
+
+test('apiFetch parses top-level error envelope and returns undefined for 204', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (() =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({ code: 'internal_error', message: '服务暂时出错', trace_id: 'tr-500' }),
+        { status: 500, statusText: 'Internal Server Error', headers: { 'content-type': 'application/json' } },
+      ),
+    )) as typeof fetch;
+
+  try {
+    await assert.rejects(apiFetch('/api/boom'), /服务暂时出错（trace tr-500）/);
+    globalThis.fetch = (() =>
+      Promise.resolve(new Response(null, { status: 204, statusText: 'No Content' }))) as typeof fetch;
+    assert.equal(await apiFetch('/api/empty'), undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

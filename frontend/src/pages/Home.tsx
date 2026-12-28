@@ -89,7 +89,6 @@ import { syncAllVectorDeltaPages } from '../offline/vectorSyncRunner';
 import { readLocalEmbeddingModelState } from '../offline/localEmbeddingModelManager';
 import { startLocalEmbeddingBackfill } from '../offline/localEmbeddingTasks';
 import {
-  evictVectorDocs,
   getEvictedVectorDocIds,
   getEvictedVectorDocs,
   restoreVectorDocs,
@@ -336,13 +335,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
   const [localVectorChunkCount, setLocalVectorChunkCount] = useState(0);
   const [activeVectorDocs, setActiveVectorDocs] = useState<LocalVectorDocSummary[]>([]);
   const [evictedVectorDocs, setEvictedVectorDocs] = useState<EvictedVectorDoc[]>([]);
-  const [isVectorSyncLoading, setIsVectorSyncLoading] = useState(false);
-  const [vectorSyncError, setVectorSyncError] = useState<string | null>(null);
   const vectorSyncInFlightRef = useRef<Set<string>>(new Set());
-  const [vectorActionMessage, setVectorActionMessage] = useState<string | null>(null);
-  const [isVectorCenterOpen, setIsVectorCenterOpen] = useState(false);
-  const [selectedEvictDocIds, setSelectedEvictDocIds] = useState<string[]>([]);
-  const [selectedRestoreDocIds, setSelectedRestoreDocIds] = useState<string[]>([]);
   const [hiddenDocumentIds, setHiddenDocumentIds] = useState<string[]>(() => readHiddenDocumentIds());
   const [manageAnchor, setManageAnchor] = useState<DOMRect | null>(null);
   const [managedDocument, setManagedDocument] = useState<DocumentItem | null>(null);
@@ -454,10 +447,13 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         const latest = await fetchLatestMindSync();
         if (
           !cancelled &&
+          latest &&
           latest.status === 'ready' &&
           !isMindSyncArchiveRead(latest.archive_id)
         ) {
           setLatestUnreadMindSync(latest);
+        } else if (!cancelled) {
+          setLatestUnreadMindSync(null);
         }
       } catch {
         if (!cancelled) {
@@ -491,7 +487,6 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
     isSearchExpanded ||
     Boolean(activeFabPanel) ||
     Boolean(managedDocument) ||
-    isVectorCenterOpen ||
     isDrawerOpen ||
     isAboutOpen;
 
@@ -668,14 +663,14 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
         const completed = result.lastResponse.chunks.map((chunk) => chunk.doc_id);
         const exhausted = recordVectorSyncAttempt(eligible, completed);
         if (exhausted.length) {
-          setVectorSyncError(`${exhausted.length} 篇文档的索引尚未就绪，请在资源管理中手动同步或重建索引。`);
+          console.warn(`[VectorSync] ${exhausted.length} docs exhausted auto-sync retries`);
         }
         refreshVectorOverview();
         startBackgroundEmbeddingBackfillIfReady();
       } catch {
         const exhausted = recordVectorSyncTransportError(eligible);
         if (exhausted.length) {
-          setVectorSyncError(`${exhausted.length} 篇文档向量同步多次失败，请在资源管理中手动重试。`);
+          console.warn(`[VectorSync] ${exhausted.length} docs hit repeated vector sync transport errors`);
         }
       } finally {
         eligible.forEach((id) => vectorSyncInFlightRef.current.delete(id));
@@ -836,14 +831,12 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
           return;
         }
         setRemoteVectorStatus(status);
-        setVectorSyncError(null);
         clearAutoNetworkBackoff();
       } catch {
         if (stopped) {
           return;
         }
         enterAutoNetworkBackoff();
-        setVectorSyncError('向量状态暂不可用，稍后可重试同步。');
       }
     };
 
@@ -852,135 +845,6 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
       stopped = true;
     };
   }, [refreshVectorOverview]);
-
-  useEffect(() => {
-    if (!isVectorCenterOpen) {
-      setSelectedEvictDocIds([]);
-      setSelectedRestoreDocIds([]);
-    }
-  }, [isVectorCenterOpen]);
-
-  const handleManualVectorSync = async () => {
-    setIsVectorSyncLoading(true);
-    setVectorSyncError(null);
-    try {
-      const syncResult = await syncAllVectorDeltaPages({
-        excludedDocIds: getEvictedVectorDocIds(),
-        onProgress: ({ batch, synced, total }) =>
-          setVectorActionMessage(`正在同步第 ${batch} 批：已同步 ${synced} / ${total}。`),
-      });
-      const { snapshot, syncedCount, retainedCount, lastResponse: result } = syncResult;
-      clearPendingVectorSyncForDocs(snapshot.chunks.map((chunk) => chunk.docId));
-      const nextMeta = readLocalVectorSyncMeta();
-      setVectorSyncMeta(nextMeta);
-      setRemoteVectorStatus({
-        device_uuid: result.device_uuid,
-        server_version: result.server_version,
-        total_vectors: result.total_vectors,
-        collection_name: result.collection_name,
-      });
-      setLocalVectorChunkCount(snapshot.chunks.length);
-      const queuedBackfill = startBackgroundEmbeddingBackfillIfReady();
-      setVectorActionMessage(
-        syncedCount > 0
-          ? `服务端已同步 ${syncedCount} 条，本机保留 ${retainedCount} 条${
-              syncedCount > retainedCount ? `，按容量策略淘汰 ${syncedCount - retainedCount} 条` : ''
-            }${queuedBackfill ? '，端侧语义向量将在后台增量回填' : ''}。`
-          : `向量版本已是最新（${result.server_version}）。`,
-      );
-      refreshVectorOverview();
-      clearAutoNetworkBackoff();
-    } catch {
-      enterAutoNetworkBackoff();
-      setVectorSyncError('向量同步失败，请检查网络后重试。');
-    } finally {
-      setIsVectorSyncLoading(false);
-    }
-  };
-
-  const handleEvictLeastRecentlyUsed = async () => {
-    await ensureLocalVectorStoreHydrated();
-    const targets = pickLeastRecentlyAccessedDocs(3);
-    if (targets.length === 0) {
-      setVectorActionMessage('当前没有可清理的本地向量文档。');
-      return;
-    }
-
-    const nextSnapshot = removeVectorDocsByIds(targets.map((item) => item.docId));
-    evictVectorDocs(targets);
-    setSelectedEvictDocIds([]);
-    refreshVectorOverview();
-    setVectorActionMessage(
-      `已按最久未访问清理 ${targets.length} 篇文档，本地剩余 ${nextSnapshot?.chunks.length ?? 0} 条向量。`,
-    );
-  };
-
-  const handleEvictSelectedDocs = async () => {
-    await ensureLocalVectorStoreHydrated();
-    if (selectedEvictDocIds.length === 0) {
-      setVectorActionMessage('请先勾选至少一篇活跃文档，再执行立即淘汰。');
-      return;
-    }
-
-    const targets = activeVectorDocs.filter((item) => selectedEvictDocIds.includes(item.docId));
-    if (targets.length === 0) {
-      setVectorActionMessage('选中的文档已不在当前活跃向量集合中。');
-      return;
-    }
-
-    removeVectorDocsByIds(targets.map((item) => item.docId));
-    evictVectorDocs(targets);
-    setSelectedEvictDocIds([]);
-    refreshVectorOverview();
-    setVectorActionMessage(`已立即淘汰 ${targets.length} 篇文档的本地向量副本。`);
-  };
-
-  const handleRestoreSelectedDocs = async () => {
-    if (selectedRestoreDocIds.length === 0) {
-      setVectorActionMessage('请先勾选至少一篇待恢复文档。');
-      return;
-    }
-    if (!canAttemptAutoNetwork()) {
-      setVectorActionMessage('当前离线，恢复所选需要联网后再执行。');
-      return;
-    }
-
-    setIsVectorSyncLoading(true);
-    setVectorSyncError(null);
-    try {
-      const nextExcludedDocIds = getEvictedVectorDocIds().filter(
-        (docId) => !selectedRestoreDocIds.includes(docId),
-      );
-      const syncResult = await syncAllVectorDeltaPages({
-        docIds: selectedRestoreDocIds,
-        excludedDocIds: nextExcludedDocIds,
-      });
-      const { snapshot, lastResponse: result } = syncResult;
-      const nextMeta = readLocalVectorSyncMeta();
-      setVectorSyncMeta(nextMeta);
-      setRemoteVectorStatus({
-        device_uuid: result.device_uuid,
-        server_version: result.server_version,
-        total_vectors: result.total_vectors,
-        collection_name: result.collection_name,
-      });
-      restoreVectorDocs(selectedRestoreDocIds);
-      setSelectedRestoreDocIds([]);
-      refreshVectorOverview();
-      const queuedBackfill = startBackgroundEmbeddingBackfillIfReady();
-      setVectorActionMessage(
-        `已恢复 ${selectedRestoreDocIds.length} 篇文档，本地当前共 ${snapshot.chunks.length} 条向量${
-          queuedBackfill ? '，端侧语义向量将在后台增量回填' : ''
-        }。`,
-      );
-      clearAutoNetworkBackoff();
-    } catch {
-      enterAutoNetworkBackoff();
-      setVectorSyncError('恢复所选失败，请检查网络后重试。');
-    } finally {
-      setIsVectorSyncLoading(false);
-    }
-  };
 
   useEffect(() => {
     setRenameDraftTitle(managedDocument?.title || '');
