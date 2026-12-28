@@ -1,5 +1,4 @@
-// npm install @xyflow/react
-import React, { useCallback, useEffect } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -10,198 +9,163 @@ import {
   BackgroundVariant,
   Handle,
   Position,
-  NodeProps,
-  Edge,
-  Node,
+  type NodeProps,
+  type Edge,
+  type Node,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useAppStore } from '../store/useAppStore';
-import { Plus, Minus, Maximize, ZoomIn, ZoomOut, ArrowLeft, X, RotateCw } from 'lucide-react';
+import { ArrowLeft, Maximize, RotateCw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
 import { EXPLORE_TABS, SectionSubNav } from '../components/SectionSubNav';
-import type { AppView } from '../lib/navigation';
-import { fetchInsightTreeEvidence, generateInsightTree } from '../api/insightTree';
-import type { InsightTreeGenerateResponse } from '../types/insightTree';
-import { cn } from '../lib/utils';
-import { fetchDocuments } from '../api/documents';
-import type { DocumentItem } from '../types/document';
-import { buildImageEvidence } from '../lib/image-evidence';
-import { readInsightSnapshot, writeInsightSnapshot } from '../offline/insightSnapshot';
-import { readCachedDocuments } from '../offline/documentRepository';
-import { computeInsightTreeLayout, relayoutInsightRowPositions } from '../lib/insightTreeLayout';
-import { MathRichText } from '../components/MathRichText';
+import { KnowledgeEvidenceInspector } from '../components/KnowledgeEvidenceInspector';
+import { KnowledgeEgoGraphPanel } from '../components/KnowledgeEgoGraphPanel';
 import {
-  buildOfflineNodeEvidence,
-  normalizeNodeLabel,
-  summarizeDocument,
-  type OfflineNodeEvidenceItem,
-} from '../lib/insightEvidence';
+  enhanceKnowledgeGraph,
+  fetchKnowledgeEgoGraph,
+  fetchKnowledgeGraphOverview,
+  fetchKnowledgeNodeEvidence,
+  syncKnowledgeGraph,
+} from '../api/knowledgeGraph';
+import { generateInsightTree } from '../api/insightTree';
+import { fetchDocuments } from '../api/documents';
+import { readCachedDocuments } from '../offline/documentRepository';
+import {
+  convertLegacyTreeToOverview,
+  readGraphSnapshotV2,
+  writeGraphSnapshotV2,
+  writeInsightSnapshot,
+} from '../offline/insightSnapshot';
+import { NODE_TYPE_LABELS, type PodcastBridgeConfig } from '../lib/egoGraphLayout';
+import { computeInsightTreeLayout } from '../lib/insightTreeLayout';
+import { cn } from '../lib/utils';
+import { useAppStore, type TranscriptItem } from '../store/useAppStore';
+import { evidenceRefToReaderTarget, type EvidenceRef } from '../types/evidence';
+import type { AppView } from '../lib/navigation';
+import type { DocumentItem } from '../types/document';
+import type {
+  KnowledgeEdgeItem,
+  KnowledgeGraphOverviewResponse,
+  KnowledgeNodeItem,
+  RelationFilterGroup,
+} from '../types/knowledgeGraph';
+import { RELATION_FILTER_GROUPS } from '../types/knowledgeGraph';
+import type { PodcastEpisodeItem, PodcastHostVoice } from '../types/podcastStudio';
 
-type GraphEdgeData = {
-  weight: number;
-};
-
-type NodeEvidenceItem = Omit<OfflineNodeEvidenceItem, 'relevance'> & { relevance: string };
-
-const edgeStrokeWidth = (weight: number): number =>
-  Math.max(1.2, Math.min(3.4, 0.9 + weight * 2.4));
-
-const edgeStrokeOpacity = (weight: number): number =>
-  Math.max(0.38, Math.min(0.92, 0.28 + weight * 0.72));
+const PodcastStudioDrawer = lazy(() => import('../components/PodcastStudioDrawer'));
 
 const FLOW_FIT_VIEW_OPTIONS = { padding: 0.2 };
 const FLOW_PRO_OPTIONS = { hideAttribution: true };
 
-let inFlightInsightTreeRequest: Promise<InsightTreeGenerateResponse> | null = null;
-const requestInsightTree = (): Promise<InsightTreeGenerateResponse> => {
-  if (!inFlightInsightTreeRequest) {
-    inFlightInsightTreeRequest = generateInsightTree({ max_nodes: 20 }).finally(() => {
-      inFlightInsightTreeRequest = null;
-    });
-  }
-  return inFlightInsightTreeRequest;
-};
+const FILTER_OPTIONS: Array<{ key: RelationFilterGroup; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'conflict', label: '冲突对照' },
+  { key: 'support', label: '支持依赖' },
+  { key: 'memory', label: '笔记记忆' },
+  { key: 'document', label: '文档关联' },
+];
 
-const buildEvidenceCacheKey = (label: string, docIds: string[]): string =>
-  `${normalizeNodeLabel(label)}::${docIds.join('|')}`;
+type ViewMode = 'overview' | 'ego';
 
-const buildGraphLayout = (data: InsightTreeGenerateResponse): { nodes: Node[]; edges: Edge[] } => {
-  const nodes: Node[] = computeInsightTreeLayout(data).map((item) => ({
-    id: item.id,
-    type: 'techZen',
-    position: { x: item.x, y: item.y },
-    data: {
-      label: item.label,
-      docIds: item.docIds,
-      isRoot: item.isRoot,
-      hasChildren: item.hasChildren,
-      isExpanded: true,
-    },
-  }));
-
-  const edges: Edge[] = data.edges.map((edge, index) => ({
-    id: `e-${edge.source}-${edge.target}-${index}`,
-    source: edge.source,
-    target: edge.target,
-    type: 'smoothstep',
-    data: { weight: edge.weight } satisfies GraphEdgeData,
-    style: {
-      stroke: 'var(--ps-ink-muted)',
-      strokeWidth: edgeStrokeWidth(edge.weight),
-      opacity: edgeStrokeOpacity(edge.weight),
-    },
-  }));
-  return { nodes, edges };
-};
-
-const buildNodeEvidence = buildOfflineNodeEvidence;
-
-const buildServerEvidence = async (label: string, docIds: string[]): Promise<NodeEvidenceItem[]> => {
-  const uniqueDocIds = Array.from(new Set(docIds.filter(Boolean)));
-  if (uniqueDocIds.length === 0) {
-    return [];
-  }
-  const chunkSize = 20;
-  const chunks: string[][] = [];
-  for (let i = 0; i < uniqueDocIds.length; i += chunkSize) {
-    chunks.push(uniqueDocIds.slice(i, i + chunkSize));
-  }
-  const responses = await Promise.all(
-    chunks.map((chunk) =>
-      fetchInsightTreeEvidence({
-        label,
-        doc_ids: chunk,
-      }),
-    ),
-  );
-  const seen = new Set<string>();
-  const merged: NodeEvidenceItem[] = [];
-  for (const response of responses) {
-    for (const item of response.evidence) {
-      const key = `${item.doc_id}::${item.paragraph_id ?? ''}::${item.snippet}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push({
-        docId: item.doc_id,
-        title: normalizeNodeLabel(item.title),
-        snippet: item.snippet,
-        relevance: item.relevance,
-        score: item.score,
-        paragraphId: item.paragraph_id ?? null,
-        paragraphIndex: item.paragraph_index ?? null,
-      });
-    }
-  }
-  return merged.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title, 'zh-CN')).slice(0, 3);
-};
-
-const buildNodeInsight = (
-  label: string,
-  docs: DocumentItem[],
-  evidence: NodeEvidenceItem[],
-): string => {
-  const totalDocs = docs.length;
-  if (totalDocs === 0) {
-    return `“${label}”目前还缺少可解释证据，建议继续补充阅读材料。`;
-  }
-
-  const anchorTitles = evidence
-    .slice(0, 2)
-    .map((item) => `《${item.title}》`)
-    .join('、');
-
-  if (!anchorTitles) {
-    return `“${label}”关联到 ${totalDocs} 篇文档，正在补充可回跳的来源证据。`;
-  }
-
-  if (totalDocs === 1) {
-    return `“${label}”当前主要落在 ${anchorTitles} 这一篇文档中，建议先从该文回看上下文证据。`;
-  }
-
-  const titleMatchCount = evidence.filter((item) => item.relevance === '标题命中').length;
-  const explanationTail =
-    titleMatchCount >= 1
-      ? '标题与正文证据能够互相印证，说明这个主题聚合较稳定。'
-      : '目前主要依赖正文证据聚合，建议结合关联文档交叉验证。';
-
-  return `“${label}”在 ${totalDocs} 篇文档中重复出现，当前最强证据集中在 ${anchorTitles}。${explanationTail}`;
-};
-
-const mapDocumentsById = (docs: DocumentItem[]): Record<string, DocumentItem> =>
-  docs.reduce<Record<string, DocumentItem>>((acc, item) => {
+function mapDocumentsById(docs: DocumentItem[]): Record<string, DocumentItem> {
+  return docs.reduce<Record<string, DocumentItem>>((acc, item) => {
     acc[item.id] = item;
     return acc;
   }, {});
+}
 
-// 2. Custom Node Component
-const TechZenNode = ({ id, data }: NodeProps) => {
-  const isRoot = data.isRoot as boolean;
-  const hasChildren = data.hasChildren as boolean;
-  const isExpanded = data.isExpanded as boolean;
+function buildOverviewLayout(
+  overview: KnowledgeGraphOverviewResponse,
+): { nodes: Node[]; edges: Edge[] } {
+  const nonDocNodes = overview.nodes.filter((n) => n.node_type !== 'document');
+  const displayNodes = nonDocNodes.length >= 2 ? overview.nodes : overview.nodes;
+  const layoutData = {
+    nodes: [
+      { id: 'root', label: '阅读认知网络', doc_ids: [] },
+      ...displayNodes.map((n) => ({ id: n.id, label: n.label, doc_ids: n.doc_ids })),
+    ],
+    edges: [
+      ...displayNodes
+        .filter((n) => n.node_type !== 'document' || nonDocNodes.length === 0)
+        .slice(0, 12)
+        .map((n) => ({ source: 'root', target: n.id, weight: 0.7 })),
+      ...overview.edges.map((e) => ({
+        source: e.source,
+        target: e.target,
+        weight: e.weight,
+      })),
+    ],
+  };
+
+  const nodesById = new Map(displayNodes.map((n) => [n.id, n]));
+  const positioned = computeInsightTreeLayout(layoutData);
+  const nodes: Node[] = positioned.map((item) => {
+    const raw = nodesById.get(item.id);
+    return {
+      id: item.id,
+      type: 'techZen',
+      position: { x: item.x, y: item.y },
+      data: {
+        label: item.label,
+        isRoot: item.isRoot,
+        nodeType: raw?.node_type ?? null,
+        hasConflict: Boolean(raw && raw.conflict_count > 0),
+        rawNode: raw ?? null,
+      },
+    };
+  });
+
+  const edgeByPair = new Map<string, KnowledgeEdgeItem>();
+  for (const e of overview.edges) {
+    edgeByPair.set(`${e.source}::${e.target}`, e);
+  }
+  const visibleIds = new Set(nodes.map((n) => n.id));
+  const edges: Edge[] = layoutData.edges
+    .filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target))
+    .map((edge, idx) => {
+      const raw = edgeByPair.get(`${edge.source}::${edge.target}`);
+      const isConflict = Boolean(raw?.is_conflict);
+      return {
+        id: raw?.id || `e-${edge.source}-${edge.target}-${idx}`,
+        source: edge.source,
+        target: edge.target,
+        type: 'smoothstep',
+        style: {
+          stroke: isConflict ? 'var(--ps-warn)' : 'var(--ps-ink-muted)',
+          strokeWidth: isConflict ? 2.4 : Math.max(1.2, Math.min(3.0, 0.9 + edge.weight * 1.8)),
+          strokeDasharray: isConflict ? '6 4' : undefined,
+          opacity: isConflict ? 0.92 : Math.max(0.38, Math.min(0.85, 0.28 + edge.weight * 0.62)),
+        },
+      };
+    });
+
+  return { nodes, edges };
+}
+
+const TechZenNode = ({ data }: NodeProps) => {
+  const isRoot = Boolean(data.isRoot);
+  const hasConflict = Boolean(data.hasConflict);
+  const nodeType = data.nodeType as KnowledgeNodeItem['node_type'] | null;
+  const label = String(data.label ?? '');
 
   return (
-    <div className={cn(
-      'relative flex cursor-pointer items-center gap-3 rounded-[var(--ps-radius-panel)] border px-5 py-2.5 transition-colors',
-      isRoot
-        ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[color:var(--ps-accent-ink)]'
-        : 'border-[var(--ps-border-strong)] bg-[var(--ps-surface)] text-[color:var(--ps-ink)] hover:border-[var(--ps-accent)]',
-    )}>
-      <Handle type="target" position={Position.Top} className="opacity-0" />
-      
-      <span
-        title={data.label as string}
-        className="max-w-[260px] truncate text-[13px] font-medium"
-      >
-        {data.label as string}
-      </span>
-      
-      {hasChildren && (
-        <button type="button" aria-expanded={isExpanded} aria-label={`${isExpanded ? '收起' : '展开'}${data.label}`}
-          onClick={event => { event.stopPropagation(); (data.onToggle as (id: string) => void)(id); }}
-          className="nodrag nopan flex size-8 items-center justify-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
-          {isExpanded ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-        </button>
+    <div
+      className={cn(
+        'relative flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--ps-radius-panel)] border px-4 py-2 transition-colors',
+        isRoot
+          ? 'border-[var(--ps-accent)] bg-[var(--ps-accent)] text-[color:var(--ps-accent-ink)]'
+          : hasConflict
+            ? 'border-[var(--ps-warn)] bg-[var(--ps-surface)] text-[color:var(--ps-ink)] hover:border-[var(--ps-accent)]'
+            : 'border-[var(--ps-border-strong)] bg-[var(--ps-surface)] text-[color:var(--ps-ink)] hover:border-[var(--ps-accent)]',
       )}
-
+    >
+      <Handle type="target" position={Position.Top} className="opacity-0" />
+      {!isRoot && nodeType && (
+        <span className="shrink-0 text-[10.5px] text-[color:var(--ps-ink-muted)]">
+          {NODE_TYPE_LABELS[nodeType]}
+        </span>
+      )}
+      <span title={label} className="max-w-[220px] truncate text-[13px] font-medium">
+        {label}
+      </span>
       <Handle type="source" position={Position.Bottom} className="opacity-0" />
     </div>
   );
@@ -209,27 +173,39 @@ const TechZenNode = ({ id, data }: NodeProps) => {
 
 const nodeTypes = { techZen: TechZenNode };
 
-// 3. Custom Controls Panel
 const ControlsPanel = () => {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
-
   return (
-    <div className="ps-card-elevated absolute right-4 top-4 z-10 flex items-center p-1">
-      <button onClick={() => zoomIn()} aria-label="放大" className="ps-btn-ghost p-3">
-        <ZoomIn className="w-4 h-4" />
+    <div className="ps-card-elevated absolute right-3 top-3 z-10 flex items-center p-1">
+      <button
+        type="button"
+        onClick={() => zoomIn()}
+        aria-label="放大"
+        className="ps-btn-ghost flex min-h-11 min-w-11 items-center justify-center p-0 sm:min-h-9 sm:min-w-9"
+      >
+        <ZoomIn className="size-4" aria-hidden="true" />
       </button>
-      <button onClick={() => zoomOut()} aria-label="缩小" className="ps-btn-ghost p-3">
-        <ZoomOut className="w-4 h-4" />
+      <button
+        type="button"
+        onClick={() => zoomOut()}
+        aria-label="缩小"
+        className="ps-btn-ghost flex min-h-11 min-w-11 items-center justify-center p-0 sm:min-h-9 sm:min-w-9"
+      >
+        <ZoomOut className="size-4" aria-hidden="true" />
       </button>
       <div className="mx-1 h-4 w-px bg-[var(--ps-border)]" />
-      <button onClick={() => fitView({ duration: 800 })} aria-label="适应画布" className="ps-btn-ghost p-3">
-        <Maximize className="w-4 h-4" />
+      <button
+        type="button"
+        onClick={() => fitView({ duration: 500 })}
+        aria-label="适应画布"
+        className="ps-btn-ghost flex min-h-11 min-w-11 items-center justify-center p-0 sm:min-h-9 sm:min-w-9"
+      >
+        <Maximize className="size-4" aria-hidden="true" />
       </button>
     </div>
   );
 };
 
-// 4. Main Flow Component
 type InsightTreeProps = {
   onBack?: () => void;
   onNavigate?: (view: AppView) => void;
@@ -239,261 +215,310 @@ type InsightTreeProps = {
 const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProps) => {
   const ensureDocumentDetail = useAppStore((state) => state.ensureDocumentDetail);
   const setPendingWormholeTarget = useAppStore((state) => state.setPendingWormholeTarget);
+  const setAudioData = useAppStore((state) => state.setAudioData);
+  const seekTo = useAppStore((state) => state.seekTo);
+  const ttsPreferences = useAppStore((state) => state.ttsPreferences);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [loadError, setLoadError] = React.useState<string | null>(null);
-  const [lastUpdatedAt, setLastUpdatedAt] = React.useState<Date | null>(null);
-  const [isUsingSnapshot, setIsUsingSnapshot] = React.useState(false);
-  const [documentsById, setDocumentsById] = React.useState<Record<string, DocumentItem>>(() => mapDocumentsById(readCachedDocuments()));
-  const [selectedNodeLabel, setSelectedNodeLabel] = React.useState<string>('');
-  const [selectedNodeDocs, setSelectedNodeDocs] = React.useState<DocumentItem[]>([]);
-  const [selectedNodeInsight, setSelectedNodeInsight] = React.useState<string>('');
-  const [selectedNodeEvidence, setSelectedNodeEvidence] = React.useState<NodeEvidenceItem[]>([]);
-  const [selectedNodeEvidenceLoading, setSelectedNodeEvidenceLoading] = React.useState(false);
-  const nodeClickRequestSeqRef = React.useRef(0);
-  const evidenceCacheRef = React.useRef<Map<string, NodeEvidenceItem[]>>(new Map());
+  const [overview, setOverview] = useState<KnowledgeGraphOverviewResponse | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('overview');
+  const [relationFilter, setRelationFilter] = useState<RelationFilterGroup>('all');
+  const [isLoading, setIsLoading] = useState(true);
+  const [isEnhancing, setIsEnhancing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+  const [isUsingSnapshot, setIsUsingSnapshot] = useState(false);
+  const [documentsById, setDocumentsById] = useState<Record<string, DocumentItem>>(() =>
+    mapDocumentsById(readCachedDocuments()),
+  );
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  );
 
-  const loadTree = useCallback(async (isActive?: () => boolean) => {
-    const canCommit = () => (isActive ? isActive() : true);
-    setIsLoading(true);
-    setLoadError(null);
-    try {
-      const response = await requestInsightTree();
-      if (!canCommit()) return;
-      const graph = buildGraphLayout(response);
-      setNodes(graph.nodes);
-      setEdges(graph.edges);
-      const snapshot = writeInsightSnapshot(response);
-      setLastUpdatedAt(new Date(snapshot.updatedAt));
-      setIsUsingSnapshot(false);
-    } catch (error) {
-      if (!canCommit()) return;
-      const message = error instanceof Error ? error.message : '图谱加载失败';
-      const snapshot = readInsightSnapshot();
-      if (snapshot) {
-        const graph = buildGraphLayout(snapshot.data);
-        setNodes(graph.nodes);
-        setEdges(graph.edges);
-        setLastUpdatedAt(new Date(snapshot.updatedAt));
-        setIsUsingSnapshot(true);
-        setLoadError(null);
-      } else {
-        setLoadError(message);
-        setNodes([]);
-        setEdges([]);
-      }
-    } finally {
-      if (canCommit()) {
+  // Selected node & L2 Ego-Graph state
+  const [selectedNode, setSelectedNode] = useState<KnowledgeNodeItem | null>(null);
+  const [egoTrail, setEgoTrail] = useState<KnowledgeNodeItem[]>([]);
+  const [egoNodes, setEgoNodes] = useState<KnowledgeNodeItem[]>([]);
+  const [egoEdges, setEgoEdges] = useState<KnowledgeEdgeItem[]>([]);
+  const [egoTruncated, setEgoTruncated] = useState(0);
+  const [egoLoading, setEgoLoading] = useState(false);
+
+  // L3 Evidence state
+  const [evidenceRefs, setEvidenceRefs] = useState<EvidenceRef[]>([]);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const requestSeqRef = useRef(0);
+
+  // Podcast studio bridge state
+  const [bridgeConfig, setBridgeConfig] = useState<PodcastBridgeConfig | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const applyOverview = useCallback(
+    (next: KnowledgeGraphOverviewResponse) => {
+      setOverview(next);
+      const layout = buildOverviewLayout(next);
+      setNodes(layout.nodes);
+      setEdges(layout.edges);
+    },
+    [setEdges, setNodes],
+  );
+
+  const loadGraph = useCallback(
+    async (options: { sync?: boolean; filter?: RelationFilterGroup } = {}) => {
+      const activeFilter = options.filter ?? relationFilter;
+      const relationTypes = RELATION_FILTER_GROUPS[activeFilter] ?? undefined;
+      setIsLoading(true);
+      setLoadError(null);
+      setNotice(null);
+      try {
+        const next = options.sync
+          ? (await syncKnowledgeGraph({})).overview
+          : await fetchKnowledgeGraphOverview({ maxNodes: 40, relationTypes });
+        applyOverview(next);
+        setLastUpdatedAt(new Date(next.updated_at || Date.now()));
+        setIsUsingSnapshot(false);
+        void writeGraphSnapshotV2(next);
+      } catch {
+        // Fallback 1: legacy /api/v1/insight-tree/generate
+        try {
+          const legacy = await generateInsightTree({ max_nodes: 20 });
+          const converted = convertLegacyTreeToOverview(legacy);
+          applyOverview(converted);
+          setLastUpdatedAt(new Date(converted.updated_at));
+          setIsUsingSnapshot(false);
+          writeInsightSnapshot(legacy);
+          void writeGraphSnapshotV2(converted);
+        } catch (legacyError) {
+          // Fallback 2: offline GraphSnapshotV2 (or V1 converted)
+          const snapshot = await readGraphSnapshotV2();
+          if (snapshot) {
+            applyOverview(snapshot.overview);
+            setLastUpdatedAt(new Date(snapshot.updatedAt));
+            setIsUsingSnapshot(true);
+            setLoadError(null);
+          } else {
+            setLoadError(legacyError instanceof Error ? legacyError.message : '图谱加载失败');
+            setNodes([]);
+            setEdges([]);
+          }
+        }
+      } finally {
         setIsLoading(false);
       }
-    }
-  }, [setNodes, setEdges]);
+    },
+    [applyOverview, relationFilter, setEdges, setNodes],
+  );
+
+  useEffect(() => {
+    void loadGraph({ filter: 'all' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let active = true;
-    void loadTree(() => active);
-    return () => {
-      active = false;
-    };
-  }, [loadTree]);
-
-  useEffect(() => {
-    let active = true;
-    const loadDocs = async () => {
-      try {
-        const docs = await fetchDocuments();
-        if (!active) {
-          return;
-        }
-        setDocumentsById(mapDocumentsById(docs));
-      } catch {
-        if (active) {
-          const cachedDocs = readCachedDocuments();
-          setDocumentsById(mapDocumentsById(cachedDocs));
-        }
-      }
-    };
-    loadDocs();
+    fetchDocuments()
+      .then((docs) => {
+        if (active) setDocumentsById(mapDocumentsById(docs));
+      })
+      .catch(() => {
+        if (active) setDocumentsById(mapDocumentsById(readCachedDocuments()));
+      });
     return () => {
       active = false;
     };
   }, []);
 
+  const loadLocalNeighborSubset = useCallback(
+    (center: KnowledgeNodeItem, filter: RelationFilterGroup) => {
+      if (!overview) return;
+      const allowed = RELATION_FILTER_GROUPS[filter];
+      const incident = overview.edges.filter((e) => {
+        const touches = e.source === center.id || e.target === center.id;
+        if (!touches) return false;
+        return !allowed || allowed.includes(e.relation_type);
+      });
+      const neighborIds = new Set<string>([center.id]);
+      for (const e of incident) {
+        neighborIds.add(e.source);
+        neighborIds.add(e.target);
+      }
+      setEgoNodes(overview.nodes.filter((n) => neighborIds.has(n.id)));
+      setEgoEdges(incident);
+      setEgoTruncated(0);
+    },
+    [overview],
+  );
 
-  const toggleNode = useCallback((id: string) => {
-    setNodes(previous => previous.map(node => node.id === id
-      ? { ...node, data: { ...node.data, isExpanded: !node.data.isExpanded } }
-      : node));
-  }, [setNodes]);
+  const inspectNode = useCallback(
+    (node: KnowledgeNodeItem, options: { openEgo?: boolean; pushTrail?: boolean } = {}) => {
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      setSelectedNode(node);
+      setEvidenceLoading(true);
+      setEvidenceRefs([]);
 
-  // A shared document remains reachable through any other expanded topic.
-  const graph = React.useMemo(() => {
-    const children = new Map<string, string[]>();
-    const targets = new Set<string>();
-    for (const edge of edges) {
-      const list = children.get(edge.source) ?? [];
-      list.push(edge.target);
-      children.set(edge.source, list);
-      targets.add(edge.target);
+      if (options.openEgo) {
+        setViewMode('ego');
+        setEgoTrail((prev) => {
+          if (!options.pushTrail) return [node];
+          const existingIdx = prev.findIndex((item) => item.id === node.id);
+          if (existingIdx >= 0) return prev.slice(0, existingIdx + 1);
+          return [...prev, node];
+        });
+      }
+
+      loadLocalNeighborSubset(node, relationFilter);
+
+      if (overview?.persisted) {
+        setEgoLoading(Boolean(options.openEgo));
+        const relationTypes = RELATION_FILTER_GROUPS[relationFilter] ?? undefined;
+        Promise.allSettled([
+          fetchKnowledgeNodeEvidence(node.id),
+          options.openEgo ? fetchKnowledgeEgoGraph(node.id, { maxNeighbors: 20, relationTypes }) : Promise.resolve(null),
+        ]).then(([evResult, egoResult]) => {
+          if (requestSeqRef.current !== seq) return;
+          if (evResult.status === 'fulfilled') {
+            setEvidenceRefs(evResult.value.evidence_refs);
+          }
+          if (egoResult.status === 'fulfilled' && egoResult.value) {
+            setEgoNodes(egoResult.value.nodes);
+            setEgoEdges(egoResult.value.edges);
+            setEgoTruncated(egoResult.value.truncated_neighbors);
+            if (evResult.status !== 'fulfilled') {
+              setEvidenceRefs(egoResult.value.evidence_refs);
+            }
+          }
+          setEvidenceLoading(false);
+          setEgoLoading(false);
+        });
+      } else {
+        setEvidenceLoading(false);
+        setEgoLoading(false);
+      }
+    },
+    [loadLocalNeighborSubset, overview?.persisted, relationFilter],
+  );
+
+  const neighborEntries = useMemo(() => {
+    if (!selectedNode) return [];
+    const sourceNodes = viewMode === 'ego' && egoNodes.length > 0 ? egoNodes : overview?.nodes ?? [];
+    const sourceEdges = viewMode === 'ego' && egoEdges.length > 0 ? egoEdges : overview?.edges ?? [];
+    const nodesById = new Map(sourceNodes.map((n) => [n.id, n]));
+    const allowed = RELATION_FILTER_GROUPS[relationFilter];
+    return sourceEdges
+      .filter((e) => {
+        const touches = e.source === selectedNode.id || e.target === selectedNode.id;
+        return touches && (!allowed || allowed.includes(e.relation_type));
+      })
+      .map((edge) => {
+        const otherId = edge.source === selectedNode.id ? edge.target : edge.source;
+        const other = nodesById.get(otherId);
+        return other ? { node: other, edge } : null;
+      })
+      .filter((entry): entry is { node: KnowledgeNodeItem; edge: KnowledgeEdgeItem } => entry !== null);
+  }, [egoEdges, egoNodes, overview, relationFilter, selectedNode, viewMode]);
+
+  const handleFilterChange = (next: RelationFilterGroup) => {
+    setRelationFilter(next);
+    if (viewMode === 'ego' && selectedNode) {
+      loadLocalNeighborSubset(selectedNode, next);
+    } else {
+      void loadGraph({ filter: next });
     }
-    const byId = new Map(nodes.map(node => [node.id, node]));
-    const pending = nodes.filter(node => node.data.isRoot || !targets.has(node.id)).map(node => node.id);
-    const visible = new Set<string>();
-    while (pending.length) {
-      const id = pending.pop()!;
-      if (visible.has(id)) continue;
-      visible.add(id);
-      if (byId.get(id)?.data.isExpanded) pending.push(...(children.get(id) ?? []));
-    }
-    const resolvedNodes = nodes.map(node => {
-      const ids = node.data.docIds as string[];
-      const doc = !node.data.hasChildren && ids.length === 1 ? documentsById[ids[0]] : undefined;
-      const rawLabel = String(node.data.label);
-      const label = doc?.title?.trim() || doc?.source_file_name?.trim()
-        || (/^文档\s+[0-9a-f-]{6,}$/i.test(rawLabel) ? '未命名文档' : rawLabel);
-      return { ...node, hidden: !visible.has(node.id), data: { ...node.data, label, onToggle: toggleNode } };
-    });
-    return {
-      nodes: relayoutInsightRowPositions(resolvedNodes),
-      edges: edges.filter(edge => visible.has(edge.source) && visible.has(edge.target) && byId.get(edge.source)?.data.isExpanded),
-    };
-  }, [nodes, edges, documentsById, toggleNode]);
-
-  const closeInspector = () => {
-    nodeClickRequestSeqRef.current += 1;
-    setSelectedNodeDocs([]);
-    setSelectedNodeInsight('');
-    setSelectedNodeEvidence([]);
-    setSelectedNodeEvidenceLoading(false);
   };
 
-  const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
-    const requestSeq = nodeClickRequestSeqRef.current + 1;
-    nodeClickRequestSeqRef.current = requestSeq;
-    const isRoot = Boolean(node.data?.isRoot);
-    const hasChildren = Boolean(node.data?.hasChildren);
-    const docIds: string[] = Array.isArray(node.data?.docIds) ? node.data.docIds : [];
-    const isLeafDocNode = !hasChildren && docIds.length === 1;
+  const handleEnhance = async () => {
+    setIsEnhancing(true);
+    setNotice(null);
+    try {
+      const result = await enhanceKnowledgeGraph({ max_claims: 6 });
+      applyOverview(result.overview);
+      setLastUpdatedAt(new Date(result.overview.updated_at || Date.now()));
+      void writeGraphSnapshotV2(result.overview);
+      if (result.enhanced_by === 'llm_byok') {
+        setNotice(
+          `语义增强完成：新增 ${result.added_nodes} 个观点/方法节点、${result.added_edges} 条关系` +
+            (result.dropped_ungrounded > 0 ? `（已过滤 ${result.dropped_ungrounded} 条无证据项）` : ''),
+        );
+      } else {
+        setNotice(
+          result.fallback_reason === 'byok_not_configured'
+            ? '未配置 BYOK 模型密钥，已保持确定性知识图谱。'
+            : 'BYOK 语义增强暂不可用，已自动回退到确定性图谱。',
+        );
+      }
+    } catch {
+      setNotice('语义增强失败，请稍后重试。');
+    } finally {
+      setIsEnhancing(false);
+    }
+  };
 
-    if (isLeafDocNode) {
-      const target = documentsById[docIds[0]];
-      if (target) {
-        void ensureDocumentDetail(target).then((detailedDocument) => {
-          if (nodeClickRequestSeqRef.current !== requestSeq) {
-            return;
-          }
-          onOpenDocument?.(detailedDocument || target);
-        }).catch((error) => {
-          console.warn('[InsightTree] ensureDocumentDetail failed', error);
+  const handleJumpToEvidence = useCallback(
+    (ref: EvidenceRef) => {
+      const target = evidenceRefToReaderTarget(ref);
+      const doc = documentsById[target.docId];
+      if (!doc) return;
+      void ensureDocumentDetail(doc)
+        .then((detailed) => {
+          setPendingWormholeTarget({
+            docId: target.docId,
+            paragraphId: target.paragraphId,
+            paragraphIndex: target.paragraphIndex ?? 0,
+            paragraphPreview: target.snippet,
+            triggeredAt: Date.now(),
+          });
+          onOpenDocument?.(detailed || doc);
+        })
+        .catch(() => {
+          onOpenDocument?.(doc);
         });
-        return;
-      }
-    }
+    },
+    [documentsById, ensureDocumentDetail, onOpenDocument, setPendingWormholeTarget],
+  );
 
+  const availableDocs = useMemo(
+    () =>
+      Object.values(documentsById).map((doc) => ({
+        id: doc.id,
+        title: doc.title || '未命名文档',
+      })),
+    [documentsById],
+  );
 
-    if (!isRoot && !isLeafDocNode && docIds.length > 0) {
-      const label = String(node.data.label || '关联文档');
-      const knownDocs = docIds.map((docId) => documentsById[docId]).filter((doc): doc is DocumentItem => Boolean(doc));
-      if (knownDocs.length === 0) {
-        return;
-      }
-      const cacheKey = buildEvidenceCacheKey(label, docIds);
-      const cachedEvidence = evidenceCacheRef.current.get(cacheKey);
-      const applyEvidence = (evidence: NodeEvidenceItem[]) => {
-        const evidenceScoreByDocId = new Map(evidence.map((item) => [item.docId, item.score]));
-        const sortedDocs = [...knownDocs].sort((a, b) => {
-          const scoreA = evidenceScoreByDocId.get(a.id) || 0;
-          const scoreB = evidenceScoreByDocId.get(b.id) || 0;
-          return scoreB - scoreA || normalizeNodeLabel(a.title).localeCompare(normalizeNodeLabel(b.title), 'zh-CN');
-        });
-        setSelectedNodeLabel(label);
-        setSelectedNodeInsight(buildNodeInsight(label, sortedDocs, evidence));
-        setSelectedNodeDocs(sortedDocs);
-        setSelectedNodeEvidence(evidence);
-        setSelectedNodeEvidenceLoading(false);
-      };
-
-      if (cachedEvidence) {
-        applyEvidence(cachedEvidence);
-        return;
-      }
-
-      setSelectedNodeLabel(label);
-      setSelectedNodeDocs(knownDocs);
-      setSelectedNodeInsight(buildNodeInsight(label, knownDocs, []));
-      setSelectedNodeEvidence([]);
-      setSelectedNodeEvidenceLoading(true);
-
-      void buildServerEvidence(label, docIds).then((serverEvidence) => {
-        if (nodeClickRequestSeqRef.current !== requestSeq) {
-          return;
-        }
-        const evidence = serverEvidence.length > 0 ? serverEvidence : buildNodeEvidence(label, knownDocs);
-        evidenceCacheRef.current.set(cacheKey, evidence);
-        applyEvidence(evidence);
-      }).catch((error) => {
-        if (nodeClickRequestSeqRef.current !== requestSeq) {
-          return;
-        }
-        console.warn('[InsightTree] buildServerEvidence failed', error);
-        const evidence = buildNodeEvidence(label, knownDocs);
-        evidenceCacheRef.current.set(cacheKey, evidence);
-        applyEvidence(evidence);
-      });
-    }
-  }, [documentsById, ensureDocumentDetail, onOpenDocument]);
-
-  const openEvidenceDocument = useCallback((item: NodeEvidenceItem) => {
-    const target =
-      selectedNodeDocs.find((doc) => doc.id === item.docId) ||
-      documentsById[item.docId];
-    if (!target) {
-      return;
-    }
-    const paragraphIndex =
-      typeof item.paragraphIndex === 'number' && Number.isFinite(item.paragraphIndex)
-        ? Math.max(0, Math.floor(item.paragraphIndex))
-        : 0;
-    setPendingWormholeTarget({
-      docId: item.docId,
-      paragraphId: item.paragraphId || null,
-      paragraphIndex,
-      paragraphPreview: item.snippet,
-      triggeredAt: Date.now(),
-    });
-    setSelectedNodeDocs([]);
-    setSelectedNodeInsight('');
-    setSelectedNodeEvidence([]);
-    setSelectedNodeEvidenceLoading(false);
-    onOpenDocument?.(target);
-  }, [
-    documentsById,
-    onOpenDocument,
-    selectedNodeDocs,
-    setPendingWormholeTarget,
-  ]);
+  const stats = overview?.stats;
 
   return (
-    <div className="grid min-h-dvh grid-rows-[auto_minmax(520px,1fr)] bg-[var(--ps-bg)] text-[color:var(--ps-ink)]">
+    <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-[var(--ps-bg)] text-[color:var(--ps-ink)]">
       <SectionSubNav
         eyebrow="Explore"
         title="知识探索"
-        description="从已阅读文档中提炼主题脉络与周期复盘。"
+        description="从文档与学习记忆中沉淀概念关系网，支持局部聚焦与证据回跳。"
         tabs={EXPLORE_TABS}
         activeView="tree"
         onNavigate={onNavigate ?? (() => onBack?.())}
         actions={(
           <>
             {onBack && (
-              <button onClick={onBack} className="ps-btn-ghost p-2 md:hidden" aria-label="返回">
-                <ArrowLeft className="size-4" />
+              <button
+                type="button"
+                onClick={onBack}
+                className="ps-btn-ghost flex min-h-11 min-w-11 items-center justify-center p-0 md:hidden"
+                aria-label="返回"
+              >
+                <ArrowLeft className="size-4" aria-hidden="true" />
               </button>
             )}
-            <span className="text-xs tabular-nums text-[color:var(--ps-ink-muted)]">
+            <span className="text-xs tabular-nums text-[color:var(--ps-ink-muted)] hidden sm:inline">
               {lastUpdatedAt
-                ? `最近更新 ${lastUpdatedAt.toLocaleTimeString('zh-CN', { hour12: false })}`
+                ? `更新于 ${lastUpdatedAt.toLocaleTimeString('zh-CN', { hour12: false })}`
                 : '尚未生成'}
             </span>
             {isUsingSnapshot && (
@@ -502,199 +527,267 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
               </span>
             )}
             <button
-              onClick={() => void loadTree()}
-              disabled={isLoading}
-              className="ps-btn-secondary px-3 py-2 text-sm disabled:opacity-60"
+              type="button"
+              onClick={() => void handleEnhance()}
+              disabled={isEnhancing || isLoading}
+              className="ps-btn-ghost min-h-11 px-3 text-sm disabled:opacity-60 sm:min-h-9"
             >
-              <RotateCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
-              重新生成
+              <Sparkles className={cn('size-4', isEnhancing && 'animate-pulse')} aria-hidden="true" />
+              <span>{isEnhancing ? '增强中…' : 'BYOK 增强'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadGraph({ sync: true })}
+              disabled={isLoading}
+              className="ps-btn-secondary min-h-11 px-3 text-sm disabled:opacity-60 sm:min-h-9"
+            >
+              <RotateCw className={cn('size-4', isLoading && 'animate-spin')} aria-hidden="true" />
+              <span>同步图谱</span>
             </button>
           </>
         )}
       />
-      <div className="mx-auto max-w-[1160px] px-4 sm:px-6 lg:px-10 py-6">
+
+      <div className="mx-auto w-full max-w-[1160px] px-4 sm:px-6 lg:px-10 py-6 space-y-4">
+        {notice && (
+          <div className="ps-card-subtle px-4 py-2.5 text-[12.5px] text-[color:var(--ps-ink-secondary)]">
+            {notice}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            role="tablist"
+            aria-label="图谱视图切换"
+            className="inline-flex items-center gap-4 border-b border-[var(--ps-border)]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'overview'}
+              onClick={() => setViewMode('overview')}
+              className={cn(
+                'relative min-h-11 px-1 text-[13.5px] font-medium transition-colors sm:min-h-10',
+                viewMode === 'overview'
+                  ? 'text-[color:var(--ps-accent)] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-[var(--ps-accent)]'
+                  : 'text-[color:var(--ps-ink-muted)] hover:text-[color:var(--ps-ink)]',
+              )}
+            >
+              L1 知识总览
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'ego'}
+              disabled={!selectedNode && !overview?.nodes.length}
+              onClick={() => {
+                const target =
+                  selectedNode ||
+                  overview?.nodes.find((n) => n.node_type !== 'document') ||
+                  overview?.nodes[0];
+                if (target) inspectNode(target, { openEgo: true, pushTrail: false });
+              }}
+              className={cn(
+                'relative min-h-11 px-1 text-[13.5px] font-medium transition-colors disabled:opacity-50 sm:min-h-10',
+                viewMode === 'ego'
+                  ? 'text-[color:var(--ps-accent)] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-[var(--ps-accent)]'
+                  : 'text-[color:var(--ps-ink-muted)] hover:text-[color:var(--ps-ink)]',
+              )}
+            >
+              L2 局部聚焦
+            </button>
+          </div>
+
+          <div
+            role="group"
+            aria-label="关系筛选"
+            className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0"
+          >
+            {FILTER_OPTIONS.map((item) => {
+              const active = relationFilter === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleFilterChange(item.key)}
+                  className={cn(
+                    'shrink-0 min-h-11 rounded-full border px-3.5 text-[12.5px] font-medium transition-colors sm:min-h-9',
+                    active
+                      ? 'border-[var(--ps-accent)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]'
+                      : 'border-[var(--ps-border)] bg-[var(--ps-surface)] text-[color:var(--ps-ink-secondary)] hover:border-[var(--ps-accent)]',
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <section className="lg:col-span-8 ps-card overflow-hidden">
-            <div className="flex items-center justify-between px-4 h-11 border-b border-[var(--ps-border)] text-[12.5px] text-[var(--ps-ink-muted)]">
-              <span>概念与文档关系图（点击节点查看原文证据）</span>
-              <span className="tabular-nums">
-                {graph.nodes.filter((n) => !n.hidden).length} 节点 · {graph.edges.length} 连线
-              </span>
-            </div>
-            <div className="relative min-h-[500px] bg-[var(--ps-bg-subtle)]/60">
-              <div className="absolute inset-0">
-                <ReactFlow
-                  nodes={graph.nodes}
-                  edges={graph.edges}
-                  onNodesChange={onNodesChange}
-                  onEdgesChange={onEdgesChange}
-                  onNodeClick={onNodeClick}
-                  nodeTypes={nodeTypes}
-                  fitView
-                  fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
-                  minZoom={0.2}
-                  maxZoom={2}
-                  nodesDraggable={false}
-                  nodesConnectable={false}
-                  elementsSelectable={false}
-                  onlyRenderVisibleElements
-                  proOptions={FLOW_PRO_OPTIONS}
-                >
-                  <Background
-                    color="var(--ps-border-strong)"
-                    gap={24}
-                    size={1.5}
-                    variant={BackgroundVariant.Dots}
-                  />
-                  <ControlsPanel />
-                </ReactFlow>
-              </div>
-              {isLoading && (
-                <div className="absolute inset-0 z-20 grid place-items-center pointer-events-none">
-                  <div className="ps-card px-4 py-3 text-sm text-[color:var(--ps-ink-secondary)]">
-                    正在生成知识图谱...
-                  </div>
+            {viewMode === 'ego' && selectedNode ? (
+              <KnowledgeEgoGraphPanel
+                centerNode={selectedNode}
+                nodes={egoNodes.length > 0 ? egoNodes : overview?.nodes ?? []}
+                edges={egoEdges.length > 0 ? egoEdges : overview?.edges ?? []}
+                trail={egoTrail}
+                loading={egoLoading}
+                truncatedNeighbors={egoTruncated}
+                viewportWidth={viewportWidth}
+                onSelectCenter={(node) => inspectNode(node, { openEgo: true, pushTrail: true })}
+                onReturnOverview={() => setViewMode('overview')}
+              />
+            ) : (
+              <>
+                <div className="flex items-center justify-between px-4 h-11 border-b border-[var(--ps-border)] text-[12.5px] text-[var(--ps-ink-muted)]">
+                  <span>概念、观点与文档关系网（点击节点查看证据与聚焦）</span>
+                  <span className="tabular-nums shrink-0">
+                    {stats
+                      ? `${stats.total_nodes} 节点 · ${stats.total_edges} 关系`
+                      : `${nodes.length} 节点 · ${edges.length} 连线`}
+                  </span>
                 </div>
-              )}
-              {!isLoading && loadError && !isUsingSnapshot && (
-                <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
-                  <div className="ps-card-elevated pointer-events-auto flex flex-col items-center gap-3 p-4 text-sm">
-                    <div>图谱暂时不可用，请稍后重试</div>
-                    <button
-                      onClick={() => void loadTree()}
-                      className="ps-btn-secondary px-3 py-2 text-xs"
+                <div className="relative h-[500px] min-h-[500px] bg-[var(--ps-bg-subtle)]/60">
+                  <div className="absolute inset-0">
+                    <ReactFlow
+                      nodes={nodes}
+                      edges={edges}
+                      onNodesChange={onNodesChange}
+                      onEdgesChange={onEdgesChange}
+                      onNodeClick={(_, flowNode) => {
+                        const raw = flowNode.data?.rawNode as KnowledgeNodeItem | null | undefined;
+                        if (!raw) return;
+                        inspectNode(raw, { openEgo: false });
+                      }}
+                      nodeTypes={nodeTypes}
+                      fitView
+                      fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
+                      minZoom={0.2}
+                      maxZoom={2}
+                      nodesDraggable={false}
+                      nodesConnectable={false}
+                      elementsSelectable={false}
+                      onlyRenderVisibleElements
+                      proOptions={FLOW_PRO_OPTIONS}
                     >
-                      重新生成
-                    </button>
+                      <Background
+                        color="var(--ps-border-strong)"
+                        gap={24}
+                        size={1.5}
+                        variant={BackgroundVariant.Dots}
+                      />
+                      <ControlsPanel />
+                    </ReactFlow>
                   </div>
+                  {isLoading && (
+                    <div className="absolute inset-0 z-20 grid place-items-center pointer-events-none">
+                      <div className="ps-card px-4 py-3 text-sm text-[color:var(--ps-ink-secondary)]">
+                        正在生成知识图谱...
+                      </div>
+                    </div>
+                  )}
+                  {!isLoading && loadError && !isUsingSnapshot && (
+                    <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
+                      <div className="ps-card-elevated pointer-events-auto flex flex-col items-center gap-3 p-4 text-sm">
+                        <div>图谱暂时不可用，请稍后重试</div>
+                        <button
+                          type="button"
+                          onClick={() => void loadGraph({ sync: true })}
+                          className="ps-btn-secondary min-h-11 px-4 text-xs"
+                        >
+                          重新生成
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {!isLoading && !loadError && (overview?.nodes.length ?? 0) === 0 && (
+                    <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
+                      <div className="ps-card p-4 text-sm text-[color:var(--ps-ink-secondary)]">
+                        暂无图谱数据，请先上传并阅读至少 1–2 篇文档后同步图谱
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-              {!isLoading && !loadError && nodes.length === 0 && (
-                <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
-                  <div className="ps-card p-4 text-sm text-[color:var(--ps-ink-secondary)]">
-                    文档数量不足，先上传并阅读至少 2 篇文档
-                  </div>
-                </div>
-              )}
-            </div>
+              </>
+            )}
           </section>
 
-          {/* Persistent Prototype Right Evidence Inspector */}
           <aside className="lg:col-span-4 ps-card p-5 space-y-4">
-            {selectedNodeDocs.length > 0 ? (
-              <>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-1 min-w-0">
-                    <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
-                      关联文档
-                    </span>
-                    <h2 className="font-display text-[19px] font-semibold text-[var(--ps-ink)] pt-1">
-                      {selectedNodeLabel}
-                    </h2>
-                  </div>
-                  <button className="ps-btn-ghost w-8 h-8 p-0 shrink-0" onClick={closeInspector} aria-label="关闭关联文档">
-                    <X className="size-4" />
-                  </button>
-                </div>
-                {selectedNodeInsight && (
-                  <p className="text-[13px] leading-[1.6] text-[color:var(--ps-ink-secondary)]">
-                    <MathRichText text={selectedNodeInsight} compact />
-                  </p>
-                )}
-                {selectedNodeEvidenceLoading && (
-                  <div className="ps-card-subtle p-3 text-xs text-[color:var(--ps-ink-secondary)]">
-                    正在整理来源证据...
-                  </div>
-                )}
-                {!selectedNodeEvidenceLoading && selectedNodeEvidence.length > 0 && (
-                  <div className="pt-3 border-t border-[var(--ps-border)] space-y-2.5">
-                    <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">
-                      来源证据锚点（{selectedNodeEvidence.length}）
-                    </p>
-                    {selectedNodeEvidence.map((item) => (
-                      <button
-                        type="button"
-                        key={`${item.docId}-${item.relevance}`}
-                        onClick={() => openEvidenceDocument(item)}
-                        className="w-full p-3.5 rounded-[12px] bg-[var(--ps-bg-subtle)] hover:bg-[var(--ps-accent-soft)] text-left transition-colors space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-[var(--ps-ink)]">
-                          <span className="truncate">{item.title}</span>
-                          <span className="ps-tag shrink-0 bg-[var(--ps-surface)] text-[var(--ps-accent)]">
-                            {item.relevance}
-                          </span>
-                        </div>
-                        <p className="text-[12px] leading-[1.5] text-[color:var(--ps-ink-secondary)]">
-                          <MathRichText text={item.snippet} inline compact />
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {!selectedNodeEvidenceLoading && selectedNodeEvidence.length === 0 && (
-                  <div className="pt-3 border-t border-[var(--ps-border)] space-y-2.5">
-                    {selectedNodeDocs.map((doc) => {
-                      const imageEvidence = buildImageEvidence(doc);
-                      return (
-                        <button
-                          key={doc.id}
-                          onClick={() => {
-                            setSelectedNodeDocs([]);
-                            setSelectedNodeInsight('');
-                            setSelectedNodeEvidence([]);
-                            onOpenDocument?.(doc);
-                          }}
-                          className="w-full p-3.5 rounded-[12px] bg-[var(--ps-bg-subtle)] hover:bg-[var(--ps-accent-soft)] text-left transition-colors space-y-1.5"
-                        >
-                          <div className="text-[13px] font-medium line-clamp-1 text-[var(--ps-ink)]">{doc.title}</div>
-                          <span className="line-clamp-2 text-[12px] text-[color:var(--ps-ink-secondary)]">
-                            <MathRichText text={summarizeDocument(doc.raw_content)} inline compact />
-                          </span>
-                          {imageEvidence.totalCount > 0 && (
-                            <div className="mt-2 rounded-lg border border-dashed border-[var(--ps-border)] px-2.5 py-1.5">
-                              <div className="mb-1 text-[11px] text-[var(--ps-ink-muted)]">
-                                图像线索 · {imageEvidence.totalCount} 张
-                              </div>
-                              <div className="space-y-1">
-                                {imageEvidence.items.map((item) => (
-                                  <a
-                                    key={`${doc.id}-${item.url}`}
-                                    href={item.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    onClick={(event) => event.stopPropagation()}
-                                    className="block text-[11.5px] leading-5 text-[var(--ps-accent)] hover:underline"
-                                  >
-                                    {item.label}
-                                  </a>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="py-10 text-center space-y-2">
-                <h2 className="font-display text-[17px] font-semibold text-[var(--ps-ink)]">
-                  原文证据面板
-                </h2>
-                <p className="text-[13px] leading-[1.6] text-[var(--ps-ink-muted)]">
-                  点击左侧图谱中的任意主题节点，查看关联资料与来源证据锚点；点击叶子文档节点可直接跳转阅读。
-                </p>
-              </div>
-            )}
+            <KnowledgeEvidenceInspector
+              selectedNode={selectedNode}
+              neighborEntries={neighborEntries}
+              evidenceRefs={evidenceRefs}
+              evidenceLoading={evidenceLoading}
+              onClose={() => {
+                setSelectedNode(null);
+                setEvidenceRefs([]);
+                if (viewMode === 'ego') setViewMode('overview');
+              }}
+              onFocusNode={(node) => inspectNode(node, { openEgo: true, pushTrail: true })}
+              onJumpToEvidence={handleJumpToEvidence}
+              onOpenPodcastBridge={(cfg) => setBridgeConfig(cfg)}
+            />
           </aside>
         </div>
+
+        {stats && stats.total_edges > 0 && (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] text-[color:var(--ps-ink-muted)] tabular-nums">
+            <span>观点 {stats.claim_nodes}</span>
+            <span>方法 {stats.method_nodes}</span>
+            <span>问题 {stats.question_nodes}</span>
+            <span>冲突/对照边 {stats.conflict_edges}</span>
+            <span>记忆关联边 {stats.memory_edges}</span>
+            {stats.llm_enhanced_edges > 0 && <span>BYOK 增强边 {stats.llm_enhanced_edges}</span>}
+          </div>
+        )}
       </div>
+
+      {bridgeConfig && (
+        <Suspense fallback={null}>
+          <PodcastStudioDrawer
+            open={Boolean(bridgeConfig)}
+            scope={bridgeConfig.sourceDocIds.length > 1 ? 'mind_sync' : 'single_doc'}
+            sourceDocIds={bridgeConfig.sourceDocIds}
+            availableDocs={availableDocs}
+            defaultHostA={ttsPreferences.hostA as PodcastHostVoice}
+            defaultHostB={ttsPreferences.hostB as PodcastHostVoice}
+            defaultSpeechRate={ttsPreferences.speechRate}
+            initialMode={bridgeConfig.mode}
+            initialFocusTopic={bridgeConfig.focusTopic}
+            onClose={() => setBridgeConfig(null)}
+            onJumpToEvidence={handleJumpToEvidence}
+            onEpisodeReady={(episode: PodcastEpisodeItem) => {
+              if (!episode.stitched_audio_url) return;
+              const items: TranscriptItem[] = episode.transcript.map((item, idx) => ({
+                id: item.id || `chunk-${idx + 1}`,
+                speaker: item.speaker,
+                text: item.text,
+                startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
+                endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
+                source_doc_id: item.source_doc_id,
+                source_paragraph_id: item.source_paragraph_id ?? null,
+                source_paragraph_index: item.source_paragraph_index ?? 0,
+              }));
+              setAudioData(episode.stitched_audio_url, items, {
+                archiveId: episode.legacy_mind_sync_archive_id || episode.episode_id,
+                theme: episode.theme,
+                audioKind: episode.scope === 'mind_sync' ? 'mind_sync' : 'document',
+                documentId: episode.scope === 'single_doc' ? episode.source_doc_ids[0] : undefined,
+                sourceDocIds: episode.source_doc_ids,
+              });
+              setBridgeConfig(null);
+              seekTo(0);
+              onNavigate?.('player');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
 
-// 5. Exported Wrapper with Provider
 export default function InsightTree(props: InsightTreeProps) {
   return (
     <ReactFlowProvider>

@@ -184,6 +184,35 @@ drop table if exists public.podcast_episodes;
 - 删除 `podcast_episodes` 父行自动级联清除 `podcast_segments` 子行（`remaining=0`）。
 - 清理归零复核：`podcast_episodes`（`0 → 0`）、`podcast_audio_assets`（`0 → 0`）、`podcast_segments`（`0 → 0`）、`document_podcasts`（`1 → 1`）、`mind_sync_archives`（`1 → 1`）、`documents`（`18 → 18`），`zero_residue_match: true`，`cleanup_errors: []`。
 
+### Migration 025：持久化知识图谱增量表（Phase C-2）
+
+对应文件：`backend/migrations/025_knowledge_graph_tables.sql`（幂等可重跑，依赖 Migration `023` 的 `public.documents_device_uuid_id_unique`，全表启用 `initPlan` RLS `(select public.readverse_request_device_uuid())`，复合设备作用域外键）。
+
+| 对象 | 作用与约束 |
+| --- | --- |
+| `public.knowledge_nodes` | 持久化知识节点（`node_type`: `concept\|method\|claim\|question\|document`、`source_origin`: `deterministic\|memory\|llm_byok\|user`、`doc_count`/`mention_count`）；含 `unique (device_uuid, id)` 与 `unique (device_uuid, canonical_key)`。 |
+| `public.knowledge_aliases` | 节点别名/已确认术语映射；复合外键 `(device_uuid, node_id) -> knowledge_nodes(device_uuid, id) ON DELETE CASCADE`；含 `unique (device_uuid, node_id, normalized_alias)`。 |
+| `public.knowledge_mentions` | 节点在文档段落中的锚点提及（对齐 `rvp-*` `paragraph_id`）；复合外键级联至 `knowledge_nodes` 与 `documents`；含 `unique (device_uuid, node_id, doc_id, paragraph_id)`。 |
+| `public.knowledge_edges` | 有向语义边（13 种关系含 `contrasts/refutes/contradiction/depends_on/supports/synonym/prerequisite` 等）；防自环 CHECK `source_node_id <> target_node_id`；复合外键级联至 `knowledge_nodes`；含 `unique (device_uuid, source_node_id, target_node_id, relation_type)`。 |
+| `public.knowledge_evidence` | 节点或边的可回跳证据锚点（`EvidenceRef`）；CHECK `node_id is not null or edge_id is not null`；复合外键级联至 `knowledge_nodes`/`knowledge_edges`/`documents`；含 `unique (device_uuid, evidence_fingerprint)`。 |
+
+**回退（按逆依赖顺序）**：
+
+```sql
+drop table if exists public.knowledge_evidence;
+drop table if exists public.knowledge_edges;
+drop table if exists public.knowledge_mentions;
+drop table if exists public.knowledge_aliases;
+drop table if exists public.knowledge_nodes;
+```
+
+**验证状态（2026-12-28 实测）**：已于当前 Supabase 数据库由维护者执行 `025` 并完成 **9/9** 真库零残留专项验收（零付费 API 调用）：
+- `knowledge_nodes` 写入与 `(device_uuid, canonical_key)` 重复写入触发 Postgres `23505`（`knowledge_nodes_device_canonical_unique`）。
+- `knowledge_edges` 自环写入触发 Postgres `23514`（`knowledge_edges_no_self_loop`）。
+- 跨设备 `knowledge_mentions` / `knowledge_edges` / `knowledge_evidence` 写入均被复合外键 `23503`（`knowledge_mentions_device_doc_fk`、`knowledge_edges_device_target_fk`、`knowledge_evidence_device_node_fk`）拒绝。
+- 多文档删文撤销 `revoke_document_from_knowledge_graph` 实测删除 `doc_1` 仅移除其自身提及（`deleted_mentions=1`）、证据（`deleted_evidence=1`）与文档节点，共享概念节点保留且计数回落（`kept_nodes=1, doc_count=1, mention_count=1`）。
+- 清理归零复核：`knowledge_evidence`（`0 → 0`）、`knowledge_edges`（`0 → 0`）、`knowledge_mentions`（`0 → 0`）、`knowledge_aliases`（`0 → 0`）、`knowledge_nodes`（`0 → 0`）、`documents`（`18 → 18`），`zero_residue_match: true`，`cleanup_errors: []`。
+
 ## 数据库回退（020 → 019 → 018 → 017）
 
 先停新任务生产者、Worker 及新表写入。优先保留新增表、列、RLS 和数据，回退应用。若已有新类型任务，先隔离队列，确认旧消费者不会处理它们。仅在原约束确认为 012 基线、且无任何新类型记录（包括终态）时执行以下可选 SQL；否则保留扩展约束，不删除或改写任务。异常时执行 `ROLLBACK`。以下不删数据，移除的索引可重跑对应迁移恢复。

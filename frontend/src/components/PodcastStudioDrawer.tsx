@@ -43,6 +43,8 @@ export interface PodcastStudioDrawerProps {
   defaultHostA: PodcastHostVoice;
   defaultHostB: PodcastHostVoice;
   defaultSpeechRate: PodcastSpeechRate;
+  initialMode?: import('../types/podcastStudio').PodcastMode;
+  initialFocusTopic?: string;
   onClose: () => void;
   onEpisodeReady: (episode: PodcastEpisodeItem) => void | Promise<void>;
   onJumpToEvidence?: (ref: EvidenceRef) => void;
@@ -62,6 +64,8 @@ export default function PodcastStudioDrawer({
   defaultHostA,
   defaultHostB,
   defaultSpeechRate,
+  initialMode,
+  initialFocusTopic,
   onClose,
   onEpisodeReady,
   onJumpToEvidence,
@@ -74,6 +78,8 @@ export default function PodcastStudioDrawer({
     defaultHostA,
     defaultHostB,
     defaultSpeechRate,
+    initialMode,
+    initialFocusTopic,
   });
 
   useEffect(() => {
