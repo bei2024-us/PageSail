@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { GlobalAudioBridge } from './components/GlobalAudioBridge';
+import { UploadQueueBridge } from './components/UploadQueueBridge';
 import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, addTransitionType, ViewTransition, lazy, Suspense } from 'react';
 import { AppShell } from './components/AppShell';
 import { AboutDialog } from './components/AboutDialog';
@@ -530,6 +531,7 @@ export default function App() {
         )}
       </Suspense>
       <GlobalAudioBridge currentView={currentView} />
+      <UploadQueueBridge currentView={currentView} />
       <AppShell
         currentView={currentView}
         onNavigate={navigateTo}
