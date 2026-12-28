@@ -110,6 +110,47 @@ drop index if exists public.documents_device_web_source_url_active;
 - 本地实时 FastAPI 冒烟：`/health` 200、`/ready` 200（`db_connected: true`）、`/openapi.json` 语音上传含可选 `document_purpose`（`CON-01`）、`deleting` 文档原件签名返回 `404` 且被 `vector-sync/pull-delta` 排除（`BE-04`）、临时 `rate_limit.sqlite3` 为 `wal` 模式（`BE-15`）。
 - 清理归零复核：`documents`（`18 → 18`）、`background_jobs`（`7 → 7`）、`device_auth`（`13 → 13`），无清理错误、零残留。
 
+## Migration 023（幂等指纹冲突校验与文档衍生表复合级联外键）
+
+**状态**：SQL 文件与离线单测已就绪，**尚未在真实 PostgreSQL / Supabase 上执行**。
+
+**执行前只读孤儿排查 SQL**（在 Supabase SQL Editor 预览是否有无主历史行）：
+
+```sql
+select 'document_study_guides' as tbl, count(*) as orphan_count
+from public.document_study_guides g
+where not exists (select 1 from public.documents d where d.device_uuid = g.device_uuid and d.id = g.doc_id)
+union all
+select 'document_translations', count(*)
+from public.document_translations t
+where not exists (select 1 from public.documents d where d.device_uuid = t.device_uuid and d.id = t.doc_id)
+union all
+select 'handwritten_index_cards', count(*)
+from public.handwritten_index_cards c
+where not exists (select 1 from public.documents d where d.device_uuid = c.device_uuid and d.id = c.doc_id);
+```
+
+**正向**：确认 022 完成并预览上述孤儿计数后，执行 `backend/migrations/023_idempotency_fk_and_device_guards.sql`。脚本幂等，使用 `NOT VALID` + `VALIDATE CONSTRAINT` 缩短表锁时间。应用层对未执行 `023` 的旧库及历史 `NULL` 幂等行保留兼容降级（仅当已存 `idempotency_operation` / `idempotency_fingerprint` 非空且不匹配时返回 `HTTP 409 idempotency_key_conflict`）。
+
+| 对象 | 作用与兼容行为 |
+| --- | --- |
+| `public.documents.{idempotency_operation,idempotency_fingerprint}` | 记录幂等写入的操作名与规范化参数 SHA-256 指纹（`CON-02`），旧行均为 `NULL`。 |
+| `public.document_podcasts.{idempotency_operation,idempotency_fingerprint}` | 同上，覆盖单篇播客生成接口。 |
+| `public.documents_device_uuid_id_unique` | `UNIQUE (device_uuid, id)`，作为三张衍生表复合外键前置约束。 |
+| `document_study_guides_device_doc_fk` / `document_translations_device_doc_fk` / `handwritten_index_cards_device_doc_fk` | `(device_uuid, doc_id) REFERENCES public.documents(device_uuid, id) ON DELETE CASCADE`（`CON-04`），先清理无主孤儿行再附加校验。 |
+
+**回退（无数据丢失）**：
+
+```sql
+alter table if exists public.handwritten_index_cards drop constraint if exists handwritten_index_cards_device_doc_fk;
+alter table if exists public.document_translations drop constraint if exists document_translations_device_doc_fk;
+alter table if exists public.document_study_guides drop constraint if exists document_study_guides_device_doc_fk;
+alter table if exists public.documents drop constraint if exists documents_device_uuid_id_unique;
+-- idempotency_operation / idempotency_fingerprint 为可空增量列，应用回滚期间保留即可
+```
+
+**待办验证**：待维护者在 Supabase 执行 `023` 后，需用隔离测试设备跑零残留真库验收（确认 `CON-02` 冲突返回 `409`、`CON-04` 删文档级联清空 3 张衍生表、以及 `BE-09` 存量未绑定设备拒绑）。
+
 ## 数据库回退（020 → 019 → 018 → 017）
 
 先停新任务生产者、Worker 及新表写入。优先保留新增表、列、RLS 和数据，回退应用。若已有新类型任务，先隔离队列，确认旧消费者不会处理它们。仅在原约束确认为 012 基线、且无任何新类型记录（包括终态）时执行以下可选 SQL；否则保留扩展约束，不删除或改写任务。异常时执行 `ROLLBACK`。以下不删数据，移除的索引可重跑对应迁移恢复。

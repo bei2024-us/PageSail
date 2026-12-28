@@ -202,7 +202,7 @@ export function HomeLibraryView({
         <button
           type="button"
           onClick={() => onSearch(true, folderView !== 'all' ? folderView : undefined)}
-          className="ps-btn-ghost h-8 px-2.5 text-[12.5px]"
+          className="ps-btn-ghost h-11 sm:h-8 px-3 sm:px-2.5 text-[12.5px]"
         >
           <History className="w-3.5 h-3.5" />
           <span>联想记录</span>
@@ -249,7 +249,7 @@ export function HomeLibraryView({
               <button
                 type="button"
                 onClick={() => setSelected(selected ? null : [])}
-                className="ps-btn-ghost h-8 px-2.5 text-[12.5px]"
+                className="ps-btn-ghost h-11 sm:h-8 px-3 sm:px-2.5 text-[12.5px]"
               >
                 <CheckSquare className="w-3.5 h-3.5" />
                 <span>{selected ? '取消选择' : '批量整理'}</span>
@@ -260,7 +260,7 @@ export function HomeLibraryView({
                 type="button"
                 aria-label="整理文件夹"
                 onClick={() => openDialog('整理文件夹')}
-                className="ps-btn-ghost h-8 w-8 p-0"
+                className="ps-btn-ghost h-11 w-11 sm:h-8 sm:w-8 p-0"
               >
                 <Ellipsis className="w-4 h-4" />
               </button>
@@ -312,7 +312,7 @@ export function HomeLibraryView({
                 type="button"
                 data-active={isActive}
                 onClick={() => onSelectCategory(cat)}
-                className="ps-tab"
+                className="ps-tab min-h-[44px] min-w-[44px] justify-center sm:min-h-0 sm:min-w-0 sm:justify-start"
               >
                 {cat === '全部' ? '全部' : cat.replace('类', '')}
               </button>
