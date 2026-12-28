@@ -370,3 +370,21 @@ test('403/429 error JSON body is bounded by the idle timeout', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test('trailing delta after done in the same SSE chunk is ignored', async () => {
+  installWindowShim();
+  const originalFetch = globalThis.fetch;
+  const payload =
+    'event: delta\ndata: {"content":"ok"}\n\n' +
+    'event: done\ndata: {"answer":"ok"}\n\n' +
+    'event: delta\ndata: {"content":"extra"}\n\n';
+  globalThis.fetch = (async () => new Response(payload, { status: 200 })) as typeof fetch;
+  try {
+    const deltas: string[] = [];
+    const result = await askReaderQaStream(createPayload(), { onDelta: (d) => deltas.push(d) });
+    assert.equal(result.answer, 'ok');
+    assert.deepEqual(deltas, ['ok']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

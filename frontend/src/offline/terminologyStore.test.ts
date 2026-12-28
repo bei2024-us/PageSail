@@ -9,6 +9,7 @@ import {
   getTerminologyVersion,
   listConfirmedTerms,
   revokeConfirmedTerm,
+  setConfirmedTermSyncMeta,
   updateConfirmedTerm,
   upsertConfirmedTerm,
 } from './terminologyStore';
@@ -229,4 +230,20 @@ test('跨标签页写入自动使缓存失效', () => {
 
   __clearTerminologyStoreCacheForTests();
   assert.equal(getTerminologyVersion('device-a'), 9);
+});
+
+test('迟到同步回执不会覆盖用户已切换的 allowRagIndex 授权', () => {
+  const created = upsertConfirmedTerm({ left: 'RRF', right: '倒排秩融合', allowRagIndex: true }, 'device-rev');
+  assert.ok(created);
+  const sentRevision = created.localRevision ?? 0;
+  const updated = updateConfirmedTerm(created.id, { allowRagIndex: false }, 'device-rev');
+  assert.ok(updated);
+  assert.equal(updated.allowRagIndex, false);
+  assert.equal(setConfirmedTermSyncMeta(
+    created.id,
+    { remoteId: 'mem-1', remoteUpdatedAt: '2026-12-28T00:00:00Z', allowRagIndex: true, expectedLocalRevision: sentRevision },
+    'device-rev',
+  ), false);
+  const after = listConfirmedTerms({ deviceUuid: 'device-rev' }).find((item) => item.id === created.id);
+  assert.equal(after?.allowRagIndex, false);
 });
