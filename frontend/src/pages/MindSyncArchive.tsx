@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { AlertCircle, ArrowLeft, Headphones, Layers, Play, RotateCw, Trash2 } from 'lucide-react';
 import { EXPLORE_TABS, SectionSubNav } from '../components/SectionSubNav';
 import { getArtworkPath } from '../lib/aestheticPreferences';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { cn } from '../lib/utils';
 import type { AppView } from '../lib/navigation';
@@ -26,7 +26,11 @@ import type { TranscriptItem } from '../store/useAppStore';
 import StatusCard from '../components/StatusCard';
 import { isMindSyncArchiveRead, markMindSyncArchiveRead } from '../offline/mindSyncReadState';
 import { finishMindSyncAutoCheck, reserveMindSyncAutoCheck } from '../offline/mindSyncAutoCheck';
+import { readCachedDocuments } from '../offline/documentRepository';
 import { shouldPollMindSyncArchives } from '../lib/mindSyncPolling';
+import type { PodcastEpisodeItem, PodcastHostVoice } from '../types/podcastStudio';
+
+const PodcastStudioDrawer = lazy(() => import('../components/PodcastStudioDrawer'));
 
 const buildFallbackTranscript = (theme: string): TranscriptItem[] => [
   {
@@ -184,6 +188,15 @@ export default function MindSyncArchive({
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cachedArchiveIds, setCachedArchiveIds] = useState<Record<string, boolean>>({});
+  const [studioOpen, setStudioOpen] = useState(false);
+
+  const availableStudioDocs = useMemo(() => {
+    if (!studioOpen) return [];
+    return readCachedDocuments().map((doc) => ({
+      id: doc.id,
+      title: doc.title || '未命名文档',
+    }));
+  }, [studioOpen]);
 
   useEffect(() => {
     archivesRef.current = archives;
@@ -551,6 +564,17 @@ export default function MindSyncArchive({
               actionLabel="立即生成一期"
               onAction={handleTrigger}
             />
+            {availableStudioDocs.length > 0 || !studioOpen ? (
+              <div className="mt-3 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setStudioOpen(true)}
+                  className="ps-btn-secondary min-h-11 px-4 text-sm"
+                >
+                  自定义编排（选文/风格/脚本）
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
 
@@ -698,8 +722,15 @@ export default function MindSyncArchive({
                 {isLoadingMore ? '加载中...' : '加载更多归档'}
               </button>
             ) : null}
-            <div className="flex flex-wrap items-center justify-center gap-x-2 text-xs">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
               {!hasMore && <span className="text-[color:var(--ps-ink-muted)]">已加载全部归档</span>}
+              <button
+                type="button"
+                onClick={() => setStudioOpen(true)}
+                className="ps-btn-secondary min-h-11 px-4 text-sm"
+              >
+                自定义编排
+              </button>
               <button
                 type="button"
                 onClick={handleTrigger}
@@ -712,6 +743,41 @@ export default function MindSyncArchive({
           </div>
         )}
       </div>
+      {studioOpen && (
+        <Suspense fallback={null}>
+          <PodcastStudioDrawer
+            open={studioOpen}
+            scope="mind_sync"
+            sourceDocIds={availableStudioDocs.slice(0, 3).map((d) => d.id)}
+            availableDocs={availableStudioDocs}
+            defaultHostA={ttsPreferences.hostA as PodcastHostVoice}
+            defaultHostB={ttsPreferences.hostB as PodcastHostVoice}
+            defaultSpeechRate={ttsPreferences.speechRate}
+            onClose={() => setStudioOpen(false)}
+            onEpisodeReady={(episode: PodcastEpisodeItem) => {
+              if (!episode.stitched_audio_url) return;
+              const items: TranscriptItem[] = episode.transcript.map((item, idx) => ({
+                id: item.id || `chunk-${idx + 1}`,
+                speaker: item.speaker,
+                text: item.text,
+                startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
+                endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
+                source_doc_id: item.source_doc_id,
+                source_paragraph_id: item.source_paragraph_id ?? null,
+                source_paragraph_index: item.source_paragraph_index ?? 0,
+              }));
+              setAudioData(episode.stitched_audio_url, items, {
+                archiveId: episode.legacy_mind_sync_archive_id || episode.episode_id,
+                theme: episode.theme,
+                audioKind: 'mind_sync',
+              });
+              setStudioOpen(false);
+              seekTo(0);
+              onNavigate('player');
+            }}
+          />
+        </Suspense>
+      )}
     </motion.div>
   );
 }

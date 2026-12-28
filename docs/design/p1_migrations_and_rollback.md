@@ -156,6 +156,34 @@ alter table if exists public.documents drop constraint if exists documents_devic
 - 新设备空库调用 `GET /api/v1/mind-sync/latest` 返回 `200` 与 JSON `null`（`RT-02`）。
 - 清理归零复核：`documents`（`18 → 18`）、`document_study_guides`（`2 → 2`）、`document_translations`（`32 → 32`）、`handwritten_index_cards`（`0 → 0`）、`document_podcasts`（`1 → 1`）、`device_auth`（`13 → 13`），`cleanup_errors: []`。
 
+### Migration 024：播客可编排与片段级指纹 TTS 缓存（Phase C-1）
+
+对应文件：`backend/migrations/024_podcast_orchestration_and_segment_cache.sql`（幂等可重跑，全表启用 `initPlan` RLS `(select public.readverse_request_device_uuid())`，复合设备作用域外键）。
+
+| 对象 | 作用与约束 |
+| --- | --- |
+| `public.podcast_episodes` | 统一单篇伴读与 MindSync 多文档播客编排（`scope`、`mode` 6 枚举、`focus_topic`、`target_length`、`density`、`script_engine`、`outline jsonb`、`status` 含 `partial_failed`、`revision` 乐观锁、`options_fingerprint`、`stitched_audio_url`）；含 `unique (device_uuid, id)`。 |
+| `public.podcast_audio_assets` | 设备隔离的片段级 WAV 指纹缓存；含 `unique (device_uuid, content_fingerprint)` 与 `unique (device_uuid, id)`。 |
+| `public.podcast_segments` | 结构化 JSON 台词唯一权威源；含 `unique (episode_id, position)`、复合外键 `(device_uuid, episode_id) -> podcast_episodes(device_uuid, id) ON DELETE CASCADE` 与 `(device_uuid, audio_asset_id) -> podcast_audio_assets(device_uuid, id) ON DELETE SET NULL`。 |
+| `document_podcasts` / `mind_sync_archives` | 仅增量添加可空列 `episode_id uuid`、`options_fingerprint text`，零破坏老表与历史数据。 |
+
+**回退（按逆依赖顺序）**：
+
+```sql
+drop table if exists public.podcast_segments;
+drop table if exists public.podcast_audio_assets;
+drop table if exists public.podcast_episodes;
+-- document_podcasts / mind_sync_archives 的新增可空列可保留以便平滑回滚应用
+```
+
+**验证状态（2026-12-28 实测）**：已于当前 Supabase 数据库完成 **9/9** 真库零残留专项验收（零付费 API 调用，假 OSS URL 占位）：
+- `document_podcasts` 与 `mind_sync_archives` 均存在 `episode_id` / `options_fingerprint` 可空列。
+- `podcast_episodes`、`podcast_audio_assets`、`podcast_segments` 写入与指纹缓存检索通过。
+- 重复 `(device_uuid, content_fingerprint)` 被 Postgres 唯一约束 `23505`（`podcast_audio_assets_device_fingerprint_unique`）拒绝。
+- 跨设备 `episode_id` 与跨设备 `audio_asset_id` 写入均被复合外键 `23503`（`podcast_segments_device_episode_fk` / `podcast_segments_device_asset_fk`）拒绝。
+- 删除 `podcast_episodes` 父行自动级联清除 `podcast_segments` 子行（`remaining=0`）。
+- 清理归零复核：`podcast_episodes`（`0 → 0`）、`podcast_audio_assets`（`0 → 0`）、`podcast_segments`（`0 → 0`）、`document_podcasts`（`1 → 1`）、`mind_sync_archives`（`1 → 1`）、`documents`（`18 → 18`），`zero_residue_match: true`，`cleanup_errors: []`。
+
 ## 数据库回退（020 → 019 → 018 → 017）
 
 先停新任务生产者、Worker 及新表写入。优先保留新增表、列、RLS 和数据，回退应用。若已有新类型任务，先隔离队列，确认旧消费者不会处理它们。仅在原约束确认为 012 基线、且无任何新类型记录（包括终态）时执行以下可选 SQL；否则保留扩展约束，不删除或改写任务。异常时执行 `ROLLBACK`。以下不删数据，移除的索引可重跑对应迁移恢复。
