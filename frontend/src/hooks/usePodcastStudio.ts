@@ -95,14 +95,25 @@ export interface UsePodcastStudioOptions {
   defaultHostA: PodcastHostVoice;
   defaultHostB: PodcastHostVoice;
   defaultSpeechRate: PodcastSpeechRate;
+  initialMode?: PodcastMode;
+  initialFocusTopic?: string;
 }
 
 export function usePodcastStudio(options: UsePodcastStudioOptions) {
-  const { open, scope, initialDocIds, defaultHostA, defaultHostB, defaultSpeechRate } = options;
+  const {
+    open,
+    scope,
+    initialDocIds,
+    defaultHostA,
+    defaultHostB,
+    defaultSpeechRate,
+    initialMode = 'overview',
+    initialFocusTopic = '',
+  } = options;
 
   const [step, setStep] = useState<PodcastStudioStep>('configure');
-  const [mode, setMode] = useState<PodcastMode>('overview');
-  const [focusTopic, setFocusTopic] = useState('');
+  const [mode, setMode] = useState<PodcastMode>(initialMode);
+  const [focusTopic, setFocusTopic] = useState(initialFocusTopic);
   const [targetLength, setTargetLength] = useState<PodcastLength>('medium');
   const [density, setDensity] = useState<PodcastDensity>('balanced');
   const [hostA, setHostA] = useState<PodcastHostVoice>(defaultHostA);
@@ -140,6 +151,8 @@ export function usePodcastStudio(options: UsePodcastStudioOptions) {
     setHostB(defaultHostB);
     setSpeechRate(defaultSpeechRate);
     setSelectedDocIds(initialDocIds);
+    setMode(initialMode);
+    setFocusTopic(initialFocusTopic);
     setError(null);
     setNotice(null);
 
@@ -162,7 +175,7 @@ export function usePodcastStudio(options: UsePodcastStudioOptions) {
       controller.abort();
       stopPolling();
     };
-  }, [open, scope, initialDocIds.join(','), defaultHostA, defaultHostB, defaultSpeechRate, stopPolling]);
+  }, [open, scope, initialDocIds.join(','), defaultHostA, defaultHostB, defaultSpeechRate, initialMode, initialFocusTopic, stopPolling]);
 
   const applyEpisode = useCallback((next: PodcastEpisodeItem, nextStep?: PodcastStudioStep) => {
     setEpisode(next);
