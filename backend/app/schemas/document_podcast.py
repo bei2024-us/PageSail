@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 from typing import Literal
 
+from app.schemas.evidence import EvidenceRef
 from pydantic import BaseModel, Field
 
 TtsSpeechRate = Literal["slow", "normal", "fast"]
@@ -33,6 +34,7 @@ class DocumentPodcastTranscriptChunk(BaseModel):
     source_doc_id: str
     source_paragraph_id: str | None = None
     source_paragraph_index: int
+    evidence_refs: list[EvidenceRef] = Field(default_factory=list)
 
 
 class DocumentPodcastItem(BaseModel):

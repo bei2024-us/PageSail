@@ -12,6 +12,7 @@ from app.core.db import get_supabase_client
 from app.core.deps import get_device_uuid
 from app.core.errors import internal_error
 from app.core.scoped_db import scoped_client
+from app.schemas.evidence import EvidenceRef
 from app.schemas.insight_tree import (
     InsightTreeEvidenceItem,
     InsightTreeEvidenceRequest,
@@ -20,6 +21,10 @@ from app.schemas.insight_tree import (
     InsightTreeGenerateRequest,
     InsightTreeGenerateResponse,
     InsightTreeNode,
+)
+from app.services.paragraph_anchors import (
+    extract_reader_paragraphs,
+    strip_markdown_for_paragraph_anchor as _strip_markdown_for_anchor,
 )
 
 router = APIRouter(prefix="/api/v1/insight-tree", tags=["Insight Tree"])
@@ -158,79 +163,14 @@ _EVIDENCE_MAX_CONTENT_CHARS = 20_000
 _EVIDENCE_SNIPPET_CHARS = 120
 
 
-def _strip_markdown_for_anchor(text: str) -> str:
-    normalized = (text or "").replace("\r\n", "\n")
-    normalized = re.sub(r"```[\s\S]*?```", lambda match: match.group(0).replace("```", ""), normalized)
-    normalized = re.sub(r"^>\s?", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"^#{1,6}\s+", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"^\s*[-*+]\s+", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"^\s*\d+\.\s+", "", normalized, flags=re.MULTILINE)
-    normalized = re.sub(r"\[(.*?)\]\((.*?)\)", r"\1", normalized)
-    normalized = re.sub(r"[*_~`>#|]", "", normalized)
-    return re.sub(r"\s+", " ", normalized).strip()
-
-
-def _normalize_anchor_text(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "").strip().lower()
-
-
-def _normalize_for_reader_title_match(text: str) -> str:
-    return re.sub(r"[，。！？；：、“”‘’（）《》【】,.!?;:()\[\]\-]", "", text or "").replace(" ", "")
-
-
-def _base36(value: int) -> str:
-    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-    value = max(0, value)
-    if value == 0:
-        return "0".rjust(7, "0")
-    encoded = ""
-    while value:
-        value, remainder = divmod(value, 36)
-        encoded = digits[remainder] + encoded
-    return encoded.rjust(7, "0")
-
-
-def _stable_paragraph_hash(text: str) -> str:
-    hash_value = 0x811C9DC5
-    for byte in text.encode("utf-8"):
-        hash_value ^= byte
-        hash_value = (hash_value * 0x01000193) & 0xFFFFFFFF
-    return _base36(hash_value)
-
-
-def _build_stable_paragraph_ids(paragraphs: list[str]) -> list[str]:
-    occurrences: dict[str, int] = {}
-    ids: list[str] = []
-    for paragraph in paragraphs:
-        normalized = _normalize_anchor_text(_strip_markdown_for_anchor(paragraph)) or "empty"
-        occurrence_index = occurrences.get(normalized, 0)
-        occurrences[normalized] = occurrence_index + 1
-        suffix = f"-{occurrence_index + 1}" if occurrence_index > 0 else ""
-        ids.append(f"rvp-{_stable_paragraph_hash(normalized)}{suffix}")
-    return ids
-
-
 def _split_reader_like_paragraphs(raw_content: str, title: str) -> list[dict[str, str | int]]:
-    normalized = str(raw_content or "").replace("\r\n", "\n").strip()
-    source_segments = [item.strip() for item in re.split(r"\n{2,}", normalized) if item.strip()]
-    if not source_segments:
-        return []
-
-    title_match = _normalize_for_reader_title_match(title)
-    if source_segments and source_segments[0].lstrip().startswith("#"):
-        first_plain = _strip_markdown_for_anchor(source_segments[0])
-        if _normalize_for_reader_title_match(first_plain) == title_match:
-            source_segments = source_segments[1:]
-
-    plain_texts = [_strip_markdown_for_anchor(segment) or segment for segment in source_segments]
-    paragraph_ids = _build_stable_paragraph_ids(plain_texts)
     return [
         {
-            "paragraph_id": paragraph_ids[index],
-            "paragraph_index": index,
-            "text": plain_texts[index],
+            "paragraph_id": item.paragraph_id,
+            "paragraph_index": item.index,
+            "text": item.plain_text,
         }
-        for index in range(len(plain_texts))
+        for item in extract_reader_paragraphs(raw_content, title, strip_matching_title=True)
     ]
 
 
@@ -445,15 +385,31 @@ def _build_evidence_items(label: str, docs: list[dict]) -> list[InsightTreeEvide
         paragraph_id = evidence_paragraph.get("paragraph_id") if evidence_paragraph else None
         compacted_para = re.sub(r"\s+", " ", paragraph_text).strip()
         match_spans = _find_variant_match_spans(compacted_para, variants)
+        compacted_snippet = (
+            _compact_snippet(compacted_para, match_span=match_spans[0] if match_spans else None)
+            or "暂无摘要"
+        )
+        score = title_hits * 4 + min(4, body_hits) * 1.5
         items.append(
             InsightTreeEvidenceItem(
                 doc_id=doc_id,
                 title=title,
-                snippet=_compact_snippet(compacted_para, match_span=match_spans[0] if match_spans else None) or "暂无摘要",
+                snippet=compacted_snippet,
                 relevance="标题命中" if title_hits > 0 else "正文命中",
-                score=title_hits * 4 + min(4, body_hits) * 1.5,
+                score=score,
                 paragraph_id=str(paragraph_id) if paragraph_id else None,
                 paragraph_index=int(paragraph_index) if isinstance(paragraph_index, int) else None,
+                evidence_refs=[
+                    EvidenceRef(
+                        doc_id=doc_id,
+                        doc_title=title,
+                        paragraph_id=str(paragraph_id) if paragraph_id else None,
+                        paragraph_index=int(paragraph_index) if isinstance(paragraph_index, int) else None,
+                        snippet=compacted_snippet,
+                        source_kind="document",
+                        confidence=min(1.0, max(0.3, score / 10.0)),
+                    )
+                ],
             )
         )
     items.sort(key=lambda item: (-item.score, item.title, item.doc_id))
