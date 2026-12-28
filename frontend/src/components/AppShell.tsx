@@ -364,12 +364,12 @@ export function AppShell({
             </span>
           </button>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={onOpenSearch}
               aria-label="搜索资料"
-              className="grid place-items-center w-9 h-9 rounded-full text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]"
+              className="grid place-items-center w-11 h-11 rounded-full text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]"
             >
               <Search className="w-[18px] h-[18px]" />
             </button>
@@ -378,7 +378,7 @@ export function AppShell({
               onClick={() => onNavigate('inbox')}
               aria-label="收件箱与临时阅览"
               className={cn(
-                'relative grid place-items-center w-9 h-9 rounded-full',
+                'relative grid place-items-center w-11 h-11 rounded-full',
                 currentView === 'inbox'
                   ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
                   : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]',
@@ -386,7 +386,7 @@ export function AppShell({
             >
               <Inbox className="w-[18px] h-[18px]" />
               {pendingUploadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--ps-warn)]" />
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[var(--ps-warn)]" />
               )}
             </button>
             <button
@@ -394,7 +394,7 @@ export function AppShell({
               onClick={() => onNavigate('settings')}
               aria-label="偏好设置"
               className={cn(
-                'grid place-items-center w-9 h-9 rounded-full',
+                'grid place-items-center w-11 h-11 rounded-full',
                 currentView === 'settings'
                   ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
                   : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]',
@@ -406,7 +406,7 @@ export function AppShell({
               type="button"
               onClick={onOpenCapture}
               aria-label="采集资料"
-              className="ps-btn-primary h-8.5 px-3 text-[13px] ml-0.5"
+              className="ps-btn-primary min-h-[44px] px-3 text-[13px] ml-0.5"
             >
               <Plus className="w-4 h-4" />
               <span>采集</span>

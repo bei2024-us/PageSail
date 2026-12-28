@@ -36,7 +36,7 @@ const PENDING_SECTIONS: SettingsSectionMeta[] = [
     eyebrow: 'Feedback',
     description: '对 RAG 命中、问答与网页导入的轻量反馈设置。',
     icon: MessageCircle,
-    placeholder: '即将开放：反馈入口偏好（对应泳道 D-Q8），当前可直接在阅读页使用有用 / 无用按钮。',
+    placeholder: '即将开放：反馈入口偏好，当前可直接在阅读页使用有用 / 无用按钮。',
   },
 ];
 const SHOW_PENDING_SETTINGS = import.meta.env.DEV;
@@ -122,7 +122,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
         </div>
       </header>
 
-      <main className="settings-grid mx-auto flex max-w-[920px] flex-col gap-6 px-4 pb-16 pt-6 sm:px-6">
+      <div className="settings-grid mx-auto flex max-w-[920px] flex-col gap-6 px-4 pb-16 pt-6 sm:px-6">
         <section className="ps-card p-4 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -473,7 +473,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
         <p className="px-2 text-xs leading-5 text-[color:var(--ps-ink-muted)]">
           所有偏好仅保存在当前设备（localStorage），不上传云端、不跨设备同步；清除浏览器数据会重置为默认值。
         </p>
-      </main>
+      </div>
     </motion.div>
   );
 }

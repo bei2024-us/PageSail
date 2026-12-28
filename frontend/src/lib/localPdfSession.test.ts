@@ -246,6 +246,20 @@ test('remote PDF timeout destroys a stuck loading task without waiting for teard
   assert.equal(destroyed, 1);
 });
 
+test('buildLocalPdfDocumentOptions includes wasmUrl and ordinary rejection destroys loadingTask once', async () => {
+  const opts = buildLocalPdfDocumentOptions({ url: '/sample.pdf' }, '/app');
+  assert.equal(opts.wasmUrl, '/app/pdfjs/wasm/');
+  let destroyed = 0;
+  await assert.rejects(openLocalPdfDocument({ url: '/bad.pdf' }, {
+    startLoad: () => ({
+      promise: Promise.reject(new Error('corrupt pdf')),
+      destroy: () => { destroyed++; return Promise.resolve(); },
+    }),
+  }), /corrupt pdf/);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(destroyed, 1);
+});
+
 test('PDF canvas caps high-DPI and poster pages at four megapixels', () => {
   assert.equal(pdfCanvasOutputScale(600, 800, 3), 2);
   for (const [width, height] of [[2000, 3000], [8192, 8192]]) {

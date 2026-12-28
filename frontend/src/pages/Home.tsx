@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { HomeLibraryView } from '../components/home/HomeLibraryView';
 import { OPEN_APP_CAPTURE_EVENT, OPEN_APP_SEARCH_EVENT, type CaptureModalTab } from '../lib/appShellEvents';
-import { MathRichText } from '../components/MathRichText';
+import { LazyMathText } from '../components/LazyMathText';
 import { ExperienceShelf } from '../components/ExperienceShelf';
 import { startVoiceRippleMeter } from '../lib/voiceRippleMeter';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction, type TouchEvent } from 'react';
@@ -31,7 +31,9 @@ import { getDocumentReadBlockReason } from '../lib/documentReadiness';
 import { formatReadableDocumentTitle } from '../lib/documentTitle';
 import { nextHomeArticleLimit, shouldOpenHomeDrawerFromSwipe, shouldShowHomeScrollTop } from '../lib/homeInteraction';
 import { getHomeGreeting, pickHomeGreetingQuote } from '../lib/homeGreeting';
-import { LibraryLookup } from '../components/LibraryLookup';
+const LibraryLookup = lazy(() =>
+  import('../components/LibraryLookup').then((mod) => ({ default: mod.LibraryLookup })),
+);
 import {
   isNonLibrarySessionActive,
   subscribeActiveTempReadingOpenMode,
@@ -2419,7 +2421,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
               <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--ps-success)' }}>
                 导入完成 ·{' '}
                 {findDocumentById(readyImport)?.title && (
-                  <MathRichText text={findDocumentById(readyImport)?.title || ''} inline compact />
+                  <LazyMathText text={findDocumentById(readyImport)?.title || ''} inline compact />
                 )}
               </span>
               <div className="flex items-center gap-2 shrink-0">
@@ -2563,17 +2565,19 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
 
       {/* Unified Search Modal (⌘K) */}
       {isSearchExpanded && (
-        <LibraryLookup
-          historyFirst={historyFirst}
-          initialFolderId={searchFolderId}
-          docs={visibleDocuments}
-          dark={isDarkMode}
-          close={() => setIsSearchExpanded(false)}
-          open={async (...args) => {
-            setIsSearchExpanded(false);
-            await openDocumentById(...args);
-          }}
-        />
+        <Suspense fallback={null}>
+          <LibraryLookup
+            historyFirst={historyFirst}
+            initialFolderId={searchFolderId}
+            docs={visibleDocuments}
+            dark={isDarkMode}
+            close={() => setIsSearchExpanded(false)}
+            open={async (...args) => {
+              setIsSearchExpanded(false);
+              await openDocumentById(...args);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Unified Multimodal Capture Modal */}
@@ -3095,7 +3099,7 @@ export default function Home({ active, onNavigate, isAboutOpen, setIsAboutOpen }
                     资料管理
                   </p>
                   <h3 className="font-display mt-1 line-clamp-2 text-base font-semibold leading-snug">
-                    <MathRichText
+                    <LazyMathText
                       text={formatReadableDocumentTitle(managedDocument.title, managedDocument.source_url)}
                       inline
                       compact
