@@ -44,9 +44,8 @@ def build_insight_tree_evidence(
     device simply produce no evidence instead of leaking content.
     """
     try:
-        return build_insight_tree_evidence_sync(
-            get_supabase_client(), device_uuid, payload, scoped_client_fn=scoped_client,
-        )
+        client = scoped_client(get_supabase_client(), device_uuid)
+        return build_insight_tree_evidence_sync(client, device_uuid, payload)
     except Exception as exc:
         raise internal_error(exc, label="Build insight tree evidence failed") from exc
 
@@ -59,8 +58,7 @@ def generate_insight_tree(
 ) -> InsightTreeGenerateResponse:
     """Generate a more stable, denoised semantic graph from recent documents."""
     try:
-        return generate_insight_tree_sync(
-            get_supabase_client(), device_uuid, payload, scoped_client_fn=scoped_client,
-        )
+        client = scoped_client(get_supabase_client(), device_uuid)
+        return generate_insight_tree_sync(client, device_uuid, payload)
     except Exception as exc:
         raise internal_error(exc, label="Generate insight tree failed") from exc

@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+from fastapi import HTTPException
 
 from app.core.config import settings
 from app.core.scoped_db import scoped_client
@@ -28,6 +30,12 @@ from app.services.mind_sync_script_service import (
     _parse_archive_datetime,
 )
 from app.services.object_deletion_service import enqueue_pending_object_deletion_from_public_url
+
+if TYPE_CHECKING:
+    from fastapi import BackgroundTasks
+    from app.schemas.mind_sync import MindSyncTriggerResponse
+
+logger = logging.getLogger(__name__)
 
 
 _STALE_PENDING_MINUTES = 10
@@ -340,7 +348,7 @@ def delete_background_jobs_for_archive(*, client, device_uuid: str, archive_id: 
             .execute()
         )
     except Exception:
-        deps.logger.warning("Background job cleanup skipped for deleted mind sync archive: archive_id=%s", archive_id, exc_info=True)
+        logger.warning("Background job cleanup skipped for deleted mind sync archive: archive_id=%s", archive_id, exc_info=True)
 
 
 def fetch_pending_mind_sync_archive(client, device_uuid: str) -> dict | None:

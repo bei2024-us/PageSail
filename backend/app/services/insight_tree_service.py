@@ -6,7 +6,6 @@ from collections import defaultdict
 import re
 from uuid import UUID
 
-from app.core.scoped_db import scoped_client
 from app.schemas.evidence import EvidenceRef
 from app.schemas.insight_tree import (
     InsightTreeEdge,
@@ -471,17 +470,14 @@ def build_insight_tree_evidence_sync(
     client,
     device_uuid: str,
     payload: InsightTreeEvidenceRequest,
-    *,
-    scoped_client_fn=scoped_client,
 ) -> InsightTreeEvidenceResponse:
     """Build server-grounded evidence for an Insight Tree node."""
     doc_ids = _normalize_doc_ids(payload.doc_ids)
     if not doc_ids:
         return InsightTreeEvidenceResponse(label=payload.label, evidence=[])
 
-    scoped = scoped_client_fn(client, device_uuid)
     result = (
-        scoped.table("documents")
+        client.table("documents")
         .select("id, title, raw_content")
         .eq("device_uuid", device_uuid)
         .in_("id", doc_ids)
@@ -499,13 +495,10 @@ def generate_insight_tree_sync(
     client,
     device_uuid: str,
     payload: InsightTreeGenerateRequest,
-    *,
-    scoped_client_fn=scoped_client,
 ) -> InsightTreeGenerateResponse:
     """Generate a more stable, denoised semantic graph from recent documents."""
-    scoped = scoped_client_fn(client, device_uuid)
     docs_result = (
-        scoped.table("documents")
+        client.table("documents")
         .select("id, title, raw_content, parse_status")
         .eq("device_uuid", device_uuid)
         .order("created_at", desc=True)
