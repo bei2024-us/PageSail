@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { shouldDeferReaderBlock } from '../lib/readerBlockDefer';
 import { Ellipsis as ReaderMore } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, lazy, Suspense } from 'react';
 import { Rediscovery } from '../components/Rediscovery';
 import { MathRichText } from '../components/MathRichText';
 import { DualPaneModeToggle, DualPaneReaderShell } from '../components/DualPaneReaderShell';
@@ -138,7 +138,10 @@ import type {
   ReaderQaSource,
 } from '../types/readerQa';
 import type { DocumentPodcastItem } from '../types/documentPodcast';
+import type { PodcastEpisodeItem, PodcastHostVoice } from '../types/podcastStudio';
 import type { AppView } from '../lib/navigation';
+
+const PodcastStudioDrawer = lazy(() => import('../components/PodcastStudioDrawer'));
 import VoiceNoteCard from '../components/VoiceNoteCard';
 import { parseVoiceNoteContent } from '../lib/voiceNote';
 import { resolveDegradedNotice } from '../lib/degradedDocument';
@@ -570,6 +573,7 @@ export default function Reader({
   const podcastDescription = describePodcast(ttsPreferences.hostA, ttsPreferences.hostB);
   const [podcastModalMessage, setPodcastModalMessage] = useState(podcastDescription);
   const [podcastModalCanGenerate, setPodcastModalCanGenerate] = useState(true);
+  const [podcastStudioOpen, setPodcastStudioOpen] = useState(false);
   const [isPodcastLoading, setIsPodcastLoading] = useState(false);
   const [wormholeParagraphId, setWormholeParagraphId] = useState<string | null>(null);
   const [qaQuestion, setQaQuestion] = useState('');
@@ -4460,18 +4464,30 @@ export default function Reader({
                 <p className="mt-2.5 text-sm leading-7" style={{ color: 'var(--ps-ink-secondary)' }}>
                   {isClientPodcast && podcastModalCanGenerate && podcastModalTitle !== '生成请求失败' ? podcastDescription : podcastModalMessage}
                 </p>
-                <div className="mt-6 flex items-center justify-end gap-2">
+                <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
                   <button
                     onClick={dismissPodcastModal}
-                    className="ps-btn-secondary h-9 px-4 text-sm"
+                    className="ps-btn-secondary min-h-11 sm:min-h-9 px-4 text-sm"
                   >
                     {checkingPodcast || podcastModalCanGenerate ? '取消' : '我知道了'}
                   </button>
+                  {podcastModalCanGenerate && currentReadingDocument?.id && !isClientPodcast && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dismissPodcastModal();
+                        setPodcastStudioOpen(true);
+                      }}
+                      className="ps-btn-secondary min-h-11 sm:min-h-9 px-4 text-sm"
+                    >
+                      自定义编排
+                    </button>
+                  )}
                   {podcastModalCanGenerate && (
                     <button
                       onClick={() => void handleConfirmGeneratePodcast()}
                       disabled={isPodcastLoading}
-                      className="ps-btn-primary h-9 px-4 text-sm"
+                      className="ps-btn-primary min-h-11 sm:min-h-9 px-4 text-sm"
                     >
                       {isPodcastLoading ? '生成中…' : '立即生成'}
                     </button>
@@ -4482,6 +4498,48 @@ export default function Reader({
           </>
         )}
       </AnimatePresence>
+      {podcastStudioOpen && currentReadingDocument?.id && (
+        <Suspense fallback={null}>
+          <PodcastStudioDrawer
+            open={podcastStudioOpen}
+            scope="single_doc"
+            sourceDocIds={[currentReadingDocument.id]}
+            defaultHostA={ttsPreferences.hostA as PodcastHostVoice}
+            defaultHostB={ttsPreferences.hostB as PodcastHostVoice}
+            defaultSpeechRate={ttsPreferences.speechRate}
+            onClose={() => setPodcastStudioOpen(false)}
+            onJumpToEvidence={(ref) => {
+              setPodcastStudioOpen(false);
+              if (ref.paragraph_id) {
+                jumpToOutlineParagraph(ref.paragraph_id);
+              }
+            }}
+            onEpisodeReady={(episode: PodcastEpisodeItem) => {
+              if (!episode.stitched_audio_url) return;
+              const items: TranscriptItem[] = episode.transcript.map((item, idx) => ({
+                id: item.id || `chunk-${idx + 1}`,
+                speaker: item.speaker,
+                text: item.text,
+                startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
+                endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
+                source_doc_id: item.source_doc_id || currentReadingDocument.id,
+                source_paragraph_id: item.source_paragraph_id ?? null,
+                source_paragraph_index: item.source_paragraph_index ?? 0,
+              }));
+              setAudioData(episode.stitched_audio_url, items, {
+                documentPodcastId: episode.legacy_document_podcast_id || episode.episode_id,
+                documentId: currentReadingDocument.id,
+                theme: episode.theme,
+                audioKind: 'document',
+              });
+              setPodcastStudioOpen(false);
+              seekTo(0);
+              togglePlay();
+              onNavigate('player');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
