@@ -21,7 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Heade
 from fastapi.responses import StreamingResponse
 from pydantic import BeforeValidator
 
-from app.api.v1.rag import clear_inline_rag_cache
+from app.services.rag_cache import clear_inline_rag_cache
 from app.core.db import get_supabase_client
 from app.core.deps import get_device_uuid
 from app.core.errors import internal_error

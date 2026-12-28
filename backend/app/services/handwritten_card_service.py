@@ -6,7 +6,7 @@ import logging
 import re
 
 from app.core.byok import sanitize_secret_text
-from app.api.v1.rag import clear_inline_rag_cache
+from app.services.rag_cache import clear_inline_rag_cache
 from app.services.vectorizer_service import embed_texts
 from app.utils.chroma_client import get_or_create_collection
 

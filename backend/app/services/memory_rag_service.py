@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 def _invalidate_cache(device_uuid: str) -> None:
-    from app.api.v1.rag import clear_inline_rag_cache
+    from app.services.rag_cache import clear_inline_rag_cache
 
     clear_inline_rag_cache(device_uuid=device_uuid)
 
