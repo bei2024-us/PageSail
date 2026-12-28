@@ -209,6 +209,8 @@ def build_single_doc_theme_script_and_transcript(
 
 
 def to_document_podcast_item(item: dict, *, playback_url_fn=playback_url) -> DocumentPodcastItem:
+    from app.schemas.podcast_orchestration import PODCAST_CAPABILITIES
+
     return DocumentPodcastItem(
         podcast_id=item["id"],
         doc_id=item["doc_id"],
@@ -222,5 +224,7 @@ def to_document_podcast_item(item: dict, *, playback_url_fn=playback_url) -> Doc
         progress_sec=item.get("progress_sec", 0),
         duration_sec=item.get("duration_sec", 0),
         transcript=item.get("transcript", []),
+        episode_id=item.get("episode_id"),
+        capabilities=list(PODCAST_CAPABILITIES),
         created_at=item["created_at"],
     )
