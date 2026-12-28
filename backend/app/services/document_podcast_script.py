@@ -141,7 +141,7 @@ def split_reader_paragraphs(raw_content: str) -> list[str]:
         if paragraph.strip()
     ]
     if by_lines:
-        return by_lines[:12]
+        return by_lines
     return [normalized[:3000]]
 
 
@@ -156,13 +156,15 @@ def remove_title_heading_from_reader_paragraphs(paragraphs: list[str], title: st
 
 
 def pick_anchor_indices(paragraph_count: int) -> list[int]:
-    last_index = max(0, paragraph_count - 1)
-    if paragraph_count <= 1:
-        return [0, 0, 0, 0]
+    if paragraph_count <= 0:
+        return [0]
+    if paragraph_count <= 4:
+        return list(range(paragraph_count))
+    last_index = paragraph_count - 1
     return [
         0,
-        min(1, last_index),
-        min(last_index, max(1, paragraph_count // 2)),
+        1,
+        max(2, paragraph_count // 2),
         last_index,
     ]
 
@@ -173,33 +175,35 @@ def build_single_doc_podcast_chunks(
     paragraphs: list[str],
     anchor_indices: list[int],
 ) -> list[tuple[str, str, int]]:
-    opening = pick_sentence_from_paragraph(paragraphs[anchor_indices[0]], limit=92)
-    core = pick_sentence_from_paragraph(paragraphs[anchor_indices[1]], limit=108)
-    turn = pick_sentence_from_paragraph(paragraphs[anchor_indices[2]], limit=104)
-    closing = pick_sentence_from_paragraph(paragraphs[anchor_indices[3]], limit=104)
-
-    return [
-        (
-            "主持人A",
-            f"这篇《{title}》可以先从一个具体入口听起：{opening}。它不是泛泛介绍，而是后面判断的起点。",
-            anchor_indices[0],
-        ),
-        (
-            "主持人B",
-            f"我会把注意力放在这里：{core}。如果只记一句，就先记这句背后的问题意识。",
-            anchor_indices[1],
-        ),
-        (
-            "主持人A",
-            f"再往下读时，可以追问一个小问题：{turn}。它和前面的说法之间，是补充、转折，还是条件限制？",
-            anchor_indices[2],
-        ),
-        (
-            "主持人B",
-            f"收束时别急着下结论。原文最后能支持到的是：{closing}。超出这部分的判断，最好回到正文再核对。",
-            anchor_indices[3],
-        ),
+    if not anchor_indices:
+        return []
+    count = len(anchor_indices)
+    templates = [
+        ("主持人A", 92, lambda s: f"这篇《{title}》可以先从一个具体入口听起：{s}。它不是泛泛介绍，而是后面判断的起点。"),
+        ("主持人B", 108, lambda s: f"我会把注意力放在这里：{s}。如果只记一句，就先记这句背后的问题意识。"),
+        ("主持人A", 104, lambda s: f"再往下读时，可以追问一个小问题：{s}。它和前面的说法之间，是补充、转折，还是条件限制？"),
+        ("主持人B", 104, lambda s: f"收束时别急着下结论。原文最后能支持到的是：{s}。超出这部分的判断，最好回到正文再核对。"),
     ]
+    if count == 1:
+        idx = anchor_indices[0]
+        snippet = pick_sentence_from_paragraph(paragraphs[idx], limit=104)
+        return [
+            (
+                "主持人A",
+                f"这篇《{title}》目前只有一段核心内容：{snippet}。超出这部分的判断，最好回到正文再核对。",
+                idx,
+            ),
+        ]
+    # Always map the final turn to the closing template so the real ending paragraph is anchored as closing.
+    chosen = [templates[0], templates[1], templates[2], templates[3]] if count >= 4 else (
+        [templates[0], templates[3]] if count == 2 else [templates[0], templates[1], templates[3]]
+    )
+    chunks: list[tuple[str, str, int]] = []
+    for pos, (speaker, limit, render) in enumerate(chosen):
+        idx = anchor_indices[pos]
+        snippet = pick_sentence_from_paragraph(paragraphs[idx], limit=limit)
+        chunks.append((speaker, render(snippet), idx))
+    return chunks
 
 
 def build_single_doc_theme_script_and_transcript(

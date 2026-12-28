@@ -247,6 +247,37 @@ class MindSyncAutoTriggerTest(unittest.TestCase):
         self.assertEqual(payload["new_doc_count"], 2)
         self.assertIsNotNone(payload["next_eligible_at"])
 
+    def test_failed_archive_does_not_consume_auto_trigger_cooldown(self):
+        store = _Store(
+            archives=[_archive("failed", created_at=_iso(-1))],
+            documents=[_doc("doc-1", created_at=_iso(0)), _doc("doc-2", created_at=_iso(0))],
+        )
+        with (
+            patch.object(mind_sync_api, "get_supabase_client", return_value=store),
+            patch.object(mind_sync_api, "_generate_audio_and_update_archive") as mock_gen,
+        ):
+            response = _client().post(
+                "/api/v1/mind-sync/auto-trigger-if-needed",
+                json={"period_days": 7, "min_new_docs": 2},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["status"], "triggered")
+        self.assertEqual(payload["reason"], "triggered")
+        mock_gen.assert_called_once()
+
+    def test_build_theme_and_script_avoids_unverified_synthesis_without_cooccurrence(self):
+        _theme, script = mind_sync_api._build_theme_and_script(
+            [
+                {"title": "量子纠错导论", "raw_content": "表面码用于容错量子计算。"},
+                {"title": "城市植物学笔记", "raw_content": "乔木蒸腾作用调节微气候。"},
+            ],
+            force_regenerate=False,
+        )
+        self.assertNotIn("连接成可执行的方法", script)
+        self.assertIn("暂未发现明显共现", script)
+
     def test_not_enough_new_docs_skips(self):
         latest_created = _iso(-10)
         store = _Store(

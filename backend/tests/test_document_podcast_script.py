@@ -44,11 +44,24 @@ class DocumentPodcastScriptTest(unittest.TestCase):
             "只有一个段落，说明当前材料很少，不能展开成复杂结论。",
         )
 
-        self.assertEqual(len(transcript), 4)
+        self.assertEqual(len(transcript), 1)
         self.assertIn("只有一个段落", script_text)
         self.assertIn("超出这部分的判断，最好回到正文再核对", script_text)
-        self.assertEqual({item["source_paragraph_index"] for item in transcript}, {0})
+        self.assertEqual([item["source_paragraph_index"] for item in transcript], [0])
         self.assertEqual(len({item["source_paragraph_id"] for item in transcript}), 1)
+
+    def test_single_doc_podcast_script_anchors_real_closing_beyond_12_paragraphs(self):
+        paragraphs = [f"第{i + 1}段讨论具体内容。" for i in range(20)]
+        paragraphs[-1] = "最终结论明确指出实验仅覆盖中文技术文档。"
+        _theme, script_text, transcript = _build_single_doc_theme_script_and_transcript(
+            "doc-long",
+            "长文",
+            "\n\n".join(paragraphs),
+        )
+
+        self.assertEqual(len(transcript), 4)
+        self.assertEqual(transcript[-1]["source_paragraph_index"], 19)
+        self.assertIn("最终结论明确指出实验仅覆盖中文技术文档", script_text)
 
     def test_single_doc_podcast_skips_title_heading_for_paragraph_anchor(self):
         _theme, script_text, transcript = _build_single_doc_theme_script_and_transcript(

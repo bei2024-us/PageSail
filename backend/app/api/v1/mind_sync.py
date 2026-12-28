@@ -431,17 +431,20 @@ def _build_theme_and_script(docs: list[dict], force_regenerate: bool) -> tuple[s
 
     theme_prefix = "强制重算" if force_regenerate else "自动汇总"
     term_counter: Counter[str] = Counter()
+    doc_term_sets: list[tuple[str, set[str]]] = []
     for item in docs:
         title = item.get("title", "")
         body = item.get("raw_content", "")
 
         # Title phrases have higher semantic weight than body snippets.
         title_terms = _extract_terms(title)
+        body_terms = _extract_terms(body[:1200])
         term_counter.update(title_terms)
         for term in title_terms:
             term_counter[term] += 2
 
-        term_counter.update(_extract_terms(body[:1200]))
+        term_counter.update(body_terms)
+        doc_term_sets.append((_safe_script_title(title or "未命名文章"), set(title_terms) | set(body_terms)))
 
     keywords = [term for term, _ in term_counter.most_common(3)]
     if not keywords:
@@ -449,6 +452,20 @@ def _build_theme_and_script(docs: list[dict], force_regenerate: bool) -> tuple[s
         keywords = [term for term in keywords if term]
     while len(keywords) < 3:
         keywords.append("思考")
+
+    shared_titles = [
+        doc_title
+        for doc_title, terms in doc_term_sets
+        if keywords[0] in terms and keywords[1] in terms
+    ]
+    if shared_titles:
+        synthesis_line = (
+            f"主持人A：从词频共现看，{keywords[0]}与{keywords[1]}同时出现在《{shared_titles[0]}》等材料中，建议结合原文核对两者关系。"
+        )
+    else:
+        synthesis_line = (
+            f"主持人A：近期阅读横跨了{keywords[0]}与{keywords[1]}两个方向，暂未发现明显共现，可以对比它们的适用边界。"
+        )
 
     theme = f"{theme_prefix}认知主题：{keywords[0]}、{keywords[1]}、{keywords[2]}"
 
@@ -465,7 +482,7 @@ def _build_theme_and_script(docs: list[dict], force_regenerate: bool) -> tuple[s
             f"主持人B：我们聚合了最近的{doc_count}篇阅读，主题聚焦在{keywords[0]}、{keywords[1]}与{keywords[2]}。",
             f"主持人A：高频出现的文章包括：{title_line}。",
             f"主持人B：关键洞察可以浓缩为：{highlight_line}。",
-            f"主持人A：综合来看，你正在把{keywords[0]}与{keywords[1]}连接成可执行的方法。",
+            synthesis_line,
             f"主持人B：建议下一步围绕{keywords[2]}补一篇对照材料，形成闭环。",
         ]
     )
@@ -669,15 +686,15 @@ def _fetch_pending_mind_sync_archive(client, device_uuid: str) -> dict | None:
     return data[0] if data else None
 
 
-def _fetch_latest_mind_sync_archive(client, device_uuid: str) -> dict | None:
-    result = (
+def _fetch_latest_mind_sync_archive(client, device_uuid: str, *, ready_only: bool = False) -> dict | None:
+    query = (
         client.table("mind_sync_archives")
         .select(_MIND_SYNC_TRIGGER_SELECT)
         .eq("device_uuid", device_uuid)
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
     )
+    if ready_only:
+        query = query.eq("status", "ready")
+    result = query.order("created_at", desc=True).limit(1).execute()
     data = result.data or []
     return data[0] if data else None
 
@@ -870,7 +887,7 @@ def _auto_trigger_mind_sync_if_needed_sync(
                 min_new_docs=payload.min_new_docs,
             )
 
-        latest_archive = _fetch_latest_mind_sync_archive(client, device_uuid)
+        latest_archive = _fetch_latest_mind_sync_archive(client, device_uuid, ready_only=True)
         latest_archive_at = _parse_archive_datetime(latest_archive.get("created_at")) if latest_archive else None
         next_eligible_at = (
             latest_archive_at + timedelta(days=payload.period_days)
