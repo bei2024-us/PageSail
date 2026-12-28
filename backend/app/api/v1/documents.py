@@ -771,12 +771,14 @@ async def upload_voice_note(
     file: UploadFile = File(...),
     duration_sec: int = Form(...),
     note: str = Form(""),
+    document_purpose: DocumentPurpose | None = Form(default=None),
     device_uuid: str = Depends(get_device_uuid),
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentCreateResponse:
     """Upload a recorded voice note and persist a placeholder document row."""
     return await parse.upload_voice_note(
         _parse_deps(), background_tasks, file, duration_sec, note, device_uuid, idempotency_key,
+        document_purpose=document_purpose,
     )
 
 
