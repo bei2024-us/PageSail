@@ -12,6 +12,7 @@ from app.api.v1.translations import router as translations_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.handwritten_cards import router as handwritten_cards_router
 from app.api.v1.insight_tree import router as insight_tree_router
+from app.api.v1.knowledge_graph import router as knowledge_graph_router
 from app.api.v1.llm import router as llm_router
 from app.api.v1.memories import router as memories_router
 from app.api.v1.mind_sync import router as mind_sync_router
@@ -60,6 +61,7 @@ _DEVICE_SCOPED_PATHS = (
     "/api/v1/podcasts",
     "/api/v1/rag",
     "/api/v1/insight-tree",
+    "/api/v1/knowledge-graph",
 )
 
 
@@ -144,6 +146,7 @@ app.include_router(rag_router)
 app.include_router(reader_qa_router)
 app.include_router(llm_router)
 app.include_router(insight_tree_router)
+app.include_router(knowledge_graph_router)
 
 
 @app.get("/api/health", tags=["System"])
