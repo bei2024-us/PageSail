@@ -36,10 +36,12 @@ class PodcastLlmError(Exception):
         user_message: str,
         *,
         status_code: int = 502,
+        repair_hint: str = "",
     ) -> None:
         self.error_code = error_code
         self.user_message = user_message
         self.status_code = status_code
+        self.repair_hint = repair_hint
         super().__init__(user_message)
 
 

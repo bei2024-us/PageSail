@@ -278,3 +278,92 @@ def test_auto_trigger_counts_all_new_documents_but_selects_five(api):
     assert result["new_doc_count"] == 6
     assert result["episode"]["source_doc_ids"] == [d["id"] for d in docs[1:6]]
     assert len(api.store["document_digests"]) == 5
+
+
+def test_planner_passes_exact_cand_idx_range_in_targeted_repair(api, monkeypatch):
+    from app.services import podcast_planner_service as planner
+    from app.services.podcast_llm_adapter import ResolvedPodcastLlm
+
+    calls: list[dict] = []
+
+    def fake_llm(_resolved, *, system_prompt, user_prompt, **_kwargs):
+        import json
+        payload = json.loads(user_prompt)
+        calls.append({"system": system_prompt, "payload": payload})
+        if len(calls) == 1:
+            return json.dumps({
+                "theme": "测试主题",
+                "outline": [{"title": "第一节", "goal": "开场"}],
+                "segments": [
+                    {"section_title": "第一节", "speaker": "主持人A", "text": "第一段内容", "evidence_indices": [99]},
+                ],
+            }, ensure_ascii=False)
+        if len(calls) == 2:
+            assert payload["validation_error"] == "llm_ungrounded_evidence"
+            assert "99" in payload["validation_detail"]
+            assert payload["valid_cand_idx_range"] == f"0..{payload['candidate_count'] - 1}"
+            assert "paragraph_index" in payload["validation_detail"]
+            return json.dumps({
+                "theme": "测试主题",
+                "outline": [{"title": "第一节", "goal": "开场"}],
+                "segments": [
+                    {"section_title": "第一节", "speaker": "主持人A", "text": "修正后的内容", "evidence_indices": [0]},
+                ],
+            }, ensure_ascii=False)
+        return json.dumps({"approved": True, "score": 9, "issues": [], "global_feedback": "很好"}, ensure_ascii=False)
+
+    doc = api.store["documents"][0]
+    res = planner.plan_podcast_episode(
+        docs=[doc],
+        scope="single_doc",
+        host_mode="solo",
+        resolved_llm=ResolvedPodcastLlm(byok=None, provider_kind="platform", model_label="test-model"),
+        llm_complete_fn=fake_llm,
+    )
+    assert len(res.segments) == 1
+    assert calls[0]["payload"]["candidate_count"] >= 1
+    assert calls[0]["payload"]["valid_cand_idx_range"] == f"0..{calls[0]['payload']['candidate_count'] - 1}"
+    assert res.review_meta["approved"] is True
+
+
+def test_list_episodes_batches_queries_and_filters_doc_id_before_limit(api):
+    target_doc = str(uuid4())
+    other_doc = str(uuid4())
+    now = datetime.now(timezone.utc)
+    api.store.setdefault("podcast_episodes", [])
+    api.store.setdefault("podcast_segments", [])
+    # Create 4 newer unrelated episodes and 1 older episode referencing target_doc.
+    for i in range(5):
+        ep_id = str(uuid4())
+        is_target = i == 4
+        api.store["podcast_episodes"].append({
+            "id": ep_id,
+            "device_uuid": api.store["documents"][0]["device_uuid"],
+            "scope": "single_doc",
+            "source_doc_ids": [target_doc if is_target else other_doc],
+            "status": "ready",
+            "script_engine": "llm_platform_reviewed",
+            "theme": f"ep-{i}",
+            "created_at": (now - timedelta(hours=i)).isoformat(),
+            "updated_at": (now - timedelta(hours=i)).isoformat(),
+        })
+        api.store["podcast_segments"].append({
+            "id": str(uuid4()),
+            "episode_id": ep_id,
+            "device_uuid": api.store["documents"][0]["device_uuid"],
+            "position": 0,
+            "speaker": "主持人A",
+            "voice": "Cherry",
+            "text": f"seg-{i}",
+            "content_fingerprint": f"fp-{i}",
+            "status": "ready",
+        })
+
+    # Verify doc_id filter finds the older episode even with limit=1.
+    filtered = api.http.get(f"{_BASE}?doc_id={target_doc}&limit=1").json()
+    assert len(filtered) == 1
+    assert filtered[0]["theme"] == "ep-4"
+
+    # Verify list_episodes batches segments & asset queries instead of N+1.
+    all_eps = api.http.get(f"{_BASE}?limit=10").json()
+    assert len(all_eps) == 5

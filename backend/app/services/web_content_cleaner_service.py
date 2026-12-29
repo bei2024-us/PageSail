@@ -213,6 +213,44 @@ def build_readable_web_title_fallback(source_url: str) -> str:
     return f"{host_label} · {path_summary}"[:120] if path_summary else host[:120] or "网页"
 
 
+_BARE_ARXIV_ID_RE = re.compile(r"^\d{4}\.\d{4,5}(?:v\d+)?$", re.IGNORECASE)
+_BARE_DATE_TITLE_RE = re.compile(
+    r"^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}$",
+    re.IGNORECASE,
+)
+_RAW_LATEX_TITLE_RE = re.compile(r"^\\[a-zA-Z]+")
+
+
+def is_low_signal_web_title(title: str | None) -> bool:
+    cleaned = re.sub(r"\s+", " ", str(title or "")).strip()
+    if not cleaned:
+        return True
+    if _BARE_ARXIV_ID_RE.fullmatch(cleaned):
+        return True
+    if _BARE_DATE_TITLE_RE.fullmatch(cleaned):
+        return True
+    if _RAW_LATEX_TITLE_RE.match(cleaned):
+        return True
+    return False
+
+
+def extract_jina_title(markdown_text: str) -> str | None:
+    """Capture Title: from leading Jina Reader metadata before block cleaning removes it."""
+    for raw_line in (markdown_text or "").replace("\r\n", "\n").replace("\r", "\n").splitlines()[:20]:
+        line = raw_line.strip()
+        if not line:
+            continue
+        lower = line.lower()
+        if lower.startswith("title:"):
+            candidate = line.split(":", 1)[1].strip()
+            candidate = re.sub(r"\s*[|｜]\s*arXiv\s*$", "", candidate, flags=re.IGNORECASE).strip()
+            candidate = re.sub(r"^\[\d{4}\.\d{4,5}(?:v\d+)?\]\s*", "", candidate).strip()
+            return candidate if candidate and not is_low_signal_web_title(candidate) else None
+        if not lower.startswith(JINA_METADATA_PREFIXES):
+            break
+    return None
+
+
 def normalize_web_document_title(extracted_title: str, source_url: str) -> str:
     """Remove Markdown/navigation noise and return a compact human-readable web title."""
     title = TITLE_IMAGE_RE.sub("", extracted_title or "")

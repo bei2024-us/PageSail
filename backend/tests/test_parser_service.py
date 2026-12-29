@@ -63,7 +63,7 @@ class ParserServiceTest(unittest.TestCase):
         self.assertIn("# 真实网页标题", markdown)
         self.assertIn("Jina Reader 失败后可以走标准库 HTML 解析 fallback", markdown)
         mock_client.stream.assert_called_once()
-        self.assertIn("https://r.jina.ai/http://https://example.com/article", mock_client.stream.call_args.args[1])
+        self.assertEqual(mock_client.stream.call_args.args[1], "https://r.jina.ai/https://example.com/article")
         mock_fetch_public_text.assert_called_once()
         self.assertEqual(mock_fetch_public_text.call_args.args[0], "https://example.com/article")
 

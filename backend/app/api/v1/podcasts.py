@@ -82,9 +82,12 @@ def _build_episode_response(
     device_uuid: str,
     episode: dict[str, Any],
     segments: list[dict[str, Any]],
+    *,
+    cached_map: dict[str, dict[str, Any]] | None = None,
 ) -> PodcastEpisodeItem:
-    fingerprints = [str(seg.get("content_fingerprint") or "") for seg in segments]
-    cached_map = load_assets_by_fingerprint(client, device_uuid, fingerprints)
+    if cached_map is None:
+        fingerprints = [str(seg.get("content_fingerprint") or "") for seg in segments]
+        cached_map = load_assets_by_fingerprint(client, device_uuid, fingerprints)
 
     seg_items: list[PodcastSegmentItem] = []
     transcript: list[dict[str, Any]] = []
@@ -573,25 +576,56 @@ def list_podcast_episodes(
         )
         if scope is not None:
             query = query.eq("scope", scope)
-        rows = query.order("updated_at", desc=True).limit(limit).execute().data or []
         doc_filter = str(doc_id) if doc_id else None
-        results: list[PodcastEpisodeItem] = []
-        for episode in rows:
-            src_ids = [str(x) for x in (episode.get("source_doc_ids") or [])]
-            if doc_filter and doc_filter not in src_ids:
-                continue
-            segs = (
+        if doc_filter:
+            try:
+                filtered_query = query.contains("source_doc_ids", [doc_filter])
+                rows = filtered_query.order("updated_at", desc=True).limit(limit).execute().data or []
+            except (AttributeError, TypeError):
+                candidate_rows = query.order("updated_at", desc=True).limit(max(limit * 4, 200)).execute().data or []
+                rows = [
+                    ep for ep in candidate_rows
+                    if doc_filter in [str(x) for x in (ep.get("source_doc_ids") or [])]
+                ][:limit]
+        else:
+            rows = query.order("updated_at", desc=True).limit(limit).execute().data or []
+
+        if not rows:
+            return []
+
+        episode_ids = [str(ep["id"]) for ep in rows if ep.get("id")]
+        segs_by_episode: dict[str, list[dict[str, Any]]] = {eid: [] for eid in episode_ids}
+        all_fingerprints: list[str] = []
+        if episode_ids:
+            seg_rows = (
                 client.table("podcast_segments")
                 .select("*")
-                .eq("episode_id", str(episode["id"]))
+                .in_("episode_id", episode_ids)
                 .eq("device_uuid", device_uuid)
                 .order("position")
                 .execute()
                 .data
                 or []
             )
-            results.append(_build_episode_response(client, device_uuid, episode, segs))
-        return results
+            for seg in seg_rows:
+                eid = str(seg.get("episode_id") or "")
+                if eid in segs_by_episode:
+                    segs_by_episode[eid].append(seg)
+                fp = str(seg.get("content_fingerprint") or "")
+                if fp:
+                    all_fingerprints.append(fp)
+
+        cached_map = load_assets_by_fingerprint(client, device_uuid, all_fingerprints)
+        return [
+            _build_episode_response(
+                client,
+                device_uuid,
+                episode,
+                segs_by_episode.get(str(episode["id"]), []),
+                cached_map=cached_map,
+            )
+            for episode in rows
+        ]
     except Exception as exc:
         raise internal_error(exc, label="List podcast episodes failed") from exc
 

@@ -382,6 +382,17 @@ def login(request):
         self.assertNotIn("网友 A", result.clean_markdown)
         self.assertTrue(any("tail-truncated" in line for line in captured.output))
 
+    def test_extract_jina_title_and_low_signal_filtering(self):
+        from app.services.web_content_cleaner_service import extract_jina_title, is_low_signal_web_title
+
+        md = "Title: TextGrad: Automatic Differentiation via Text | arXiv\n\nURL Source: https://arxiv.org/html/2406.07496\n\nMarkdown Content:\nBody"
+        self.assertEqual(extract_jina_title(md), "TextGrad: Automatic Differentiation via Text")
+        self.assertTrue(is_low_signal_web_title("2406.07496"))
+        self.assertTrue(is_low_signal_web_title("\\reportnumber"))
+        self.assertTrue(is_low_signal_web_title("August 24, 2026"))
+        self.assertFalse(is_low_signal_web_title("TextGrad: Automatic Differentiation via Text"))
+        self.assertIsNone(extract_jina_title("Title: 2406.07496\n\nURL Source: https://arxiv.org/html/2406.07496"))
+
 
 if __name__ == "__main__":
     unittest.main()

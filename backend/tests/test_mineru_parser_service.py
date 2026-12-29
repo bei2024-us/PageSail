@@ -66,6 +66,28 @@ class MinerUParserServiceTest(unittest.TestCase):
 
         self.assertEqual(_FakeMinerUClient.calls, 2)
 
+    def test_extract_title_dehyphenates_wraps_and_skips_latex_or_dates(self) -> None:
+        md1 = "# GEPA: REFLECTIVE PROMPT EVOLUTION CAN OUTPER-FORM REINFORCEMENT LEARNING\n\nBody"
+        self.assertEqual(
+            mineru_parser_service.extract_title_from_markdown(md1, "fallback"),
+            "GEPA: REFLECTIVE PROMPT EVOLUTION CAN OUTPERFORM REINFORCEMENT LEARNING",
+        )
+        md2 = "# EVOPROMPT: CONNECTING LLMS WITH EVOLUTION-ARY ALGORITHMS YIELDS POWERFUL PROMPT OPTI-MIZERS\n\nBody"
+        self.assertEqual(
+            mineru_parser_service.extract_title_from_markdown(md2, "fallback"),
+            "EVOPROMPT: CONNECTING LLMS WITH EVOLUTIONARY ALGORITHMS YIELDS POWERFUL PROMPT OPTIMIZERS",
+        )
+        md3 = "# A-MEM: SELF-EVOLUTION & EVO-MEMORY TEST-TIME AGENTS\n\nBody"
+        self.assertEqual(
+            mineru_parser_service.extract_title_from_markdown(md3, "fallback"),
+            "A-MEM: SELF-EVOLUTION & EVO-MEMORY TEST-TIME AGENTS",
+        )
+        md4 = "\\reportnumber\nAugust 24, 2026\n# Real Paper Title\n\nBody"
+        self.assertEqual(
+            mineru_parser_service.extract_title_from_markdown(md4, "fallback"),
+            "Real Paper Title",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -585,3 +585,29 @@ def test_sync_knowledge_graph_batches_round_trips_and_resync_is_read_only():
     assert len(warm_ops) <= 30
     assert warm_writes == [], f"Idempotent re-sync performed unexpected writes: {warm_writes}"
     db.table = orig_table  # type: ignore[assignment]
+
+
+def test_hub_node_evidence_is_diverse_and_lists_all_linked_docs():
+    docs = []
+    for idx in range(10):
+        doc_id = f"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee{idx}"
+        docs.append({
+            "id": doc_id,
+            "device_uuid": _DEVICE_A,
+            "title": f"LLM Systems Study {idx}",
+            "parse_status": "ready",
+            "raw_content": (
+                f"# LLM Systems Study {idx}\n\n"
+                "LLM reasoning relies on structured memory retrieval.\n\n"
+                "LLM evaluation benchmarks compare accuracy and latency.\n\n"
+                "LLM prompt optimization improves task generalization.\n\n"
+                "LLM agents use skill libraries for reuse."
+            ),
+        })
+    db = _InMemorySupabase(documents=docs)
+    res = kg_service.sync_knowledge_graph(db, _DEVICE_A, force=True)
+    llm_node = next(n for n in res.overview.nodes if n.label == "LLM")
+    ev = kg_service.get_knowledge_node_evidence(db, _DEVICE_A, node_id=llm_node.id)
+    assert len(ev.related_doc_ids) == 10
+    sampled_docs = {ref.doc_id for ref in ev.evidence_refs}
+    assert len(sampled_docs) >= 8, f"Expected cross-doc evidence diversity, got {sampled_docs}"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -92,6 +93,31 @@ def normalize_mineru_markdown(markdown_text: str) -> str:
     return cleaned
 
 
+_PDF_BROKEN_WORD_RE = re.compile(
+    r"\b([A-Za-z]{3,})-(ARY|FORM|MIZERS?|TION|SION|MENT|NESS|ABLE|IBLE|ICAL|ING|IZED|IZING|ERS?|ORS?|ITY|AL|IVE)\b",
+    re.IGNORECASE,
+)
+_PDF_BARE_DATE_RE = re.compile(
+    r"^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}$",
+    re.IGNORECASE,
+)
+
+
+def _dehyphenate_broken_title(title: str) -> str:
+    """Conservatively rejoin PDF line-wrap hyphenation while preserving real compounds (A-MEM, SELF-EVOLUTION)."""
+    def _join(match: re.Match[str]) -> str:
+        left, right = match.group(1), match.group(2)
+        if left.isupper() and right.isupper():
+            return f"{left}{right}"
+        if left[0].isupper() and right.islower():
+            return f"{left}{right}"
+        if left.islower() and right.islower():
+            return f"{left}{right}"
+        return match.group(0)
+
+    return _PDF_BROKEN_WORD_RE.sub(_join, title)
+
+
 def extract_title_from_markdown(markdown_text: str, fallback_title: str) -> str:
     for line in markdown_text.splitlines():
         stripped = line.strip()
@@ -99,10 +125,13 @@ def extract_title_from_markdown(markdown_text: str, fallback_title: str) -> str:
             continue
         if stripped.startswith("#"):
             title = stripped.lstrip("#").strip()
-            if title:
-                return title[:120]
+            if title and not title.startswith("\\") and not _PDF_BARE_DATE_RE.fullmatch(title):
+                return _dehyphenate_broken_title(title)[:120]
+            continue
+        if stripped.startswith("\\") or _PDF_BARE_DATE_RE.fullmatch(stripped):
+            continue
         if len(stripped) <= 120:
-            return stripped[:120]
+            return _dehyphenate_broken_title(stripped)[:120]
         break
     return fallback_title[:120] or "未命名文档"
 

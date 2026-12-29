@@ -625,6 +625,34 @@ def _load_active_docs(client, device_uuid: str, doc_ids: list[str] | None = None
     return [row for row in rows if row.get("parse_status") != "deleting" and row.get("id")]
 
 
+def _select_diverse_mentions(
+    candidates_by_doc: dict[str, list[dict[str, Any]]],
+    *,
+    max_total: int = 12,
+) -> list[dict[str, Any]]:
+    """Round-robin pick at least 1 top-scoring mention per doc before filling remaining slots."""
+    ordered_docs: list[tuple[float, str, list[dict[str, Any]]]] = []
+    for doc_id, items in candidates_by_doc.items():
+        ranked = sorted(items, key=lambda m: (-float(m.get("score") or 0.0), int(m.get("paragraph_index") or 0)))
+        if ranked:
+            ordered_docs.append((float(ranked[0].get("score") or 0.0), doc_id, ranked))
+    ordered_docs.sort(key=lambda entry: (-entry[0], entry[1]))
+    picked: list[dict[str, Any]] = []
+    depth = 0
+    while len(picked) < max_total:
+        added = False
+        for _score, _doc_id, ranked in ordered_docs:
+            if depth < len(ranked):
+                picked.append(ranked[depth])
+                added = True
+                if len(picked) >= max_total:
+                    break
+        if not added:
+            break
+        depth += 1
+    return picked
+
+
 def _extract_graph_artifacts(
     docs: list[dict[str, Any]],
     memories: list[dict[str, Any]],
@@ -637,7 +665,7 @@ def _extract_graph_artifacts(
     term_occurrences: dict[str, int] = defaultdict(int)
     term_labels: dict[str, str] = {}
     term_question_heading: dict[str, bool] = defaultdict(bool)
-    term_mentions: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    term_mentions_by_doc: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     pair_stats: dict[tuple[str, str], dict[str, Any]] = {}
     doc_meta: dict[str, dict[str, str]] = {}
 
@@ -682,18 +710,21 @@ def _extract_graph_artifacts(
                 if key not in seen_in_para:
                     seen_in_para.add(key)
                     para_keys.append(key)
-                    if len(term_mentions[key]) < 12:
-                        term_mentions[key].append(
-                            {
-                                "doc_id": doc_id,
-                                "doc_title": title,
-                                "paragraph_id": para.paragraph_id,
-                                "paragraph_index": para.index,
-                                "snippet": _compact_snippet(para.plain_text),
-                                "relevance": "标题命中" if key in {_normalize_key(t) for t in title_terms} else "正文命中",
-                                "score": 3.0 if is_heading else 1.5,
-                            }
-                        )
+                    bucket = term_mentions_by_doc[key][doc_id]
+                    candidate_mention = {
+                        "doc_id": doc_id,
+                        "doc_title": title,
+                        "paragraph_id": para.paragraph_id,
+                        "paragraph_index": para.index,
+                        "snippet": _compact_snippet(para.plain_text),
+                        "relevance": "标题命中" if key in {_normalize_key(t) for t in title_terms} else "正文命中",
+                        "score": 3.0 if is_heading else 1.5,
+                    }
+                    if len(bucket) < 3:
+                        bucket.append(candidate_mention)
+                    elif candidate_mention["score"] > min(float(m["score"]) for m in bucket):
+                        weakest_idx = min(range(len(bucket)), key=lambda i: float(bucket[i]["score"]))
+                        bucket[weakest_idx] = candidate_mention
 
             # Paragraph-level co-occurrence captures typed concept-to-concept edges.
             limited = para_keys[:8]
@@ -733,7 +764,7 @@ def _extract_graph_artifacts(
             if not key or key in doc_seen_terms or not paragraphs:
                 continue
             first = paragraphs[0]
-            term_mentions[key].append(
+            term_mentions_by_doc[key][doc_id].append(
                 {
                     "doc_id": doc_id,
                     "doc_title": title,
@@ -744,6 +775,11 @@ def _extract_graph_artifacts(
                     "score": 4.0,
                 }
             )
+
+    term_mentions: dict[str, list[dict[str, Any]]] = {
+        key: _select_diverse_mentions(by_doc, max_total=12)
+        for key, by_doc in term_mentions_by_doc.items()
+    }
 
     # Relaxed threshold: body-only terms appearing across >= 2 docs are admitted without requiring title hits.
     small_corpus = len(docs) <= 2
@@ -1939,30 +1975,62 @@ def get_knowledge_node_evidence(
 
     ev_query = client.table("knowledge_evidence").select("*").eq("device_uuid", device_uuid)
     ev_query = ev_query.eq("edge_id", edge_id) if edge_id else ev_query.eq("node_id", node_id)
-    ev_rows = ev_query.limit(24).execute().data or []
+    ev_rows = ev_query.limit(48).execute().data or []
 
     mention_rows = []
+    linked_doc_ids_from_edges: set[str] = set()
     if not edge_id:
         mention_rows = (
             client.table("knowledge_mentions")
             .select("*")
             .eq("device_uuid", device_uuid)
             .eq("node_id", node_id)
-            .limit(24)
+            .limit(48)
             .execute()
             .data
             or []
         )
+        desc_edges = (
+            client.table("knowledge_edges")
+            .select("target_node_id")
+            .eq("device_uuid", device_uuid)
+            .eq("source_node_id", node_id)
+            .eq("relation_type", "describes")
+            .limit(100)
+            .execute()
+            .data
+            or []
+        )
+        target_ids = sorted({str(e.get("target_node_id") or "") for e in desc_edges if e.get("target_node_id")})
+        if target_ids:
+            doc_nodes = (
+                client.table("knowledge_nodes")
+                .select("id, canonical_key, metadata")
+                .eq("device_uuid", device_uuid)
+                .in_("id", target_ids)
+                .execute()
+                .data
+                or []
+            )
+            for dn in doc_nodes:
+                meta = dn.get("metadata") if isinstance(dn.get("metadata"), dict) else {}
+                did = str(meta.get("doc_id") or "").strip()
+                if not did:
+                    ck = str(dn.get("canonical_key") or "")
+                    if ck.startswith("document:"):
+                        did = ck.removeprefix("document:").strip()
+                if did:
+                    linked_doc_ids_from_edges.add(did)
 
     seen: set[str] = set()
-    refs: list[EvidenceRef] = []
-    doc_ids: set[str] = set()
+    refs_by_doc: dict[str, list[EvidenceRef]] = defaultdict(list)
+    doc_ids: set[str] = set(linked_doc_ids_from_edges)
     for row in ev_rows:
         ref = _row_to_evidence_ref(row)
         key = f"{ref.doc_id}:{ref.paragraph_id or ''}:{ref.snippet[:80]}"
         if key not in seen:
             seen.add(key)
-            refs.append(ref)
+            refs_by_doc[ref.doc_id].append(ref)
         if row.get("doc_id"):
             doc_ids.add(str(row["doc_id"]))
     for m in mention_rows:
@@ -1981,7 +2049,22 @@ def get_knowledge_node_evidence(
         key = f"{ref.doc_id}:{ref.paragraph_id or ''}:{ref.snippet[:80]}"
         if key not in seen:
             seen.add(key)
-            refs.append(ref)
+            refs_by_doc[ref.doc_id].append(ref)
+
+    diverse_refs: list[EvidenceRef] = []
+    ordered_doc_buckets = sorted(refs_by_doc.values(), key=lambda bucket: (-max(r.confidence for r in bucket), bucket[0].doc_id))
+    depth = 0
+    while len(diverse_refs) < 15:
+        added = False
+        for bucket in ordered_doc_buckets:
+            if depth < len(bucket):
+                diverse_refs.append(bucket[depth])
+                added = True
+                if len(diverse_refs) >= 15:
+                    break
+        if not added:
+            break
+        depth += 1
 
     return KnowledgeNodeEvidenceResponse(
         node_id=node_id,
@@ -1989,7 +2072,7 @@ def get_knowledge_node_evidence(
         node_type=_safe_node_type(node.get("node_type")),
         aliases=aliases,
         summary=str(node.get("summary") or ""),
-        evidence_refs=refs[:15],
+        evidence_refs=diverse_refs,
         related_doc_ids=sorted(doc_ids),
     )
 
