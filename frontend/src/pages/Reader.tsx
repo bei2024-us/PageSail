@@ -809,14 +809,14 @@ export default function Reader({
     });
   }, [readingBlocks, scrollToReaderParagraph, textFoldLevel]);
 
-  const showSourceJumpNotice = useCallback((message: string) => {
+  const showSourceJumpNotice = useCallback((message: string, durationMs = 2600) => {
     setSourceJumpNotice(message);
     if (sourceJumpNoticeTimerRef.current) {
       window.clearTimeout(sourceJumpNoticeTimerRef.current);
     }
     sourceJumpNoticeTimerRef.current = window.setTimeout(() => {
       setSourceJumpNotice(null);
-    }, 2600);
+    }, durationMs);
   }, []);
 
   // F-Q2 来源回跳：当前文按段落锚点回滚；跨文档按本机缓存打开并尽力定位，无正文给说明。
@@ -1213,6 +1213,11 @@ export default function Reader({
     textFoldLevel,
     effectiveOpenMode,
   });
+
+  const quickPodcastSourceDocIds = useMemo(
+    () => (currentReadingDocument?.id ? [currentReadingDocument.id] : []),
+    [currentReadingDocument?.id],
+  );
 
   const {
     podcastModalOpen,
@@ -3463,9 +3468,15 @@ export default function Reader({
           <PodcastQuickGenerateModal
             open={podcastQuickOpen}
             scope="single_doc"
-            sourceDocIds={[currentReadingDocument.id]}
+            sourceDocIds={quickPodcastSourceDocIds}
             onClose={() => setPodcastQuickOpen(false)}
             onNavigate={onNavigate}
+            onEpisodeStarted={(episode: PodcastEpisodeItem) => {
+              showSourceJumpNotice(
+                `已发起「${episode.preset_name || '伴读播客'}」后台生成，完成后点右上角耳机或前往「伴读与织锦音频」收听`,
+                4500,
+              );
+            }}
             onEpisodeReady={(episode: PodcastEpisodeItem) => {
               if (!episode.stitched_audio_url) return;
               const items = episodeToTranscriptItems(episode, currentReadingDocument.id);

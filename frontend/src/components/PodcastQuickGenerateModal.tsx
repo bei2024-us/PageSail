@@ -9,7 +9,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { generatePodcastEpisode, getPodcastEpisode } from '../api/podcasts';
+import { generatePodcastEpisode } from '../api/podcasts';
 import type { AppView } from '../lib/navigation';
 import {
   buildGeneratePayloadFromPreset,
@@ -44,13 +44,13 @@ export interface PodcastQuickGenerateModalProps {
   onEpisodeStarted?: (episode: PodcastEpisodeItem) => void;
 }
 
-const POLL_INTERVAL_MS = 2500;
+const EMPTY_DOCS: PodcastQuickDocOption[] = [];
 
 export default function PodcastQuickGenerateModal({
   open,
   scope,
   sourceDocIds,
-  availableDocs = [],
+  availableDocs = EMPTY_DOCS,
   initialFocusTopic = '',
   initialMode,
   forceRegenerate = false,
@@ -71,10 +71,12 @@ export default function PodcastQuickGenerateModal({
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   );
   const [submitting, setSubmitting] = useState(false);
-  const [activeEpisode, setActiveEpisode] = useState<PodcastEpisodeItem | null>(null);
+  const [startedEpisode, setStartedEpisode] = useState<PodcastEpisodeItem | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [needsByokConfig, setNeedsByokConfig] = useState(false);
   const pollAbortRef = useRef<AbortController | null>(null);
+  const autoCloseTimerRef = useRef<number | null>(null);
+  const wasOpenRef = useRef(false);
 
   const selectedPreset = useMemo(
     () => getPodcastPresetById(podcastPresetStore, selectedPresetId),
@@ -83,10 +85,19 @@ export default function PodcastQuickGenerateModal({
 
   useEffect(() => {
     if (!open) {
+      if (autoCloseTimerRef.current !== null) {
+        window.clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
       pollAbortRef.current?.abort();
       pollAbortRef.current = null;
+      wasOpenRef.current = false;
       return;
     }
+    if (wasOpenRef.current) {
+      return;
+    }
+    wasOpenRef.current = true;
     setSelectedPresetId(podcastPresetStore.defaultPresetId);
     const defaultDocs =
       scope === 'mind_sync'
@@ -95,7 +106,7 @@ export default function PodcastQuickGenerateModal({
     setSelectedDocIds(defaultDocs);
     setFocusTopic(initialFocusTopic || '');
     setSubmitting(false);
-    setActiveEpisode(null);
+    setStartedEpisode(null);
     setErrorMessage(null);
     setNeedsByokConfig(false);
     setIsOnline(typeof navigator === 'undefined' ? true : navigator.onLine !== false);
@@ -123,6 +134,10 @@ export default function PodcastQuickGenerateModal({
 
   useEffect(
     () => () => {
+      if (autoCloseTimerRef.current !== null) {
+        window.clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
       pollAbortRef.current?.abort();
       pollAbortRef.current = null;
     },
@@ -142,6 +157,10 @@ export default function PodcastQuickGenerateModal({
   };
 
   const goToSettings = (section: 'podcast' | 'byok') => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     pollAbortRef.current?.abort();
     pollAbortRef.current = null;
     setSettingsFocusSection(section);
@@ -150,16 +169,21 @@ export default function PodcastQuickGenerateModal({
   };
 
   const handleGenerate = async () => {
-    if (submitting || !isOnline) return;
+    if (submitting || startedEpisode || !isOnline) return;
     if (selectedDocIds.length === 0) {
       setErrorMessage('请至少选择 1 篇文章。');
       return;
     }
 
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     pollAbortRef.current?.abort();
     const controller = new AbortController();
     pollAbortRef.current = controller;
     setSubmitting(true);
+    setStartedEpisode(null);
     setErrorMessage(null);
     setNeedsByokConfig(false);
 
@@ -171,7 +195,7 @@ export default function PodcastQuickGenerateModal({
         mode: initialMode,
         forceRegenerate,
       });
-      let episode = await generatePodcastEpisode(payload, controller.signal);
+      const episode = await generatePodcastEpisode(payload, controller.signal);
       if (controller.signal.aborted) return;
 
       if (episode.status === 'ready' && episode.stitched_audio_url) {
@@ -179,19 +203,13 @@ export default function PodcastQuickGenerateModal({
         return;
       }
 
-      setActiveEpisode(episode);
-      onEpisodeStarted?.(episode);
-
-      while (episode.status === 'planning' || episode.status === 'synthesizing') {
-        await new Promise((resolve) => window.setTimeout(resolve, POLL_INTERVAL_MS));
-        if (controller.signal.aborted) return;
-        episode = await getPodcastEpisode(episode.episode_id, controller.signal);
-        if (controller.signal.aborted) return;
-        setActiveEpisode(episode);
-      }
-
-      if (episode.status === 'ready' && episode.stitched_audio_url) {
-        await onEpisodeReady(episode);
+      if (episode.status === 'planning' || episode.status === 'synthesizing') {
+        setStartedEpisode(episode);
+        onEpisodeStarted?.(episode);
+        autoCloseTimerRef.current = window.setTimeout(() => {
+          autoCloseTimerRef.current = null;
+          onClose();
+        }, 950);
         return;
       }
 
@@ -230,12 +248,8 @@ export default function PodcastQuickGenerateModal({
     }
   };
 
-  const isRunning =
-    submitting || activeEpisode?.status === 'planning' || activeEpisode?.status === 'synthesizing';
-  const stageText =
-    activeEpisode?.status === 'synthesizing'
-      ? `AI 定稿完成，正在分段合成语音（已就绪 ${activeEpisode.cache_stats.ready_segments}/${activeEpisode.cache_stats.total_segments} 段，复用缓存 ${activeEpisode.cache_stats.reused_segments} 段）…`
-      : 'AI 正在提炼摘要、撰写脚本并执行独立审稿返修…';
+  const isStarted = Boolean(startedEpisode);
+  const isRunning = submitting;
 
   return (
     <div
@@ -322,7 +336,24 @@ export default function PodcastQuickGenerateModal({
             </div>
           )}
 
-          {isRunning ? (
+          {isStarted && startedEpisode ? (
+            <div
+              role="status"
+              className="flex flex-col items-center justify-center gap-3 rounded-2xl border px-4 py-8 text-center"
+              style={{
+                borderColor: 'color-mix(in srgb, var(--ps-success) 45%, var(--ps-border))',
+                backgroundColor: 'var(--ps-success-soft)',
+              }}
+            >
+              <CheckCircle2 className="h-8 w-8" style={{ color: 'var(--ps-success)' }} />
+              <div className="text-sm font-semibold" style={{ color: 'var(--ps-success)' }}>
+                已成功发起生成任务（{startedEpisode.preset_name || selectedPreset.name}）
+              </div>
+              <p className="max-w-sm text-xs leading-6" style={{ color: 'var(--ps-ink-secondary)' }}>
+                AI 正在后台完成摘要、撰稿审稿与语音合成，弹窗即将自动关闭；完成后可点右上角耳机或前往「伴读与织锦音频」收听。
+              </p>
+            </div>
+          ) : isRunning ? (
             <div
               className="flex flex-col items-center justify-center gap-3 rounded-2xl border px-4 py-8 text-center"
               style={{
@@ -331,9 +362,9 @@ export default function PodcastQuickGenerateModal({
               }}
             >
               <Loader2 className="h-7 w-7 animate-spin" style={{ color: 'var(--ps-accent)' }} />
-              <div className="text-sm font-medium">{stageText}</div>
+              <div className="text-sm font-medium">正在提交生成请求…</div>
               <p className="max-w-sm text-xs leading-6" style={{ color: 'var(--ps-ink-muted)' }}>
-                你可以关闭弹窗先继续阅读，生成任务会在后台完成并保存在归档中。
+                提交成功后将自动转入后台执行，不打断当前阅读。
               </p>
             </div>
           ) : (
@@ -473,9 +504,9 @@ export default function PodcastQuickGenerateModal({
               onClick={onClose}
               className="ps-btn-secondary min-h-11 px-4 text-sm"
             >
-              {isRunning ? '转入后台' : '取消'}
+              {isStarted ? '知道了' : isRunning ? '转入后台' : '取消'}
             </button>
-            {!isRunning && (
+            {!isRunning && !isStarted && (
               <button
                 type="button"
                 disabled={!isOnline || selectedDocIds.length === 0}

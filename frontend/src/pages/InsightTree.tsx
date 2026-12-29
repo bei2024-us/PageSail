@@ -767,6 +767,11 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
             initialFocusTopic={bridgeConfig.focusTopic}
             onClose={() => setBridgeConfig(null)}
             onNavigate={(view) => onNavigate?.(view)}
+            onEpisodeStarted={(episode: PodcastEpisodeItem) => {
+              setNotice(
+                `已发起「${episode.preset_name || '伴读播客'}」后台生成，完成后可在「伴读与织锦音频」收听。`,
+              );
+            }}
             onEpisodeReady={(episode: PodcastEpisodeItem) => {
               if (!episode.stitched_audio_url) return;
               const items = episodeToTranscriptItems(episode, episode.source_doc_ids[0]);
