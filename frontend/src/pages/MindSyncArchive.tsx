@@ -1,6 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { motion } from 'motion/react';
-import { AlertCircle, ArrowLeft, Headphones, Layers, Play, RotateCw, Sparkles, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Headphones, Layers, Play, RotateCw, Sparkles, Trash2 } from 'lucide-react';
 import { EXPLORE_TABS, SectionSubNav } from '../components/SectionSubNav';
 import { getArtworkPath } from '../lib/aestheticPreferences';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -183,6 +183,27 @@ export default function MindSyncArchive({
   const [error, setError] = useState<string | null>(null);
   const [cachedIds, setCachedIds] = useState<Record<string, boolean>>({});
   const [quickOpen, setQuickOpen] = useState(false);
+  const [startNotice, setStartNotice] = useState<string | null>(null);
+  const startNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (startNoticeTimerRef.current !== null) {
+        window.clearTimeout(startNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showStartNotice = useCallback((message: string) => {
+    setStartNotice(message);
+    if (startNoticeTimerRef.current !== null) {
+      window.clearTimeout(startNoticeTimerRef.current);
+    }
+    startNoticeTimerRef.current = window.setTimeout(() => {
+      setStartNotice(null);
+      startNoticeTimerRef.current = null;
+    }, 4500);
+  }, []);
 
   const availableDocs = useMemo(() => {
     if (!quickOpen) return [];
@@ -191,6 +212,11 @@ export default function MindSyncArchive({
       title: doc.title || '未命名文档',
     }));
   }, [quickOpen]);
+
+  const quickSourceDocIds = useMemo(
+    () => availableDocs.slice(0, 3).map((d) => d.id),
+    [availableDocs],
+  );
 
   useEffect(() => {
     episodesRef.current = episodes;
@@ -433,6 +459,21 @@ export default function MindSyncArchive({
           <h2 className="font-display mt-1 text-2xl font-semibold">思想织锦</h2>
         </div>
 
+        {startNotice && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium"
+            style={{
+              borderColor: 'color-mix(in srgb, var(--ps-success) 45%, var(--ps-border))',
+              backgroundColor: 'var(--ps-success-soft)',
+              color: 'var(--ps-success)',
+            }}
+          >
+            <CheckCircle2 className="size-4 shrink-0" />
+            <span>{startNotice}</span>
+          </div>
+        )}
+
         {isLoading && (
           <div className="ps-card-subtle p-5 text-sm text-[color:var(--ps-ink-secondary)]">
             正在加载新版思想织锦归档...
@@ -591,12 +632,13 @@ export default function MindSyncArchive({
           <PodcastQuickGenerateModal
             open={quickOpen}
             scope="mind_sync"
-            sourceDocIds={availableDocs.slice(0, 3).map((d) => d.id)}
+            sourceDocIds={quickSourceDocIds}
             availableDocs={availableDocs}
             onClose={() => setQuickOpen(false)}
             onNavigate={onNavigate}
             onEpisodeStarted={(ep) => {
               setEpisodes((prev) => [ep, ...prev.filter((item) => item.episode_id !== ep.episode_id)]);
+              showStartNotice(`已发起「${ep.preset_name || '思想织锦'}」后台生成，列表将自动刷新进度。`);
             }}
             onEpisodeReady={(episode) => {
               setEpisodes((prev) => [episode, ...prev.filter((item) => item.episode_id !== episode.episode_id)]);
