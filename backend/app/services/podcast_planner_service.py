@@ -236,7 +236,8 @@ class _Review(BaseModel):
 _WRITER = (
     "你是中文播客编导（Writer）。按模式、焦点、密度和目标段数组织自然口语，避免念提纲。"
     "思想织锦（mind_sync）要联系多篇原文，区分共同点和分歧。摘要、图谱与记忆只供选题，"
-    "事实只能来自候选原文。每段必须引用至少一个支持其内容的 cand_idx，不能编造数据或结论。"
+    "事实只能来自候选原文。每段必须引用至少一个支持其内容的 cand_idx（只能填 candidates 中的 cand_idx，"
+    "范围为 0 到 candidate_count-1，严禁填写 paragraph_index），不能编造数据或结论。"
     "严格只输出 JSON，最多 16 段，每段不超过 600 字："
     '{"theme":"主题","outline":[{"title":"小节名","goal":"目标"}],'
     '"segments":[{"section_title":"小节名","speaker":"主持人A","text":"台词","evidence_indices":[0]}]}'
@@ -276,14 +277,23 @@ def _validate_draft(
     for idx, section in enumerate(draft.outline):
         section.title = clean(section.title, 120, f"outline[{idx}].title")
         section.goal = sanitize_untrusted_audio_text(section.goal, fallback="", limit=240)
+    bad_evidence: list[dict[str, Any]] = []
     for idx, turn in enumerate(draft.segments):
-        if any(not 0 <= i < len(candidates) for i in turn.evidence_indices):
-            raise PodcastLlmError("llm_ungrounded_evidence", "播客脚本引用了不存在的段落")
+        invalid = [i for i in turn.evidence_indices if not 0 <= i < len(candidates)]
+        if invalid:
+            bad_evidence.append({"segment_idx": idx, "invalid_indices": invalid})
         turn.evidence_indices = list(dict.fromkeys(turn.evidence_indices))
         turn.section_title = clean(turn.section_title, 120, f"segments[{idx}].section_title")
         turn.text = clean(turn.text, 600, f"segments[{idx}].text")
         if host_mode == "solo":
             turn.speaker = "主持人A"
+    if bad_evidence:
+        max_idx = max(0, len(candidates) - 1)
+        hint = (
+            f"合法 cand_idx 范围为 0..{max_idx}；以下段落引用越界：{json.dumps(bad_evidence, ensure_ascii=False)}。"
+            "请只填 candidates 中的 cand_idx，不要填 paragraph_index。"
+        )
+        raise PodcastLlmError("llm_ungrounded_evidence", "播客脚本引用了不存在的段落", repair_hint=hint)
     if host_mode == "dual" and len({turn.speaker for turn in draft.segments}) != 2:
         raise PodcastLlmError("llm_invalid_hosts", "双人播客需要两位主持人发言")
     return draft
@@ -349,6 +359,8 @@ def plan_podcast_episode(
         "scope": scope, "mode": mode, "mode_label": _MODE_LABELS[mode], "focus_topic": focus_topic.strip(),
         "host_mode": host_mode, "target_turns": _LENGTH_TARGET_TURNS[target_length],
         "density": density, "speech_rate": speech_rate,
+        "candidate_count": len(candidates),
+        "valid_cand_idx_range": f"0..{len(candidates) - 1}",
         "candidates": [
             {
                 "cand_idx": idx, "doc_id": c.doc_id, "doc_title": c.doc_title,
@@ -387,8 +399,11 @@ def plan_podcast_episode(
         draft = _validate_draft(raw, candidates, host_mode)
     except PodcastLlmError as exc:
         repaired = complete(
-            _WRITER + "\n上次输出格式或引用无效，请修正并重新输出完整 JSON。",
-            validation_error=exc.error_code, previous_output=raw[:6000],
+            _WRITER + "\n上次输出格式或引用无效，请严格按 validation_detail 修正并重新输出完整 JSON。",
+            validation_error=exc.error_code,
+            validation_detail=exc.repair_hint or exc.user_message,
+            valid_cand_idx_range=f"0..{len(candidates) - 1}",
+            previous_output=raw[:6000],
         )
         draft = _validate_draft(repaired, candidates, host_mode)
 

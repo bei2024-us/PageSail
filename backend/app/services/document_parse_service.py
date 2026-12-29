@@ -58,6 +58,7 @@ from app.services.document_vector_pipeline import (
     update_document_title_sync,
     vectorize_document_content,
 )
+from app.services.web_content_cleaner_service import extract_jina_title, is_low_signal_web_title
 
 
 @dataclass(frozen=True)
@@ -415,15 +416,18 @@ def import_link_document_sync(
             markdown_raw, source_kind = deps.fetch_clean_markdown(url), "web"
         document_type = "arxiv_html" if source_kind == "arxiv_html" else "link"
         markdown = deps.normalize_mineru_markdown(markdown_raw)
+        jina_title = extract_jina_title(markdown)
         clean_result = deps.clean_web_markdown(markdown)
         readable_markdown = clean_result.clean_markdown or markdown
-        title = deps.normalize_web_document_title(
-            deps.extract_title_from_markdown(
-                readable_markdown,
-                fallback_title=deps.fallback_link_title(url),
-            ),
-            url,
+        body_title = deps.extract_title_from_markdown(
+            readable_markdown,
+            fallback_title="",
         )
+        chosen_title = next(
+            (cand for cand in (body_title, jina_title) if cand and not is_low_signal_web_title(cand)),
+            deps.fallback_link_title(url),
+        )
+        title = deps.normalize_web_document_title(chosen_title, url)
         quality = deps.inspect_web_markdown(readable_markdown, url)
         parse_status = "degraded" if quality.is_degraded else "ready"
         stored_markdown = (

@@ -193,7 +193,8 @@ def fetch_clean_markdown_with_source(url: str) -> tuple[str, str]:
     native = fetch_academic_source_markdown(url)
     if native is not None:
         return native
-    jina_url = f"https://r.jina.ai/http://{quote(url, safe=':/?&=%#.-_~')}"
+    clean_target = quote(url, safe=":/?&=%#.-_~")
+    jina_url = f"https://r.jina.ai/{clean_target}" if re.match(r"^https?://", url, re.I) else f"https://r.jina.ai/http://{clean_target}"
     headers: dict[str, str] = {}
 
     if settings.jina_api_key:
