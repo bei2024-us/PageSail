@@ -176,7 +176,7 @@ class ScopedClientIsolationTest(unittest.TestCase):
         self.assertEqual(rows, [{"id": "mine", "memory_type": "note", "device_uuid": _DEV_A}])
 
     def test_tenant_tables_align_with_device_scoped_schema(self):
-        # 与 migrations 001/002/005/011/012/018/019 中含 device_uuid 的表对齐。
+        # 与 migrations 001/002/005/011/012/018/019/024/025/026 中含 device_uuid 的表对齐。
         self.assertEqual(
             set(TENANT_TABLES),
             {
@@ -190,6 +190,15 @@ class ScopedClientIsolationTest(unittest.TestCase):
                 "handwritten_index_cards",
                 "learning_memories",
                 "memory_links",
+                "document_digests",
+                "podcast_episodes",
+                "podcast_segments",
+                "podcast_audio_assets",
+                "knowledge_nodes",
+                "knowledge_aliases",
+                "knowledge_mentions",
+                "knowledge_edges",
+                "knowledge_evidence",
             },
         )
 

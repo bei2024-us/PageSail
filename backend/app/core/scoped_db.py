@@ -23,7 +23,7 @@ insert / upsert 自动注入 `device_uuid`。业务层只需把 `get_supabase_cl
 
 from __future__ import annotations
 
-# 含 device_uuid 列、必须按设备隔离的租户表（与 migrations 001/002/005/011/012/018/019 对齐）。
+# 含 device_uuid 列、必须按设备隔离的租户表（与 migrations 001/002/005/011/012/018/019/024/025/026 对齐）。
 TENANT_TABLES = frozenset(
     {
         "documents",
@@ -36,6 +36,15 @@ TENANT_TABLES = frozenset(
         "handwritten_index_cards",
         "learning_memories",
         "memory_links",
+        "document_digests",
+        "podcast_episodes",
+        "podcast_segments",
+        "podcast_audio_assets",
+        "knowledge_nodes",
+        "knowledge_aliases",
+        "knowledge_mentions",
+        "knowledge_edges",
+        "knowledge_evidence",
     }
 )
 
