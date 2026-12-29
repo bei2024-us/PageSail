@@ -506,3 +506,82 @@ def test_knowledge_graph_security_headers_no_store():
         assert resp.status_code == 200
         assert "no-store" in resp.headers.get("cache-control", "").lower()
         assert "private" in resp.headers.get("cache-control", "").lower()
+
+
+def test_sync_knowledge_graph_batches_round_trips_and_resync_is_read_only():
+    docs = []
+    for idx in range(6):
+        doc_id = f"dddddddd-dddd-4ddd-8ddd-ddddddddddd{idx}"
+        docs.append({
+            "id": doc_id,
+            "device_uuid": _DEVICE_A,
+            "title": f"Agent Self-Evolution Paper {idx}",
+            "parse_status": "ready",
+            "raw_content": (
+                f"# Paper {idx}\n\n"
+                "Agent skill library and reflective prompt evolution improve memory retrieval.\n\n"
+                "Compared with static architectures, Zettelkasten memory evolution supports adaptation.\n\n"
+                "Evaluation relies on Pareto frontier search and API synthesis across tasks."
+            ),
+        })
+    memories = [
+        {
+            "id": _MEM_1,
+            "device_uuid": _DEVICE_A,
+            "memory_type": "note",
+            "source_doc_id": docs[0]["id"],
+            "content": "Skill library and prompt evolution reinforce each other.",
+            "status": "confirmed",
+        },
+        {
+            "id": _MEM_2,
+            "device_uuid": _DEVICE_A,
+            "memory_type": "confirmed_term",
+            "term_left": "Zettelkasten",
+            "term_right": "A-MEM",
+            "content": "A-MEM applies Zettelkasten principles.",
+            "status": "confirmed",
+        },
+    ]
+    memory_links = [
+        {
+            "id": _LINK_1,
+            "device_uuid": _DEVICE_A,
+            "from_memory_id": _MEM_1,
+            "to_memory_id": _MEM_2,
+            "relation_type": "application",
+            "note": "Skill evolves with dynamic memory.",
+            "status": "confirmed",
+        }
+    ]
+    db = _InMemorySupabase(documents=docs, learning_memories=memories, memory_links=memory_links)
+
+    ops: list[tuple[str, str]] = []
+    orig_table = db.table
+
+    class _CountingTable(_InMemoryTable):
+        def execute(self):
+            ops.append((self.name, self._op))
+            return super().execute()
+
+    def _counting_table(name: str):
+        t = _CountingTable(db, name)
+        return t
+
+    db.table = _counting_table  # type: ignore[assignment]
+    res1 = kg_service.sync_knowledge_graph(db, _DEVICE_A, force=True)
+    cold_ops = list(ops)
+    assert res1.persisted is True
+    assert res1.overview.stats.total_nodes > 6
+    assert res1.overview.stats.total_edges > 6
+    assert len(cold_ops) <= 30, f"Too many cold sync round-trips: {len(cold_ops)} ({cold_ops})"
+
+    ops.clear()
+    res2 = kg_service.sync_knowledge_graph(db, _DEVICE_A, force=True)
+    warm_ops = list(ops)
+    warm_writes = [item for item in warm_ops if item[1] != "select"]
+    assert res2.overview.stats.total_nodes == res1.overview.stats.total_nodes
+    assert res2.overview.stats.total_edges == res1.overview.stats.total_edges
+    assert len(warm_ops) <= 30
+    assert warm_writes == [], f"Idempotent re-sync performed unexpected writes: {warm_writes}"
+    db.table = orig_table  # type: ignore[assignment]

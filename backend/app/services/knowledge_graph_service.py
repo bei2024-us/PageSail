@@ -909,6 +909,101 @@ def _attach_node_degrees(nodes: list[KnowledgeNodeItem], edges: list[KnowledgeEd
         node.conflict_count = conflicts.get(node.id, 0)
 
 
+def _chunked(items: list[dict[str, Any]], size: int = 200):
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "23505" in msg or "duplicate" in msg or "unique" in msg
+
+
+def _bulk_insert_rows(
+    client,
+    table: str,
+    rows: list[dict[str, Any]],
+    *,
+    chunk_size: int = 200,
+    on_conflict_row: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+) -> list[dict[str, Any]]:
+    inserted: list[dict[str, Any]] = []
+    for chunk in _chunked(rows, chunk_size):
+        try:
+            res = client.table(table).insert(chunk).execute().data or []
+            inserted.extend(res)
+        except Exception as exc:
+            if not _is_unique_violation(exc) or on_conflict_row is None:
+                raise
+            for item in chunk:
+                try:
+                    res = client.table(table).insert(item).execute().data or []
+                    inserted.extend(res)
+                except Exception as row_exc:
+                    if not _is_unique_violation(row_exc):
+                        raise
+                    resolved = on_conflict_row(item)
+                    if resolved is not None:
+                        inserted.append(resolved)
+    return inserted
+
+
+_ORIGIN_RANK = {"deterministic": 0, "llm_byok": 1, "memory": 2, "user": 3}
+
+
+def _merge_node_state(existing: dict[str, Any], desired: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    cur_origin = _safe_source_origin(existing.get("source_origin"))
+    next_origin_cand = _safe_source_origin(desired.get("source_origin"))
+    next_origin = next_origin_cand if _ORIGIN_RANK.get(next_origin_cand, 0) >= _ORIGIN_RANK.get(cur_origin, 0) else cur_origin
+    next_type = _safe_node_type(existing.get("node_type"))
+    cand_type = _safe_node_type(desired.get("node_type"))
+    if next_type == "concept" and cand_type != "concept":
+        next_type = cand_type
+    merged_meta = dict(existing.get("metadata") or {})
+    desired_meta = desired.get("metadata") or {}
+    meta_changed = False
+    for mk, mv in desired_meta.items():
+        if merged_meta.get(mk) != mv:
+            merged_meta[mk] = mv
+            meta_changed = True
+    cur_summary = str(existing.get("summary") or "")
+    cand_summary = str(desired.get("summary") or "")[:400]
+    next_summary = (
+        cand_summary
+        if cand_summary and (not cur_summary or next_origin_cand != "deterministic")
+        else cur_summary
+    )
+    next_label = str(existing.get("label") or desired.get("label") or "")[:160]
+    next_conf = max(_safe_float(existing.get("confidence"), 1.0), _safe_float(desired.get("confidence"), 1.0))
+    next_doc_count = max(int(existing.get("doc_count") or 0), int(desired.get("doc_count") or 0))
+    next_mention_count = max(int(existing.get("mention_count") or 0), int(desired.get("mention_count") or 0))
+
+    changed = (
+        next_label != (existing.get("label") or "")
+        or next_type != _safe_node_type(existing.get("node_type"))
+        or next_summary != cur_summary
+        or next_origin != cur_origin
+        or next_conf != _safe_float(existing.get("confidence"), 1.0)
+        or next_doc_count != int(existing.get("doc_count") or 0)
+        or next_mention_count != int(existing.get("mention_count") or 0)
+        or meta_changed
+    )
+    if not changed:
+        return existing, None
+    updates = {
+        "label": next_label,
+        "node_type": next_type,
+        "summary": next_summary,
+        "source_origin": next_origin,
+        "confidence": next_conf,
+        "doc_count": next_doc_count,
+        "mention_count": next_mention_count,
+        "metadata": merged_meta,
+        "updated_at": _utc_now_iso(),
+    }
+    return {**existing, **updates}, updates
+
+
 def sync_knowledge_graph(
     client,
     device_uuid: str,
@@ -916,21 +1011,115 @@ def sync_knowledge_graph(
     doc_ids: list[str] | None = None,
     force: bool = False,
 ) -> KnowledgeGraphSyncResponse:
-    """Deterministically sync documents, learning_memories, and memory_links into Migration 025 tables."""
-    del force  # Upserts are always idempotent.
+    """Deterministically sync documents, learning_memories, and memory_links using batched Supabase I/O."""
+    del force  # Batch merges are always idempotent.
     docs = _load_active_docs(client, device_uuid, doc_ids=doc_ids)
     memories = _load_optional_rows(client, "learning_memories", device_uuid, status="confirmed", limit=200)
     memory_links = _load_optional_rows(client, "memory_links", device_uuid, status="confirmed", limit=300)
     artifacts = _extract_graph_artifacts(docs, memories, memory_links)
 
     try:
-        node_cache: dict[str, dict[str, Any]] = {}
-        doc_node_rows: dict[str, dict[str, Any]] = {}
+        # Preload existing device-scoped graph state in 5 single queries (avoid N+1 REST round-trips).
+        raw_nodes = list(
+            client.table("knowledge_nodes").select("*").eq("device_uuid", device_uuid).limit(2000).execute().data or []
+        )
+        raw_aliases = list(
+            client.table("knowledge_aliases")
+            .select("node_id, normalized_alias")
+            .eq("device_uuid", device_uuid)
+            .limit(4000)
+            .execute()
+            .data
+            or []
+        )
+        raw_mentions = list(
+            client.table("knowledge_mentions")
+            .select("id, node_id, doc_id, paragraph_id, paragraph_index, snippet, relevance, score, source_origin")
+            .eq("device_uuid", device_uuid)
+            .limit(6000)
+            .execute()
+            .data
+            or []
+        )
+        raw_edges = list(
+            client.table("knowledge_edges").select("*").eq("device_uuid", device_uuid).limit(4000).execute().data or []
+        )
+        raw_evidence = list(
+            client.table("knowledge_evidence")
+            .select("evidence_fingerprint")
+            .eq("device_uuid", device_uuid)
+            .limit(8000)
+            .execute()
+            .data
+            or []
+        )
+
+        node_by_key: dict[str, dict[str, Any]] = {
+            str(r["canonical_key"]): r for r in raw_nodes if r.get("canonical_key")
+        }
+        existing_alias_keys: set[tuple[str, str]] = {
+            (str(r.get("node_id") or ""), str(r.get("normalized_alias") or ""))
+            for r in raw_aliases
+            if r.get("node_id") and r.get("normalized_alias")
+        }
+        mention_by_key: dict[tuple[str, str, str], dict[str, Any]] = {
+            (str(r.get("node_id") or ""), str(r.get("doc_id") or ""), str(r.get("paragraph_id") or "")): r
+            for r in raw_mentions
+            if r.get("node_id") and r.get("doc_id")
+        }
+        edge_by_triple: dict[tuple[str, str, str], dict[str, Any]] = {
+            (str(r.get("source_node_id") or ""), str(r.get("target_node_id") or ""), str(r.get("relation_type") or "")): r
+            for r in raw_edges
+            if r.get("source_node_id") and r.get("target_node_id") and r.get("relation_type")
+        }
+        existing_evidence_fps: set[str] = {
+            str(r.get("evidence_fingerprint") or "")
+            for r in raw_evidence
+            if r.get("evidence_fingerprint")
+        }
+
+        now_iso = _utc_now_iso()
+
+        # Phase 1: Stage & merge all desired nodes in memory.
+        desired_nodes: dict[str, dict[str, Any]] = {}
+
+        def _stage_node(
+            *,
+            canonical_key: str,
+            label: str,
+            node_type: KnowledgeNodeType,
+            summary: str = "",
+            source_origin: KnowledgeSourceOrigin = "deterministic",
+            confidence: float = 1.0,
+            doc_count: int = 0,
+            mention_count: int = 0,
+            metadata: dict[str, Any] | None = None,
+        ) -> None:
+            candidate = {
+                "device_uuid": device_uuid,
+                "canonical_key": canonical_key,
+                "label": label[:160],
+                "node_type": node_type,
+                "summary": summary[:400],
+                "source_origin": source_origin,
+                "confidence": _safe_float(confidence, 1.0),
+                "doc_count": max(0, doc_count),
+                "mention_count": max(0, mention_count),
+                "metadata": metadata or {},
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            }
+            if canonical_key in desired_nodes:
+                merged, _ = _merge_node_state(desired_nodes[canonical_key], candidate)
+                desired_nodes[canonical_key] = merged
+            else:
+                desired_nodes[canonical_key] = candidate
+
+        doc_node_keys: dict[str, str] = {}
         for doc_id, meta in artifacts["docs"].items():
             ck = f"document:{doc_id}"
-            doc_node_rows[doc_id] = _upsert_node(
-                client,
-                device_uuid,
+            doc_node_keys[doc_id] = ck
+            _stage_node(
                 canonical_key=ck,
                 label=meta["title"],
                 node_type="document",
@@ -938,35 +1127,266 @@ def sync_knowledge_graph(
                 doc_count=1,
                 mention_count=1,
                 metadata={"doc_id": doc_id},
-                cache=node_cache,
             )
 
-        term_key_to_node: dict[str, dict[str, Any]] = {}
+        term_key_to_ck: dict[str, str] = {}
         for key in artifacts["selected_keys"]:
             label = artifacts["term_labels"][key]
             node_type = _classify_term_type(label, from_question_heading=artifacts["term_question_heading"].get(key, False))
             ck = _canonical_term_key(label, node_type)
+            term_key_to_ck[key] = ck
             linked_doc_ids = sorted(artifacts["term_docs"][key])
             mentions = artifacts["term_mentions"].get(key, [])
-            node_row = _upsert_node(
-                client,
-                device_uuid,
+            _stage_node(
                 canonical_key=ck,
                 label=label,
                 node_type=node_type,
                 source_origin="deterministic",
                 doc_count=len(linked_doc_ids),
                 mention_count=len(mentions) or artifacts["term_occurrences"][key],
-                cache=node_cache,
             )
-            term_key_to_node[key] = node_row
-            _upsert_alias(client, device_uuid, node_id=str(node_row["id"]), alias=label, source_origin="deterministic")
 
+        staged_confirmed_terms: list[dict[str, Any]] = []
+        staged_memory_notes: list[dict[str, Any]] = []
+        for mem in memories:
+            mem_id = str(mem.get("id") or "")
+            if not mem_id:
+                continue
+            mem_type = str(mem.get("memory_type") or "")
+            src_doc_id = str(mem.get("source_doc_id") or "").strip() or None
+            if src_doc_id and src_doc_id not in artifacts["docs"]:
+                src_doc_id = None
+            src_anchor = str(mem.get("source_anchor_id") or "").strip() or None
+            content = _compact_snippet(str(mem.get("content") or ""), 320)
+
+            if mem_type == "confirmed_term":
+                left = str(mem.get("term_left") or "").strip()
+                right = str(mem.get("term_right") or "").strip()
+                if not left or not right:
+                    continue
+                left_type = _classify_term_type(left)
+                right_type = _classify_term_type(right)
+                left_ck = _canonical_term_key(left, left_type)
+                right_ck = _canonical_term_key(right, right_type)
+                _stage_node(canonical_key=left_ck, label=left, node_type=left_type, source_origin="memory")
+                _stage_node(canonical_key=right_ck, label=right, node_type=right_type, source_origin="memory")
+                staged_confirmed_terms.append({
+                    "mem_id": mem_id,
+                    "left": left,
+                    "right": right,
+                    "left_ck": left_ck,
+                    "right_ck": right_ck,
+                    "src_doc_id": src_doc_id,
+                    "src_anchor": src_anchor,
+                    "content": content,
+                })
+            else:
+                if not content:
+                    continue
+                label = _compact_snippet(content, 48)
+                node_type = "question" if _QUESTION_PATTERN.search(content) else "claim"
+                mem_ck = f"memory:{mem_id}"
+                _stage_node(
+                    canonical_key=mem_ck,
+                    label=label,
+                    node_type=node_type,
+                    summary=content,
+                    source_origin="memory",
+                    metadata={"memory_id": mem_id, "memory_type": mem_type},
+                )
+                staged_memory_notes.append({
+                    "mem_id": mem_id,
+                    "mem_ck": mem_ck,
+                    "src_doc_id": src_doc_id,
+                    "src_anchor": src_anchor,
+                    "content": content,
+                })
+
+        nodes_to_insert: list[dict[str, Any]] = []
+        nodes_to_update: list[tuple[str, dict[str, Any]]] = []
+        for ck, desired in desired_nodes.items():
+            existing = node_by_key.get(ck)
+            if existing is None:
+                nodes_to_insert.append(desired)
+            else:
+                merged, updates = _merge_node_state(existing, desired)
+                if updates is not None:
+                    nodes_to_update.append((str(existing["id"]), updates))
+                    node_by_key[ck] = merged
+
+        if nodes_to_insert:
+            def _fetch_conflicting_node(item: dict[str, Any]) -> dict[str, Any] | None:
+                rows = (
+                    client.table("knowledge_nodes")
+                    .select("*")
+                    .eq("device_uuid", device_uuid)
+                    .eq("canonical_key", item["canonical_key"])
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                return rows[0] if rows else None
+
+            inserted_nodes = _bulk_insert_rows(
+                client,
+                "knowledge_nodes",
+                nodes_to_insert,
+                on_conflict_row=_fetch_conflicting_node,
+            )
+            for row in inserted_nodes:
+                if row.get("canonical_key"):
+                    node_by_key[str(row["canonical_key"])] = row
+        for node_id, updates in nodes_to_update:
+            client.table("knowledge_nodes").update(updates).eq("id", node_id).eq("device_uuid", device_uuid).execute()
+
+        # Phase 2: Stage aliases, mentions, edges, and pending evidence specs using resolved IDs.
+        alias_inserts: dict[tuple[str, str], dict[str, Any]] = {}
+        mention_inserts: dict[tuple[str, str, str], dict[str, Any]] = {}
+        mention_updates: dict[str, dict[str, Any]] = {}
+        desired_edges: dict[tuple[str, str, str], dict[str, Any]] = {}
+        pending_node_evidence: list[dict[str, Any]] = []
+        pending_edge_evidence: list[tuple[tuple[str, str, str], dict[str, Any]]] = []
+
+        def _stage_alias(node_id: str, alias: str, source_origin: KnowledgeSourceOrigin) -> None:
+            cleaned = str(alias or "").strip()[:120]
+            norm = _normalize_key(cleaned)
+            if not node_id or not cleaned or not norm:
+                return
+            ak = (node_id, norm)
+            if ak in existing_alias_keys or ak in alias_inserts:
+                return
+            alias_inserts[ak] = {
+                "device_uuid": device_uuid,
+                "node_id": node_id,
+                "alias": cleaned,
+                "normalized_alias": norm,
+                "source_origin": source_origin,
+                "created_at": now_iso,
+            }
+
+        def _stage_mention(
+            *,
+            node_id: str,
+            doc_id: str,
+            paragraph_id: str,
+            paragraph_index: int | None,
+            snippet: str,
+            relevance: str,
+            score: float,
+            source_origin: KnowledgeSourceOrigin = "deterministic",
+        ) -> None:
+            para_key = str(paragraph_id or "")[:64]
+            mk = (node_id, doc_id, para_key)
+            fields = {
+                "paragraph_index": paragraph_index,
+                "snippet": _compact_snippet(snippet, 320),
+                "relevance": relevance[:40],
+                "score": max(0.0, float(score)),
+                "source_origin": source_origin,
+            }
+            existing = mention_by_key.get(mk)
+            if existing is None:
+                mention_inserts[mk] = {
+                    "device_uuid": device_uuid,
+                    "node_id": node_id,
+                    "doc_id": doc_id,
+                    "paragraph_id": para_key,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                    **fields,
+                }
+            else:
+                changed = any(existing.get(k) != v for k, v in fields.items())
+                if changed:
+                    mention_updates[str(existing["id"])] = {**fields, "updated_at": now_iso}
+
+        def _stage_edge(
+            *,
+            source_node_id: str,
+            target_node_id: str,
+            relation_type: KnowledgeRelationType,
+            weight: float,
+            confidence: float = 1.0,
+            source_origin: KnowledgeSourceOrigin = "deterministic",
+            rationale: str = "",
+            metadata: dict[str, Any] | None = None,
+        ) -> tuple[str, str, str] | None:
+            if not source_node_id or not target_node_id or source_node_id == target_node_id:
+                return None
+            triple = (source_node_id, target_node_id, relation_type)
+            candidate = {
+                "device_uuid": device_uuid,
+                "source_node_id": source_node_id,
+                "target_node_id": target_node_id,
+                "relation_type": relation_type,
+                "weight": _safe_float(weight, 0.5),
+                "confidence": _safe_float(confidence, 1.0),
+                "source_origin": source_origin,
+                "rationale": rationale[:320],
+                "metadata": metadata or {},
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            }
+            prev = desired_edges.get(triple)
+            if prev is None:
+                desired_edges[triple] = candidate
+            else:
+                merged_meta = dict(prev.get("metadata") or {})
+                merged_meta.update(metadata or {})
+                prev["weight"] = max(_safe_float(prev.get("weight"), 0.5), _safe_float(weight, 0.5))
+                prev["confidence"] = max(_safe_float(prev.get("confidence"), 1.0), _safe_float(confidence, 1.0))
+                if not prev.get("rationale") and rationale:
+                    prev["rationale"] = rationale[:320]
+                prev["metadata"] = merged_meta
+            return triple
+
+        def _stage_evidence(
+            *,
+            node_id: str | None = None,
+            edge_triple: tuple[str, str, str] | None = None,
+            doc_id: str | None = None,
+            source_kind: str = "document",
+            doc_title: str = "",
+            paragraph_id: str | None = None,
+            paragraph_index: int | None = None,
+            snippet: str = "",
+            confidence: float = 1.0,
+        ) -> None:
+            spec = {
+                "doc_id": doc_id if doc_id and doc_id != _MEMORY_SYNTH_DOC_ID else None,
+                "source_kind": source_kind if source_kind in {"document", "memory", "translation", "handwritten_card"} else "document",
+                "doc_title": str(doc_title or "")[:240],
+                "paragraph_id": paragraph_id[:64] if paragraph_id else None,
+                "paragraph_index": paragraph_index if isinstance(paragraph_index, int) and paragraph_index >= 0 else None,
+                "snippet": _compact_snippet(snippet, 320),
+                "confidence": _safe_float(confidence, 1.0),
+            }
+            if node_id:
+                pending_node_evidence.append({"node_id": node_id, **spec})
+            elif edge_triple:
+                pending_edge_evidence.append((edge_triple, spec))
+
+        doc_node_rows = {
+            doc_id: node_by_key[ck]
+            for doc_id, ck in doc_node_keys.items()
+            if ck in node_by_key
+        }
+        term_key_to_node: dict[str, dict[str, Any]] = {}
+        for key in artifacts["selected_keys"]:
+            ck = term_key_to_ck.get(key)
+            node_row = node_by_key.get(ck) if ck else None
+            if not node_row:
+                continue
+            node_id = str(node_row["id"])
+            term_key_to_node[key] = node_row
+            label = artifacts["term_labels"][key]
+            linked_doc_ids = sorted(artifacts["term_docs"][key])
+            mentions = artifacts["term_mentions"].get(key, [])
+            _stage_alias(node_id, label, "deterministic")
             for m in mentions:
-                _upsert_mention(
-                    client,
-                    device_uuid,
-                    node_id=str(node_row["id"]),
+                _stage_mention(
+                    node_id=node_id,
                     doc_id=m["doc_id"],
                     paragraph_id=m["paragraph_id"],
                     paragraph_index=m["paragraph_index"],
@@ -974,10 +1394,8 @@ def sync_knowledge_graph(
                     relevance=m["relevance"],
                     score=m["score"],
                 )
-                _upsert_evidence(
-                    client,
-                    device_uuid,
-                    node_id=str(node_row["id"]),
+                _stage_evidence(
+                    node_id=node_id,
                     doc_id=m["doc_id"],
                     source_kind="document",
                     doc_title=m["doc_title"],
@@ -986,26 +1404,21 @@ def sync_knowledge_graph(
                     snippet=m["snippet"],
                     confidence=min(1.0, max(0.4, m["score"] / 4.0)),
                 )
-
             for doc_id in linked_doc_ids:
                 doc_node = doc_node_rows.get(doc_id)
                 if not doc_node:
                     continue
-                edge_row = _upsert_edge(
-                    client,
-                    device_uuid,
-                    source_node_id=str(node_row["id"]),
+                triple = _stage_edge(
+                    source_node_id=node_id,
                     target_node_id=str(doc_node["id"]),
                     relation_type="describes",
                     weight=min(1.0, 0.45 + 0.1 * sum(1 for m in mentions if m["doc_id"] == doc_id)),
                     source_origin="deterministic",
                 )
                 first_doc_mention = next((m for m in mentions if m["doc_id"] == doc_id), None)
-                if edge_row and first_doc_mention:
-                    _upsert_evidence(
-                        client,
-                        device_uuid,
-                        edge_id=str(edge_row["id"]),
+                if triple and first_doc_mention:
+                    _stage_evidence(
+                        edge_triple=triple,
                         doc_id=doc_id,
                         source_kind="document",
                         doc_title=first_doc_mention["doc_title"],
@@ -1015,7 +1428,6 @@ def sync_knowledge_graph(
                         confidence=0.85,
                     )
 
-        # Inter-concept edges grounded in paragraph co-occurrence cues.
         for (a, b), stats in artifacts["pair_stats"].items():
             src_node = term_key_to_node.get(a)
             dst_node = term_key_to_node.get(b)
@@ -1033,9 +1445,7 @@ def sync_knowledge_graph(
                 else "同一段落出现依赖/前置表述" if rel == "depends_on"
                 else f"在 {len(stats['docs'])} 篇文档中共现 {stats['para_count']} 次"
             )
-            edge_row = _upsert_edge(
-                client,
-                device_uuid,
+            triple = _stage_edge(
                 source_node_id=str(src_node["id"]),
                 target_node_id=str(dst_node["id"]),
                 relation_type=rel,
@@ -1044,11 +1454,9 @@ def sync_knowledge_graph(
                 rationale=rationale,
             )
             ev = stats.get("evidence")
-            if edge_row and ev:
-                _upsert_evidence(
-                    client,
-                    device_uuid,
-                    edge_id=str(edge_row["id"]),
+            if triple and ev:
+                _stage_evidence(
+                    edge_triple=triple,
                     doc_id=ev["doc_id"],
                     source_kind="document",
                     doc_title=ev["doc_title"],
@@ -1058,109 +1466,64 @@ def sync_knowledge_graph(
                     confidence=0.82,
                 )
 
-        # Ingest confirmed learning_memories and memory_links.
         memory_id_to_node_id: dict[str, str] = {}
         synced_memories = 0
-        for mem in memories:
-            mem_id = str(mem.get("id") or "")
-            if not mem_id:
+        for item in staged_confirmed_terms:
+            left_node = node_by_key.get(item["left_ck"])
+            right_node = node_by_key.get(item["right_ck"])
+            if not left_node or not right_node:
                 continue
-            mem_type = str(mem.get("memory_type") or "")
-            src_doc_id = str(mem.get("source_doc_id") or "").strip() or None
-            if src_doc_id and src_doc_id not in artifacts["docs"]:
-                src_doc_id = None
-            src_anchor = str(mem.get("source_anchor_id") or "").strip() or None
-            content = _compact_snippet(str(mem.get("content") or ""), 320)
-
-            if mem_type == "confirmed_term":
-                left = str(mem.get("term_left") or "").strip()
-                right = str(mem.get("term_right") or "").strip()
-                if not left or not right:
-                    continue
-                left_node = _upsert_node(
-                    client,
-                    device_uuid,
-                    canonical_key=_canonical_term_key(left, _classify_term_type(left)),
-                    label=left,
-                    node_type=_classify_term_type(left),
-                    source_origin="memory",
-                    cache=node_cache,
-                )
-                right_node = _upsert_node(
-                    client,
-                    device_uuid,
-                    canonical_key=_canonical_term_key(right, _classify_term_type(right)),
-                    label=right,
-                    node_type=_classify_term_type(right),
-                    source_origin="memory",
-                    cache=node_cache,
-                )
-                _upsert_alias(client, device_uuid, node_id=str(left_node["id"]), alias=right, source_origin="memory")
-                _upsert_alias(client, device_uuid, node_id=str(right_node["id"]), alias=left, source_origin="memory")
-                edge_row = _upsert_edge(
-                    client,
-                    device_uuid,
-                    source_node_id=str(left_node["id"]),
-                    target_node_id=str(right_node["id"]),
-                    relation_type="synonym",
-                    weight=0.92,
-                    source_origin="memory",
-                    rationale=content or f"已确认术语对：{left} = {right}",
-                )
-                if edge_row:
-                    _upsert_evidence(
-                        client,
-                        device_uuid,
-                        edge_id=str(edge_row["id"]),
-                        doc_id=src_doc_id,
-                        source_kind="memory",
-                        doc_title="已确认术语",
-                        paragraph_id=src_anchor,
-                        snippet=content or f"{left} ⇔ {right}",
-                        confidence=0.95,
-                    )
-                memory_id_to_node_id[mem_id] = str(left_node["id"])
-                synced_memories += 1
-            else:
-                if not content:
-                    continue
-                label = _compact_snippet(content, 48)
-                node_type: KnowledgeNodeType = "question" if _QUESTION_PATTERN.search(content) else "claim"
-                mem_node = _upsert_node(
-                    client,
-                    device_uuid,
-                    canonical_key=f"memory:{mem_id}",
-                    label=label,
-                    node_type=node_type,
-                    summary=content,
-                    source_origin="memory",
-                    metadata={"memory_id": mem_id, "memory_type": mem_type},
-                    cache=node_cache,
-                )
-                _upsert_evidence(
-                    client,
-                    device_uuid,
-                    node_id=str(mem_node["id"]),
-                    doc_id=src_doc_id,
+            left_id = str(left_node["id"])
+            right_id = str(right_node["id"])
+            _stage_alias(left_id, item["right"], "memory")
+            _stage_alias(right_id, item["left"], "memory")
+            triple = _stage_edge(
+                source_node_id=left_id,
+                target_node_id=right_id,
+                relation_type="synonym",
+                weight=0.92,
+                source_origin="memory",
+                rationale=item["content"] or f"已确认术语对：{item['left']} = {item['right']}",
+            )
+            if triple:
+                _stage_evidence(
+                    edge_triple=triple,
+                    doc_id=item["src_doc_id"],
                     source_kind="memory",
-                    doc_title="学习记忆",
-                    paragraph_id=src_anchor,
-                    snippet=content,
+                    doc_title="已确认术语",
+                    paragraph_id=item["src_anchor"],
+                    snippet=item["content"] or f"{item['left']} ⇔ {item['right']}",
                     confidence=0.95,
                 )
-                if src_doc_id and src_doc_id in doc_node_rows:
-                    _upsert_edge(
-                        client,
-                        device_uuid,
-                        source_node_id=str(mem_node["id"]),
-                        target_node_id=str(doc_node_rows[src_doc_id]["id"]),
-                        relation_type="cites",
-                        weight=0.72,
-                        source_origin="memory",
-                        rationale=content[:120],
-                    )
-                memory_id_to_node_id[mem_id] = str(mem_node["id"])
-                synced_memories += 1
+            memory_id_to_node_id[item["mem_id"]] = left_id
+            synced_memories += 1
+
+        for item in staged_memory_notes:
+            mem_node = node_by_key.get(item["mem_ck"])
+            if not mem_node:
+                continue
+            mem_node_id = str(mem_node["id"])
+            _stage_evidence(
+                node_id=mem_node_id,
+                doc_id=item["src_doc_id"],
+                source_kind="memory",
+                doc_title="学习记忆",
+                paragraph_id=item["src_anchor"],
+                snippet=item["content"],
+                confidence=0.95,
+            )
+            src_doc_id = item["src_doc_id"]
+            if src_doc_id and src_doc_id in doc_node_rows:
+                _stage_edge(
+                    source_node_id=mem_node_id,
+                    target_node_id=str(doc_node_rows[src_doc_id]["id"]),
+                    relation_type="cites",
+                    weight=0.72,
+                    source_origin="memory",
+                    rationale=item["content"][:120],
+                )
+            memory_id_to_node_id[item["mem_id"]] = mem_node_id
+            synced_memories += 1
 
         synced_memory_links = 0
         for link in memory_links:
@@ -1169,11 +1532,9 @@ def sync_knowledge_graph(
             if not src_node_id or not dst_node_id or src_node_id == dst_node_id:
                 continue
             raw_rel = str(link.get("relation_type") or "related").strip().lower()
-            rel: KnowledgeRelationType = raw_rel if raw_rel in _VALID_MEMORY_RELATIONS else "related"  # type: ignore[assignment]
+            rel = raw_rel if raw_rel in _VALID_MEMORY_RELATIONS else "related"  # type: ignore[assignment]
             note = _compact_snippet(str(link.get("note") or ""), 240)
-            edge_row = _upsert_edge(
-                client,
-                device_uuid,
+            triple = _stage_edge(
                 source_node_id=src_node_id,
                 target_node_id=dst_node_id,
                 relation_type=rel,
@@ -1182,17 +1543,128 @@ def sync_knowledge_graph(
                 rationale=note or f"记忆关联（{rel}）",
                 metadata={"memory_link_id": str(link.get("id") or "")},
             )
-            if edge_row:
-                _upsert_evidence(
-                    client,
-                    device_uuid,
-                    edge_id=str(edge_row["id"]),
+            if triple:
+                _stage_evidence(
+                    edge_triple=triple,
                     source_kind="memory",
                     doc_title="记忆关联",
                     snippet=note or f"用户确认关联：{rel}",
                     confidence=0.95,
                 )
             synced_memory_links += 1
+
+        # Flush aliases, mentions, and edges in batches.
+        if alias_inserts:
+            _bulk_insert_rows(client, "knowledge_aliases", list(alias_inserts.values()), on_conflict_row=lambda _r: None)
+        if mention_inserts:
+            _bulk_insert_rows(client, "knowledge_mentions", list(mention_inserts.values()), on_conflict_row=lambda _r: None)
+        for mention_id, updates in mention_updates.items():
+            client.table("knowledge_mentions").update(updates).eq("id", mention_id).eq("device_uuid", device_uuid).execute()
+
+        edges_to_insert: list[dict[str, Any]] = []
+        edges_to_update: list[tuple[str, dict[str, Any]]] = []
+        for triple, desired in desired_edges.items():
+            existing = edge_by_triple.get(triple)
+            if existing is None:
+                edges_to_insert.append(desired)
+            else:
+                merged_meta = dict(existing.get("metadata") or {})
+                desired_meta = desired.get("metadata") or {}
+                meta_changed = False
+                for mk, mv in desired_meta.items():
+                    if merged_meta.get(mk) != mv:
+                        merged_meta[mk] = mv
+                        meta_changed = True
+                next_weight = max(_safe_float(existing.get("weight"), 0.5), _safe_float(desired.get("weight"), 0.5))
+                next_conf = max(_safe_float(existing.get("confidence"), 1.0), _safe_float(desired.get("confidence"), 1.0))
+                cur_rationale = str(existing.get("rationale") or "")
+                cand_rationale = str(desired.get("rationale") or "")[:320]
+                next_rationale = cand_rationale if cand_rationale and not cur_rationale else cur_rationale
+                changed = (
+                    next_weight != _safe_float(existing.get("weight"), 0.5)
+                    or next_conf != _safe_float(existing.get("confidence"), 1.0)
+                    or next_rationale != cur_rationale
+                    or meta_changed
+                )
+                if changed:
+                    edges_to_update.append((
+                        str(existing["id"]),
+                        {
+                            "weight": next_weight,
+                            "confidence": next_conf,
+                            "rationale": next_rationale,
+                            "metadata": merged_meta,
+                            "updated_at": now_iso,
+                        },
+                    ))
+
+        if edges_to_insert:
+            def _fetch_conflicting_edge(item: dict[str, Any]) -> dict[str, Any] | None:
+                rows = (
+                    client.table("knowledge_edges")
+                    .select("*")
+                    .eq("device_uuid", device_uuid)
+                    .eq("source_node_id", item["source_node_id"])
+                    .eq("target_node_id", item["target_node_id"])
+                    .eq("relation_type", item["relation_type"])
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                return rows[0] if rows else None
+
+            inserted_edges = _bulk_insert_rows(
+                client,
+                "knowledge_edges",
+                edges_to_insert,
+                on_conflict_row=_fetch_conflicting_edge,
+            )
+            for row in inserted_edges:
+                t = (str(row.get("source_node_id") or ""), str(row.get("target_node_id") or ""), str(row.get("relation_type") or ""))
+                if all(t):
+                    edge_by_triple[t] = row
+        for edge_id, updates in edges_to_update:
+            client.table("knowledge_edges").update(updates).eq("id", edge_id).eq("device_uuid", device_uuid).execute()
+
+        # Phase 3: Build & bulk-insert all new evidence rows.
+        evidence_inserts: dict[str, dict[str, Any]] = {}
+
+        def _stage_ev_row(*, node_id: str | None, edge_id: str | None, spec: dict[str, Any]) -> None:
+            fp = _evidence_fingerprint(
+                node_id=node_id,
+                edge_id=edge_id,
+                doc_id=spec["doc_id"],
+                source_kind=spec["source_kind"],
+                paragraph_id=spec["paragraph_id"],
+                snippet=spec["snippet"],
+            )
+            if fp in existing_evidence_fps or fp in evidence_inserts:
+                return
+            evidence_inserts[fp] = {
+                "device_uuid": device_uuid,
+                "node_id": node_id,
+                "edge_id": edge_id,
+                "doc_id": spec["doc_id"],
+                "source_kind": spec["source_kind"],
+                "doc_title": spec["doc_title"],
+                "paragraph_id": spec["paragraph_id"],
+                "paragraph_index": spec["paragraph_index"],
+                "snippet": spec["snippet"],
+                "confidence": spec["confidence"],
+                "evidence_fingerprint": fp,
+                "created_at": now_iso,
+            }
+
+        for spec in pending_node_evidence:
+            _stage_ev_row(node_id=spec["node_id"], edge_id=None, spec=spec)
+        for triple, spec in pending_edge_evidence:
+            edge_row = edge_by_triple.get(triple)
+            if edge_row and edge_row.get("id"):
+                _stage_ev_row(node_id=None, edge_id=str(edge_row["id"]), spec=spec)
+
+        if evidence_inserts:
+            _bulk_insert_rows(client, "knowledge_evidence", list(evidence_inserts.values()), on_conflict_row=lambda _r: None)
 
         overview = get_knowledge_graph_overview(client, device_uuid, auto_sync=False)
         return KnowledgeGraphSyncResponse(
