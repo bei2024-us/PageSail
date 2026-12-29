@@ -367,3 +367,45 @@ def test_list_episodes_batches_queries_and_filters_doc_id_before_limit(api):
     # Verify list_episodes batches segments & asset queries instead of N+1.
     all_eps = api.http.get(f"{_BASE}?limit=10").json()
     assert len(all_eps) == 5
+
+
+def test_list_episodes_passes_json_string_to_postgrest_contains(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    captured: list[tuple[str, object]] = []
+    target_doc = str(uuid4())
+    device = str(uuid4())
+
+    class _FakeQuery:
+        def select(self, *_a, **_kw):
+            return self
+        def eq(self, *_a, **_kw):
+            return self
+        def contains(self, col, value):
+            captured.append((col, value))
+            return self
+        def order(self, *_a, **_kw):
+            return self
+        def limit(self, *_a, **_kw):
+            return self
+        def execute(self):
+            return MagicMock(data=[])
+
+    fake_client = MagicMock()
+    fake_client.table.return_value = _FakeQuery()
+    app = FastAPI()
+    app.include_router(podcasts.router)
+    app.dependency_overrides[podcasts.get_device_uuid] = lambda: device
+    monkeypatch.setattr(podcasts, "get_supabase_client", lambda: fake_client)
+
+    client = TestClient(app)
+    resp = client.get(f"{_BASE}?doc_id={target_doc}&limit=5")
+    assert resp.status_code == 200 and resp.json() == []
+    assert len(captured) == 1
+    col, val = captured[0]
+    assert col == "source_doc_ids"
+    assert isinstance(val, str), f"JSONB contains requires JSON string, got {type(val).__name__}"
+    assert json.loads(val) == [target_doc]

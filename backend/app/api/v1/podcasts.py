@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import functools
+import json
 import logging
 import threading
 from typing import Any, get_args
@@ -579,7 +580,7 @@ def list_podcast_episodes(
         doc_filter = str(doc_id) if doc_id else None
         if doc_filter:
             try:
-                filtered_query = query.contains("source_doc_ids", [doc_filter])
+                filtered_query = query.contains("source_doc_ids", json.dumps([doc_filter]))
                 rows = filtered_query.order("updated_at", desc=True).limit(limit).execute().data or []
             except (AttributeError, TypeError):
                 candidate_rows = query.order("updated_at", desc=True).limit(max(limit * 4, 200)).execute().data or []
