@@ -1186,10 +1186,10 @@ def generate_document_podcast(
     device_uuid: str = Depends(get_device_uuid),
     idempotency_key: str | None = Header(default=None, alias="X-Idempotency-Key"),
 ) -> DocumentPodcastItem:
-    """Generate a single-document podcast in isolated table (not mind sync archive)."""
-    return podcast.generate_document_podcast(
-        _podcast_deps(), doc_id, payload, background_tasks, device_uuid, idempotency_key,
-    )
+    raise HTTPException(status_code=410, detail={
+        "code": "legacy_podcast_retired",
+        "message": "旧版单篇伴读生成接口已下线，请使用 /api/v1/podcasts/episodes/generate",
+    })
 
 
 @router.put("/{doc_id}/podcast/{podcast_id}/progress", response_model=DocumentPodcastProgressUpdateResponse)
