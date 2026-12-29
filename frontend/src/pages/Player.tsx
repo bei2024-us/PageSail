@@ -1,6 +1,5 @@
 import { getArtworkPath } from '../lib/aestheticPreferences';
 import { useShallow } from 'zustand/react/shallow';
-import { podcastOwner } from '../lib/podcastBackend';
 import { AnimatePresence, motion } from 'motion/react';
 import { PodcastPicker, speedOptions } from '../components/PodcastPicker';
 import { Check, ChevronDown, Download, MoreHorizontal, Play, Pause, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
@@ -11,10 +10,9 @@ import { useAppStore } from '../store/useAppStore';
 import { triggerMediumHaptic } from '../lib/haptics';
 import { cn } from '../lib/utils';
 import { MathRichText } from '../components/MathRichText';
-import { sanitizeTranscriptDisplayText } from '../lib/mindSyncScript';
+import { sanitizeTranscriptDisplayText } from '../lib/podcastEpisodePlayback';
 import type { AppView } from '../lib/navigation';
-import { updateMindSyncProgress } from '../api/mindSync';
-import { updateDocumentPodcastProgress } from '../api/documentPodcast';
+import { updatePodcastEpisodeProgress } from '../api/podcasts';
 import { cacheAudioFile, isAudioCached, removeCachedAudio } from '../offline/audioCache';
 
 export default function Player({
@@ -142,7 +140,7 @@ export default function Player({
   const playerRootRef = useRef<HTMLDivElement>(null);
 
   const currentAudioOwnerId =
-    currentAudioKind === 'document' && currentAudioDocumentId ? (currentAudioCacheOwnerId || podcastOwner(currentAudioDocumentId)) : currentMindSyncArchiveId;
+    currentAudioKind === 'document' && currentAudioDocumentId ? (currentAudioCacheOwnerId || currentAudioDocumentId) : currentMindSyncArchiveId;
 
   const currentAudioTitle =
     currentAudioKind === 'document'
@@ -198,7 +196,7 @@ export default function Player({
     const previousSnapshot = lastPersistedRef.current;
     lastPersistedRef.current = nextSnapshot;
     try {
-      await updateMindSyncProgress(
+      await updatePodcastEpisodeProgress(
         nextSnapshot.archiveId,
         {
           progress_sec: nextSnapshot.progressSec,
@@ -233,8 +231,7 @@ export default function Player({
       durationSec > 0 ? Math.min(progressRaw, durationSec) : progressRaw,
     );
     try {
-      await updateDocumentPodcastProgress(
-        state.currentAudioDocumentId,
+      await updatePodcastEpisodeProgress(
         state.currentDocumentPodcastId,
         {
           progress_sec: progressSec,

@@ -37,7 +37,7 @@ import {
 import { NODE_TYPE_LABELS, type PodcastBridgeConfig } from '../lib/egoGraphLayout';
 import { computeInsightTreeLayout } from '../lib/insightTreeLayout';
 import { cn } from '../lib/utils';
-import { useAppStore, type TranscriptItem } from '../store/useAppStore';
+import { useAppStore } from '../store/useAppStore';
 import { evidenceRefToReaderTarget, type EvidenceRef } from '../types/evidence';
 import type { AppView } from '../lib/navigation';
 import type { DocumentItem } from '../types/document';
@@ -48,9 +48,10 @@ import type {
   RelationFilterGroup,
 } from '../types/knowledgeGraph';
 import { RELATION_FILTER_GROUPS } from '../types/knowledgeGraph';
-import type { PodcastEpisodeItem, PodcastHostVoice } from '../types/podcastStudio';
+import type { PodcastEpisodeItem } from '../types/podcastStudio';
+import { episodeToTranscriptItems } from '../lib/podcastEpisodePlayback';
 
-const PodcastStudioDrawer = lazy(() => import('../components/PodcastStudioDrawer'));
+const PodcastQuickGenerateModal = lazy(() => import('../components/PodcastQuickGenerateModal'));
 
 const FLOW_FIT_VIEW_OPTIONS = { padding: 0.2 };
 const FLOW_PRO_OPTIONS = { hideAttribution: true };
@@ -217,7 +218,6 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
   const setPendingWormholeTarget = useAppStore((state) => state.setPendingWormholeTarget);
   const setAudioData = useAppStore((state) => state.setAudioData);
   const seekTo = useAppStore((state) => state.seekTo);
-  const ttsPreferences = useAppStore((state) => state.ttsPreferences);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -746,32 +746,21 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
 
       {bridgeConfig && (
         <Suspense fallback={null}>
-          <PodcastStudioDrawer
+          <PodcastQuickGenerateModal
             open={Boolean(bridgeConfig)}
             scope={bridgeConfig.sourceDocIds.length > 1 ? 'mind_sync' : 'single_doc'}
             sourceDocIds={bridgeConfig.sourceDocIds}
             availableDocs={availableDocs}
-            defaultHostA={ttsPreferences.hostA as PodcastHostVoice}
-            defaultHostB={ttsPreferences.hostB as PodcastHostVoice}
-            defaultSpeechRate={ttsPreferences.speechRate}
             initialMode={bridgeConfig.mode}
             initialFocusTopic={bridgeConfig.focusTopic}
             onClose={() => setBridgeConfig(null)}
-            onJumpToEvidence={handleJumpToEvidence}
+            onNavigate={(view) => onNavigate?.(view)}
             onEpisodeReady={(episode: PodcastEpisodeItem) => {
               if (!episode.stitched_audio_url) return;
-              const items: TranscriptItem[] = episode.transcript.map((item, idx) => ({
-                id: item.id || `chunk-${idx + 1}`,
-                speaker: item.speaker,
-                text: item.text,
-                startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
-                endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
-                source_doc_id: item.source_doc_id,
-                source_paragraph_id: item.source_paragraph_id ?? null,
-                source_paragraph_index: item.source_paragraph_index ?? 0,
-              }));
+              const items = episodeToTranscriptItems(episode, episode.source_doc_ids[0]);
               setAudioData(episode.stitched_audio_url, items, {
-                archiveId: episode.legacy_mind_sync_archive_id || episode.episode_id,
+                archiveId: episode.scope === 'mind_sync' ? episode.episode_id : undefined,
+                documentPodcastId: episode.scope === 'single_doc' ? episode.episode_id : undefined,
                 theme: episode.theme,
                 audioKind: episode.scope === 'mind_sync' ? 'mind_sync' : 'document',
                 documentId: episode.scope === 'single_doc' ? episode.source_doc_ids[0] : undefined,

@@ -27,7 +27,7 @@ test('navigation saves the podcast against its audio document only', async (t) =
   await back();
   useAppStore.setState({ currentAudioDocumentId: null });
   await back();
-  assert.deepEqual(requests, ['/api/v1/documents/docA/podcast/podcastA/progress']);
+  assert.deepEqual(requests, ['/api/v1/podcasts/episodes/podcastA/progress']);
 });
 
 test('restore view navigates back to resources', () => {

@@ -55,8 +55,9 @@ import { useHomeVoiceRecorder } from '../hooks/useHomeVoiceRecorder';
 import { useHomeDocumentActions } from '../hooks/useHomeDocumentActions';
 import StatusCard from '../components/StatusCard';
 import type { DocumentItem } from '../types/document';
-import { autoTriggerMindSyncIfNeeded, fetchLatestMindSync } from '../api/mindSync';
-import type { MindSyncArchiveItem } from '../types/mindSync';
+import { autoTriggerPodcastMindSync, listPodcastEpisodes } from '../api/podcasts';
+import { getDefaultPodcastPreset } from '../lib/podcastPresets';
+import type { PodcastEpisodeItem } from '../types/podcastStudio';
 import { finishMindSyncAutoCheck, reserveMindSyncAutoCheck } from '../offline/mindSyncAutoCheck';
 import { isMindSyncArchiveRead } from '../offline/mindSyncReadState';
 
@@ -119,7 +120,7 @@ export default function Home({
   } | null>(null);
   const [queueNoticeMessage, setQueueNoticeMessage] = useState<string | null>(null);
   const [latestReplaySummary, setLatestReplaySummary] = useState<ReplaySummary | null>(null);
-  const [latestUnreadMindSync, setLatestUnreadMindSync] = useState<MindSyncArchiveItem | null>(null);
+  const [latestUnreadMindSync, setLatestUnreadMindSync] = useState<PodcastEpisodeItem | null>(null);
   const [practicing, setPracticing] = useState(import.meta.env.VITE_PRACTICE === 'true');
 
   const vectorSyncInFlightRef = useRef<Set<string>>(new Set());
@@ -311,10 +312,21 @@ export default function Home({
     const runAutoMindSyncCheck = async () => {
       if (!reserveMindSyncAutoCheck()) return;
       try {
-        const result = await autoTriggerMindSyncIfNeeded();
+        const preset = getDefaultPodcastPreset(useAppStore.getState().podcastPresetStore);
+        const result = await autoTriggerPodcastMindSync({
+          host_mode: preset.hostMode,
+          mode: preset.mode,
+          target_length: preset.targetLength,
+          density: preset.density,
+          host_a: preset.hostA,
+          host_b: preset.hostMode === 'solo' ? preset.hostA : preset.hostB,
+          speech_rate: preset.speechRate,
+          preset_id: preset.id,
+          preset_name: preset.name,
+        });
         finishMindSyncAutoCheck(true);
         if (result.status === 'triggered') {
-          console.debug('[MindSync] Auto-triggered periodic archive', result.archive?.archive_id);
+          console.debug('[MindSync] Auto-triggered periodic episode', result.episode?.episode_id);
         }
       } catch (error) {
         finishMindSyncAutoCheck(false);
@@ -323,8 +335,9 @@ export default function Home({
     };
     const loadLatestUnreadMindSync = async () => {
       try {
-        const latest = await fetchLatestMindSync();
-        if (!cancelled && latest && latest.status === 'ready' && !isMindSyncArchiveRead(latest.archive_id)) {
+        const list = await listPodcastEpisodes({ scope: 'mind_sync', limit: 1 });
+        const latest = list[0];
+        if (!cancelled && latest && latest.status === 'ready' && !isMindSyncArchiveRead(latest.episode_id)) {
           setLatestUnreadMindSync(latest);
         } else if (!cancelled) {
           setLatestUnreadMindSync(null);

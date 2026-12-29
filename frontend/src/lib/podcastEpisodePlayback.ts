@@ -1,0 +1,60 @@
+import type { TranscriptItem } from '../store/audioSlice';
+import type { PodcastEpisodeItem } from '../types/podcastStudio';
+
+/** Clean residual Markdown heading prefixes from transcript display lines. */
+export function sanitizeTranscriptDisplayText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/([：:]\s*)#{1,6}\s+/g, '$1')
+    .replace(/(^|\n)\s*#{1,6}\s+/g, '$1')
+    .replace(/([；;]\s*)#{1,6}\s+/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+export function episodeToTranscriptItems(
+  episode: PodcastEpisodeItem,
+  fallbackDocId?: string,
+): TranscriptItem[] {
+  if (Array.isArray(episode.transcript) && episode.transcript.length > 0) {
+    return episode.transcript.map((item, idx) => ({
+      id: item.id || `chunk-${idx + 1}`,
+      speaker: item.speaker || '主持人A',
+      text: sanitizeTranscriptDisplayText(item.text || ''),
+      startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
+      endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
+      source_doc_id: item.source_doc_id || fallbackDocId || null,
+      source_paragraph_id: item.source_paragraph_id ?? null,
+      source_paragraph_index: typeof item.source_paragraph_index === 'number' ? item.source_paragraph_index : 0,
+    }));
+  }
+
+  return (episode.segments || []).map((seg, idx) => ({
+    id: seg.segment_id || `chunk-${idx + 1}`,
+    speaker: seg.speaker || '主持人A',
+    text: sanitizeTranscriptDisplayText(seg.text || ''),
+    startTime: typeof seg.start_ms === 'number' ? seg.start_ms / 1000 : idx * 6,
+    endTime: typeof seg.end_ms === 'number' ? seg.end_ms / 1000 : (idx + 1) * 6,
+    source_doc_id: seg.evidence_refs?.[0]?.doc_id || fallbackDocId || null,
+    source_paragraph_id: seg.evidence_refs?.[0]?.paragraph_id ?? null,
+    source_paragraph_index:
+      typeof seg.evidence_refs?.[0]?.paragraph_index === 'number'
+        ? seg.evidence_refs[0].paragraph_index
+        : 0,
+  }));
+}
+
+export function shouldPollPodcastEpisodes(episodes: PodcastEpisodeItem[]): boolean {
+  return episodes.some((ep) => ep.status === 'planning' || ep.status === 'synthesizing');
+}
+
+export function isByokOrQuotaError(error: unknown): 'byok_required' | 'free_quota_exceeded' | null {
+  const message = error instanceof Error ? error.message : String(error || '');
+  if (message.includes('byok_required') || message.includes('自带模型（BYOK）')) {
+    return 'byok_required';
+  }
+  if (message.includes('free_quota_exceeded') || message.includes('免费体验额度已用完')) {
+    return 'free_quota_exceeded';
+  }
+  return null;
+}

@@ -1,6 +1,5 @@
 import type { ReaderRagDisplayState, ReaderRagHitSource } from './readerRagLocalFirst';
 import type { TranscriptItem } from '../store/useAppStore';
-import type { DocumentPodcastItem } from '../types/documentPodcast';
 import type { RagInlineHit, RagInlineResponse, RagRetrievalTrace } from '../types/rag';
 
 export type AnchoredTranscriptChunk = {
@@ -13,10 +12,6 @@ export type AnchoredTranscriptChunk = {
   source_doc_id?: string | null;
   source_paragraph_id?: string | null;
   source_paragraph_index?: number | null;
-};
-
-export type AnchoredDocumentPodcastItem = DocumentPodcastItem & {
-  transcript?: AnchoredTranscriptChunk[];
 };
 
 export const FALLBACK_TITLE = '端侧大模型部署白皮书：重塑移动计算的未来';

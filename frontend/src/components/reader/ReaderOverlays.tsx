@@ -54,13 +54,8 @@ export function ReaderOverlays({
   dismissPodcastModal,
   podcastModalTitle,
   podcastModalMessage,
-  podcastModalCanGenerate,
-  isClientPodcast,
-  podcastDescription,
   checkingPodcast,
-  isPodcastLoading,
-  onOpenPodcastStudio,
-  handleConfirmGeneratePodcast,
+  onOpenPodcastQuick,
 }: {
   isDarkMode: boolean;
   currentReadingDocumentId: string | null;
@@ -103,13 +98,8 @@ export function ReaderOverlays({
   dismissPodcastModal: () => void;
   podcastModalTitle: string;
   podcastModalMessage: string;
-  podcastModalCanGenerate: boolean;
-  isClientPodcast: boolean;
-  podcastDescription: string;
   checkingPodcast: boolean;
-  isPodcastLoading: boolean;
-  onOpenPodcastStudio: () => void;
-  handleConfirmGeneratePodcast: () => Promise<void>;
+  onOpenPodcastQuick: () => void;
 }) {
   return (
     <>
@@ -403,31 +393,26 @@ export function ReaderOverlays({
                   {podcastModalTitle}
                 </h3>
                 <p className="mt-2.5 text-sm leading-7" style={{ color: 'var(--ps-ink-secondary)' }}>
-                  {isClientPodcast && podcastModalCanGenerate && podcastModalTitle !== '生成请求失败' ? podcastDescription : podcastModalMessage}
+                  {podcastModalMessage}
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
-                  <button onClick={dismissPodcastModal} className="ps-btn-secondary min-h-11 sm:min-h-9 px-4 text-sm">
-                    {checkingPodcast || podcastModalCanGenerate ? '取消' : '我知道了'}
+                  <button
+                    type="button"
+                    onClick={dismissPodcastModal}
+                    className="ps-btn-secondary min-h-11 sm:min-h-9 px-4 text-sm"
+                  >
+                    {checkingPodcast ? '取消' : '我知道了'}
                   </button>
-                  {podcastModalCanGenerate && currentReadingDocumentId && !isClientPodcast && (
+                  {currentReadingDocumentId && !checkingPodcast && (
                     <button
                       type="button"
                       onClick={() => {
                         dismissPodcastModal();
-                        onOpenPodcastStudio();
+                        onOpenPodcastQuick();
                       }}
-                      className="ps-btn-secondary min-h-11 sm:min-h-9 px-4 text-sm"
-                    >
-                      自定义编排
-                    </button>
-                  )}
-                  {podcastModalCanGenerate && (
-                    <button
-                      onClick={() => void handleConfirmGeneratePodcast()}
-                      disabled={isPodcastLoading}
                       className="ps-btn-primary min-h-11 sm:min-h-9 px-4 text-sm"
                     >
-                      {isPodcastLoading ? '生成中…' : '立即生成'}
+                      新建一期
                     </button>
                   )}
                 </div>

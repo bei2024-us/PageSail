@@ -2,30 +2,68 @@ import { apiFetch } from './client';
 import { withPersistentIdempotency } from './idempotency';
 import { buildByokHeaders, loadByokConfig } from '../lib/byokPreferences';
 import type {
+  PodcastAutoTriggerPayload,
+  PodcastAutoTriggerResponse,
   PodcastEpisodeDeleteResponse,
   PodcastEpisodeItem,
+  PodcastEpisodeProgressPayload,
+  PodcastEpisodeProgressResponse,
+  PodcastGeneratePayload,
   PodcastPlanPayload,
   PodcastScope,
   PodcastScriptUpdatePayload,
   PodcastSynthesizePayload,
 } from '../types/podcastStudio';
 
+const optionalByokHeaders = (): Record<string, string> => buildByokHeaders(loadByokConfig());
+
 export const planPodcastEpisode = (
   payload: PodcastPlanPayload,
   signal?: AbortSignal,
-): Promise<PodcastEpisodeItem> => {
-  const headers: Record<string, string> = {};
-  if (payload.use_llm !== false) {
-    Object.assign(headers, buildByokHeaders(loadByokConfig()));
-  }
-  return apiFetch<PodcastEpisodeItem>('/api/v1/podcasts/episodes/plan', {
+): Promise<PodcastEpisodeItem> =>
+  apiFetch<PodcastEpisodeItem>('/api/v1/podcasts/episodes/plan', {
     method: 'POST',
-    headers,
+    headers: optionalByokHeaders(),
     body: JSON.stringify(payload),
     signal,
     timeoutMs: 45_000,
   });
-};
+
+export const generatePodcastEpisode = (
+  payload: PodcastGeneratePayload,
+  signal?: AbortSignal,
+): Promise<PodcastEpisodeItem> =>
+  apiFetch<PodcastEpisodeItem>('/api/v1/podcasts/episodes/generate', {
+    method: 'POST',
+    headers: optionalByokHeaders(),
+    body: JSON.stringify(payload),
+    signal,
+    timeoutMs: 45_000,
+  });
+
+export const autoTriggerPodcastMindSync = (
+  payload: PodcastAutoTriggerPayload = {},
+  signal?: AbortSignal,
+): Promise<PodcastAutoTriggerResponse> =>
+  apiFetch<PodcastAutoTriggerResponse>('/api/v1/podcasts/episodes/auto-trigger-if-needed', {
+    method: 'POST',
+    headers: optionalByokHeaders(),
+    body: JSON.stringify(payload),
+    signal,
+    timeoutMs: 30_000,
+  });
+
+export const updatePodcastEpisodeProgress = (
+  episodeId: string,
+  payload: PodcastEpisodeProgressPayload,
+  options?: { keepalive?: boolean; signal?: AbortSignal },
+): Promise<PodcastEpisodeProgressResponse> =>
+  apiFetch<PodcastEpisodeProgressResponse>(`/api/v1/podcasts/episodes/${episodeId}/progress`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+    keepalive: options?.keepalive,
+    signal: options?.signal,
+  });
 
 export const listPodcastEpisodes = (
   params: { scope?: PodcastScope; docId?: string; limit?: number } = {},

@@ -1,14 +1,20 @@
 import type { EvidenceRef } from './evidence';
 
 export type PodcastScope = 'single_doc' | 'mind_sync';
+export type PodcastHostMode = 'solo' | 'dual';
 export type PodcastMode = 'overview' | 'deep_dive' | 'debate' | 'qa' | 'review' | 'compare';
 export type PodcastLength = 'short' | 'medium' | 'long';
 export type PodcastDensity = 'relaxed' | 'balanced' | 'dense';
 export type PodcastSpeechRate = 'slow' | 'normal' | 'fast';
 export type PodcastHostVoice = 'Cherry' | 'Serena' | 'Elias' | 'Ethan' | 'Neil' | 'Eldric Sage';
 export type PodcastSpeaker = '主持人A' | '主持人B';
-export type PodcastScriptEngine = 'llm_byok' | 'deterministic' | 'user_edited';
-export type PodcastEpisodeStatus = 'draft' | 'synthesizing' | 'ready' | 'partial_failed' | 'failed';
+export type PodcastScriptEngine =
+  | 'llm_byok'
+  | 'llm_platform'
+  | 'llm_byok_reviewed'
+  | 'llm_platform_reviewed'
+  | 'user_edited';
+export type PodcastEpisodeStatus = 'draft' | 'planning' | 'synthesizing' | 'ready' | 'partial_failed' | 'failed';
 export type PodcastSegmentStatus = 'pending' | 'synthesizing' | 'ready' | 'failed';
 
 export interface PodcastOutlineSection {
@@ -84,6 +90,10 @@ export interface PodcastEpisodeItem {
   host_a: string;
   host_b: string;
   speech_rate: PodcastSpeechRate;
+  host_mode: PodcastHostMode;
+  preset_id: string;
+  preset_name: string;
+  review_meta: Record<string, unknown>;
   script_engine: PodcastScriptEngine;
   fallback_reason: string | null;
   theme: string;
@@ -108,6 +118,7 @@ export interface PodcastEpisodeItem {
 export interface PodcastPlanPayload {
   scope: PodcastScope;
   source_doc_ids: string[];
+  host_mode?: PodcastHostMode;
   mode?: PodcastMode;
   focus_topic?: string;
   target_length?: PodcastLength;
@@ -115,8 +126,71 @@ export interface PodcastPlanPayload {
   host_a?: PodcastHostVoice;
   host_b?: PodcastHostVoice;
   speech_rate?: PodcastSpeechRate;
+  preset_id?: string;
+  preset_name?: string;
   use_llm?: boolean;
 }
+
+export interface PodcastGeneratePayload {
+  scope: PodcastScope;
+  source_doc_ids: string[];
+  host_mode?: PodcastHostMode;
+  mode?: PodcastMode;
+  focus_topic?: string;
+  target_length?: PodcastLength;
+  density?: PodcastDensity;
+  host_a?: PodcastHostVoice;
+  host_b?: PodcastHostVoice;
+  speech_rate?: PodcastSpeechRate;
+  preset_id?: string;
+  preset_name?: string;
+  force_regenerate?: boolean;
+  sync?: boolean;
+}
+
+export interface PodcastEpisodeProgressPayload {
+  progress_sec: number;
+  duration_sec: number;
+}
+
+export interface PodcastEpisodeProgressResponse extends PodcastEpisodeProgressPayload {
+  episode_id: string;
+  device_uuid: string;
+  updated_at: string;
+}
+
+export interface PodcastAutoTriggerPayload {
+  enabled?: boolean;
+  period_days?: number;
+  min_new_docs?: number;
+  host_mode?: PodcastHostMode;
+  mode?: PodcastMode;
+  target_length?: PodcastLength;
+  density?: PodcastDensity;
+  host_a?: PodcastHostVoice;
+  host_b?: PodcastHostVoice;
+  speech_rate?: PodcastSpeechRate;
+  preset_id?: string;
+  preset_name?: string;
+}
+
+export interface PodcastAutoTriggerResponse {
+  status: 'triggered' | 'skipped';
+  reason: string;
+  episode: PodcastEpisodeItem | null;
+  new_doc_count: number;
+  period_days: number;
+  min_new_docs: number;
+}
+
+export const PODCAST_HOST_MODE_OPTIONS: ReadonlyArray<{
+  value: PodcastHostMode;
+  label: string;
+  hint: string;
+}> = [
+  { value: 'solo', label: '单主持人', hint: '独白领读，单一音色' },
+  { value: 'dual', label: '双人对谈', hint: '双角色互补拆解' },
+];
 
 export interface PodcastScriptUpdatePayload {
   expected_revision: number;

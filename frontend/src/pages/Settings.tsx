@@ -18,7 +18,20 @@ import { ANSWER_LENGTH_OPTIONS, EVIDENCE_DENSITY_OPTIONS } from '../lib/readerQa
 import { PodcastPicker, VoiceLabel, speedOptions } from '../components/PodcastPicker';
 import { FontPackManagerCard } from '../components/FontPackManagerCard';
 import ByokSettingsCard from '../components/ByokSettingsCard';
-import { DEFAULT_TTS_PREFERENCES, podcastVoices } from '../lib/ttsPreferences';
+import { DEFAULT_TTS_PREFERENCES, podcastVoices, TTS_SPEECH_RATE_OPTIONS } from '../lib/ttsPreferences';
+import type { PodcastPresetId } from '../lib/podcastPresets';
+import {
+  PODCAST_DENSITY_OPTIONS,
+  PODCAST_HOST_MODE_OPTIONS,
+  PODCAST_LENGTH_OPTIONS,
+  PODCAST_MODE_OPTIONS,
+  type PodcastDensity,
+  type PodcastHostMode,
+  type PodcastHostVoice,
+  type PodcastLength,
+  type PodcastMode,
+  type PodcastSpeechRate,
+} from '../types/podcastStudio';
 
 type SettingsSectionMeta = {
   key: string;
@@ -55,6 +68,12 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     resetReaderQaPreferences,
     ttsPreferences,
     updateTtsPreferences,
+    podcastPresetStore,
+    updatePodcastPreset,
+    setDefaultPodcastPreset,
+    resetPodcastPresets,
+    settingsFocusSection,
+    setSettingsFocusSection,
   } = useAppStore(useShallow((state) => ({
     theme: state.theme,
     setAesthetic: state.setAesthetic,
@@ -68,7 +87,30 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     resetReaderQaPreferences: state.resetReaderQaPreferences,
     ttsPreferences: state.ttsPreferences,
     updateTtsPreferences: state.updateTtsPreferences,
+    podcastPresetStore: state.podcastPresetStore,
+    updatePodcastPreset: state.updatePodcastPreset,
+    setDefaultPodcastPreset: state.setDefaultPodcastPreset,
+    resetPodcastPresets: state.resetPodcastPresets,
+    settingsFocusSection: state.settingsFocusSection,
+    setSettingsFocusSection: state.setSettingsFocusSection,
   })));
+  const [activePresetId, setActivePresetId] = useState<PodcastPresetId>(
+    podcastPresetStore.defaultPresetId,
+  );
+  const activePreset =
+    podcastPresetStore.presets.find((preset) => preset.id === activePresetId) ??
+    podcastPresetStore.presets[0];
+
+  useEffect(() => {
+    if (!settingsFocusSection) return;
+    const targetId =
+      settingsFocusSection === 'byok' ? 'settings-section-byok' : 'settings-section-podcast';
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setSettingsFocusSection(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [settingsFocusSection, setSettingsFocusSection]);
   const preview = useRef<HTMLAudioElement | null>(null);
   const [playingPreview, setPlayingPreview] = useState('');
   const [previewError, setPreviewError] = useState('');
@@ -376,72 +418,283 @@ export default function Settings({ onBack }: { onBack: () => void }) {
           </div>
         </section>
 
-        <section className="ps-card min-w-0 p-4 sm:p-6">
+        <section id="settings-section-podcast" className="ps-card min-w-0 p-4 sm:p-6">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
-                TTS & Podcast
+                Podcast Presets
               </p>
               <h2 className="mt-1 font-display text-lg font-semibold">
-                朗读与播客
+                播客预设配置（3 套方案）
               </h2>
               <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
-                选择两位主持人的音色，用于新生成的伴读和思想织锦。
+                设置好后，生成伴读播客和思想织锦时会默认选用你的默认方案，也可在弹窗内 1 秒切换。
               </p>
             </div>
             <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
               <Headphones size={18} />
             </div>
           </div>
+
           <div className="mt-4 space-y-5">
             <div className="space-y-2">
               <span id="podcast-speed-label" className="text-sm font-medium">播放与试听倍速</span>
               <div role="group" aria-labelledby="podcast-speed-label" className={segmentGroupClass}>
                 {speedOptions.map(({ value, label }) => (
-                  <button key={value} type="button" aria-pressed={ttsPreferences.playbackRate === Number(value)}
-                    className={segmentClass(ttsPreferences.playbackRate === Number(value))}
-                    onClick={() => updateTtsPreferences({ playbackRate: Number(value) })}>{label}</button>
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={ttsPreferences.playbackRate === Number(value)}
+                    className={cn(segmentClass(ttsPreferences.playbackRate === Number(value)), 'min-h-11')}
+                    onClick={() => updateTtsPreferences({ playbackRate: Number(value) })}
+                  >
+                    {label}
+                  </button>
                 ))}
               </div>
             </div>
-            {(['hostA', 'hostB'] as const).map(host => {
-              const label = '主持人 ' + (host === 'hostA' ? 'A' : 'B');
-              const listening = playingPreview === host;
-              const selected = podcastVoices.find(v => v.id === ttsPreferences[host])!;
-              return <div key={host} className="space-y-2 border-t border-[var(--ps-border)] pt-4">
-                <div className="text-sm font-medium">{label}</div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="ps-card-subtle min-w-0 basis-full px-3 py-2 sm:flex-1">
-                    <VoiceLabel name={selected.name + ' ' + selected.id} gender={selected.gender} />
-                  </div>
-                  <button type="button" aria-label={(listening ? '停止试听' : '试听') + label} aria-pressed={listening}
-                    className={cn('size-10 shrink-0', listening ? 'ps-btn-primary' : 'ps-btn-secondary')}
-                    onClick={() => void playPreview(host, ttsPreferences[host])}>
-                    {listening ? <Square size={14} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-px" />}
-                  </button>
-                  <PodcastPicker label={'选择' + label} value={ttsPreferences[host]}
-                    options={podcastVoices.map(v => ({ value: v.id, label: v.name + ' ' + v.id, gender: v.gender }))}
-                    onChange={value => { stopPreview(); updateTtsPreferences({ [host]: value }); }} />
+
+            <div className="border-t border-[var(--ps-border)] pt-4 space-y-4">
+              <div role="tablist" aria-label="播客预设槽位" className="grid grid-cols-3 gap-2">
+                {podcastPresetStore.presets.map((preset) => {
+                  const selected = preset.id === activePreset.id;
+                  const isDefault = preset.id === podcastPresetStore.defaultPresetId;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => {
+                        stopPreview();
+                        setActivePresetId(preset.id);
+                      }}
+                      className="flex min-h-11 flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition-colors"
+                      style={{
+                        borderColor: selected ? 'var(--ps-accent)' : 'var(--ps-border)',
+                        backgroundColor: selected ? 'var(--ps-accent-soft)' : 'var(--ps-surface)',
+                        color: selected ? 'var(--ps-accent)' : 'var(--ps-ink)',
+                      }}
+                    >
+                      <span className="w-full truncate text-xs font-semibold">{preset.name}</span>
+                      <span className="mt-0.5 text-[10px]" style={{ color: selected ? 'var(--ps-accent)' : 'var(--ps-ink-muted)' }}>
+                        {isDefault ? '默认 · ' : ''}
+                        {preset.hostMode === 'solo' ? '单人' : '双人'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-w-0 flex-1 text-xs font-medium text-[color:var(--ps-ink-secondary)]">
+                  方案名称
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={activePreset.name}
+                    onChange={(event) => updatePodcastPreset(activePreset.id, { name: event.target.value })}
+                    className="mt-1 min-h-11 w-full rounded-xl border px-3 text-sm text-[color:var(--ps-ink)] outline-none"
+                    style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-surface)' }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={activePreset.id === podcastPresetStore.defaultPresetId}
+                  onClick={() => setDefaultPodcastPreset(activePreset.id)}
+                  className={cn(
+                    'mt-5 min-h-11 shrink-0 px-3 text-xs font-medium',
+                    activePreset.id === podcastPresetStore.defaultPresetId ? 'ps-btn-primary opacity-80' : 'ps-btn-secondary',
+                  )}
+                >
+                  {activePreset.id === podcastPresetStore.defaultPresetId ? '当前默认' : '设为默认方案'}
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-sm font-medium">主持形式</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {PODCAST_HOST_MODE_OPTIONS.map((option) => {
+                    const active = activePreset.hostMode === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          stopPreview();
+                          updatePodcastPreset(activePreset.id, { hostMode: option.value as PodcastHostMode });
+                        }}
+                        className="min-h-11 rounded-xl border px-3 py-2 text-left transition-colors"
+                        style={{
+                          borderColor: active ? 'var(--ps-accent)' : 'var(--ps-border)',
+                          backgroundColor: active ? 'var(--ps-accent-soft)' : 'var(--ps-surface)',
+                          color: active ? 'var(--ps-accent)' : 'var(--ps-ink)',
+                        }}
+                      >
+                        <div className="text-sm font-semibold">{option.label}</div>
+                        <div className="text-[11px]" style={{ color: 'var(--ps-ink-muted)' }}>{option.hint}</div>
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>;
-            })}
-            {previewError && <p role="status" className="text-xs text-[color:var(--ps-danger)]">{previewError}</p>}
+              </div>
+
+              <div className="space-y-3">
+                {(activePreset.hostMode === 'solo' ? (['hostA'] as const) : (['hostA', 'hostB'] as const)).map((host) => {
+                  const label = activePreset.hostMode === 'solo'
+                    ? '主持人音色'
+                    : '主持人 ' + (host === 'hostA' ? 'A' : 'B');
+                  const listening = playingPreview === host;
+                  const voiceId = activePreset[host];
+                  const selected = podcastVoices.find((v) => v.id === voiceId) ?? podcastVoices[0];
+                  return (
+                    <div key={host} className="space-y-2">
+                      <div className="text-sm font-medium">{label}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="ps-card-subtle min-w-0 basis-full px-3 py-2 sm:flex-1">
+                          <VoiceLabel name={selected.name + ' ' + selected.id} gender={selected.gender} />
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={(listening ? '停止试听' : '试听') + label}
+                          aria-pressed={listening}
+                          className={cn('min-h-11 min-w-11 shrink-0', listening ? 'ps-btn-primary' : 'ps-btn-secondary')}
+                          onClick={() => void playPreview(host, voiceId)}
+                        >
+                          {listening ? <Square size={14} fill="currentColor" /> : <Play size={12} fill="currentColor" className="ml-px" />}
+                        </button>
+                        <PodcastPicker
+                          label={'选择' + label}
+                          value={voiceId}
+                          options={podcastVoices.map((v) => ({ value: v.id, label: v.name + ' ' + v.id, gender: v.gender }))}
+                          onChange={(value) => {
+                            stopPreview();
+                            updatePodcastPreset(activePreset.id, { [host]: value as PodcastHostVoice });
+                            updateTtsPreferences({ [host]: value });
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+                {previewError && <p role="status" className="text-xs text-[color:var(--ps-danger)]">{previewError}</p>}
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-sm font-medium">内容模式</span>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {PODCAST_MODE_OPTIONS.map((option) => {
+                    const active = activePreset.mode === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updatePodcastPreset(activePreset.id, { mode: option.value as PodcastMode })}
+                        className="min-h-11 rounded-xl border px-3 py-2 text-left transition-colors"
+                        style={{
+                          borderColor: active ? 'var(--ps-accent)' : 'var(--ps-border)',
+                          backgroundColor: active ? 'var(--ps-accent-soft)' : 'var(--ps-surface)',
+                          color: active ? 'var(--ps-accent)' : 'var(--ps-ink)',
+                        }}
+                      >
+                        <div className="text-xs font-semibold">{option.label}</div>
+                        <div className="text-[11px]" style={{ color: 'var(--ps-ink-muted)' }}>{option.hint}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="block text-xs font-medium text-[color:var(--ps-ink-secondary)]">
+                  目标时长
+                  <select
+                    value={activePreset.targetLength}
+                    onChange={(event) =>
+                      updatePodcastPreset(activePreset.id, { targetLength: event.target.value as PodcastLength })
+                    }
+                    className="mt-1 min-h-11 w-full rounded-xl border px-3 text-sm font-normal text-[color:var(--ps-ink)]"
+                    style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-surface)' }}
+                  >
+                    {PODCAST_LENGTH_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs font-medium text-[color:var(--ps-ink-secondary)]">
+                  信息密度
+                  <select
+                    value={activePreset.density}
+                    onChange={(event) =>
+                      updatePodcastPreset(activePreset.id, { density: event.target.value as PodcastDensity })
+                    }
+                    className="mt-1 min-h-11 w-full rounded-xl border px-3 text-sm font-normal text-[color:var(--ps-ink)]"
+                    style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-surface)' }}
+                  >
+                    {PODCAST_DENSITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs font-medium text-[color:var(--ps-ink-secondary)]">
+                  生成语速
+                  <select
+                    value={activePreset.speechRate}
+                    onChange={(event) => {
+                      const nextRate = event.target.value as PodcastSpeechRate;
+                      updatePodcastPreset(activePreset.id, { speechRate: nextRate });
+                      updateTtsPreferences({ speechRate: nextRate });
+                    }}
+                    className="mt-1 min-h-11 w-full rounded-xl border px-3 text-sm font-normal text-[color:var(--ps-ink)]"
+                    style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-surface)' }}
+                  >
+                    {TTS_SPEECH_RATE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block text-xs font-medium text-[color:var(--ps-ink-secondary)]">
+                默认焦点偏好（可选）
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={activePreset.defaultFocusTopic}
+                  onChange={(event) =>
+                    updatePodcastPreset(activePreset.id, { defaultFocusTopic: event.target.value })
+                  }
+                  placeholder="例如：优先讲清楚现实应用与边界条件"
+                  className="mt-1 min-h-11 w-full rounded-xl border px-3 text-sm font-normal text-[color:var(--ps-ink)] outline-none"
+                  style={{ borderColor: 'var(--ps-border)', backgroundColor: 'var(--ps-surface)' }}
+                />
+              </label>
+            </div>
 
             <button
+              type="button"
               onClick={() => {
                 stopPreview();
-                const { hostA, hostB } = DEFAULT_TTS_PREFERENCES;
-                updateTtsPreferences({ hostA, hostB });
+                resetPodcastPresets();
+                setActivePresetId('preset-1');
+                const { hostA, hostB, speechRate } = DEFAULT_TTS_PREFERENCES;
+                updateTtsPreferences({ hostA, hostB, speechRate });
               }}
-              className="ps-btn-secondary px-4 py-2 text-xs"
+              className="ps-btn-secondary min-h-11 px-4 py-2 text-xs"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              恢复默认主持人
+              恢复出厂预设
             </button>
           </div>
         </section>
 
-        <ByokSettingsCard isDarkMode={isDarkMode} />
+        <div id="settings-section-byok">
+          <ByokSettingsCard isDarkMode={isDarkMode} />
+        </div>
 
         {SHOW_PENDING_SETTINGS && PENDING_SECTIONS.map(({ key, title, eyebrow, description, icon: Icon, placeholder }) => (
           <section
