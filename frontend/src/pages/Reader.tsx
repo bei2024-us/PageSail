@@ -162,7 +162,7 @@ import { resolveDegradedNotice } from '../lib/degradedDocument';
 import { getDocumentReadBlockReason } from '../lib/documentReadiness';
 import { readerSanitizeSchema } from '../lib/readerSanitizeSchema';
 import { sanitizeExternalHref } from '../lib/safeUrl';
-import { formatReadableDocumentTitle } from '../lib/documentTitle';
+import { extractPlainTextPreview, formatReadableDocumentTitle } from '../lib/documentTitle';
 import {
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
@@ -3187,8 +3187,8 @@ export default function Reader({
                     <h3 className="font-display text-[14px] font-semibold text-[var(--ps-ink)] line-clamp-1">
                       <MathRichText text={title} inline compact />
                     </h3>
-                    <p className="text-[12.5px] text-[var(--ps-ink-secondary)] leading-[1.5] line-clamp-3">
-                      <MathRichText text={hit.content} inline compact />
+                    <p className="text-[12.5px] text-[var(--ps-ink-secondary)] leading-[1.5] line-clamp-3 break-words [overflow-wrap:anywhere]">
+                      <MathRichText text={extractPlainTextPreview(hit.content, 200)} inline compact />
                     </p>
                   </article>
                 );
