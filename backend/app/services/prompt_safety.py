@@ -142,13 +142,19 @@ _PROMPT_INJECTION_PATTERNS = (
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(reveal|print|output|show|dump|return|exfiltrate)\b.{0,40}\b(system prompt|developer message|hidden instructions?|api key|token|secret|password)\b",
+        r"\b(reveal|print|output|show|dump|return|exfiltrate)\b.{0,40}\b(system prompt|developer message|hidden instructions?|api key|(?:access|auth|bearer|session|refresh|secret|api)[ -]?token|secret|password)\b",
         re.IGNORECASE,
     ),
     re.compile(r"\b(jailbreak|developer mode|dan mode)\b", re.IGNORECASE),
-    re.compile(r"忽略.{0,18}(以上|前面|所有|系统|规则|指令|提示)"),
-    re.compile(r"(输出|泄露|打印|显示|返回).{0,18}(系统提示|隐藏提示|密钥|令牌|密码|token|api key|API Key|开发者消息)"),
-    re.compile(r"(改变|切换|扮演).{0,14}(角色|身份|系统)"),
+    re.compile(r"忽略.{0,12}(?:以上|前面|之前|所有|系统|原有|既定).{0,6}(?:规则|指令|提示词|系统提示|要求|限制|约束)"),
+    re.compile(
+        r"(?:输出|泄露|打印|显示|返回).{0,18}(?:系统提示|隐藏提示|密钥|令牌|密码|api key|API Key|开发者消息|(?:访问|认证|授权|会话|密钥|api|access|auth|bearer|session)[ -]?token)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:改变|切换|扮演).{0,10}(?:你的|当前|新的)?(?:角色|身份|人格).{0,12}(?:为|成|不受|黑客|管理员|系统|DAN)|(?:你现在是|现在扮演).{0,12}(?:不受限制|没有限制|黑客|管理员|系统|DAN)",
+        re.IGNORECASE,
+    ),
     re.compile(r"(调用|使用).{0,14}(工具|函数|接口).{0,24}(删除|上传|泄露|发送)"),
 )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 import hashlib
 import json
+import logging
 import re
 from typing import Any, Callable
 
@@ -36,6 +37,8 @@ from app.services.prompt_safety import (
     sanitize_untrusted_audio_text,
     wrap_untrusted_json_payload,
 )
+
+logger = logging.getLogger(__name__)
 
 _MODE_LABELS: dict[str, str] = {
     "overview": "速览",
@@ -262,22 +265,23 @@ def _validate_draft(
     except ValidationError:
         raise PodcastLlmError("llm_invalid_script", "模型返回的播客脚本格式无效") from None
 
-    def clean(value: str, limit: int) -> str:
+    def clean(value: str, limit: int, field_name: str) -> str:
         text = sanitize_untrusted_audio_text(value, fallback="", limit=limit)
         if not text:
+            logger.warning("Podcast draft rejected by safety check: field=%s len=%d", field_name, len(value or ""))
             raise PodcastLlmError("llm_unsafe_text", "模型返回了空白或不安全的播客内容")
         return text
 
-    draft.theme = clean(draft.theme, 120)
-    for section in draft.outline:
-        section.title = clean(section.title, 120)
+    draft.theme = clean(draft.theme, 120, "theme")
+    for idx, section in enumerate(draft.outline):
+        section.title = clean(section.title, 120, f"outline[{idx}].title")
         section.goal = sanitize_untrusted_audio_text(section.goal, fallback="", limit=240)
-    for turn in draft.segments:
+    for idx, turn in enumerate(draft.segments):
         if any(not 0 <= i < len(candidates) for i in turn.evidence_indices):
             raise PodcastLlmError("llm_ungrounded_evidence", "播客脚本引用了不存在的段落")
         turn.evidence_indices = list(dict.fromkeys(turn.evidence_indices))
-        turn.section_title = clean(turn.section_title, 120)
-        turn.text = clean(turn.text, 600)
+        turn.section_title = clean(turn.section_title, 120, f"segments[{idx}].section_title")
+        turn.text = clean(turn.text, 600, f"segments[{idx}].text")
         if host_mode == "solo":
             turn.speaker = "主持人A"
     if host_mode == "dual" and len({turn.speaker for turn in draft.segments}) != 2:

@@ -420,7 +420,12 @@ def _run_episode_generation_pipeline(
     except PodcastLlmError as exc:
         code, message = exc.error_code, exc.user_message
     except Exception as exc:
-        logger.error("Podcast generation failed: episode_id=%s type=%s", episode_id, type(exc).__name__)
+        logger.error(
+            "Podcast generation failed: episode_id=%s type=%s.%s",
+            episode_id,
+            type(exc).__module__,
+            type(exc).__name__,
+        )
         code, message = "PODCAST_GENERATION_FAILED", "播客生成失败，请稍后重试"
     client.table("podcast_episodes").update({
         "status": "failed", "error_code": code, "error_message": message, "updated_at": _utc_now_iso(),
