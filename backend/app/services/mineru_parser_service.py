@@ -101,6 +101,8 @@ _PDF_BARE_DATE_RE = re.compile(
     r"^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}$",
     re.IGNORECASE,
 )
+_URL_LINE_RE = re.compile(r"https?://", re.IGNORECASE)
+_LEADING_PUNCT_RE = re.compile(r"^[:—–\-,;.]")
 
 
 def _dehyphenate_broken_title(title: str) -> str:
@@ -119,16 +121,46 @@ def _dehyphenate_broken_title(title: str) -> str:
 
 
 def extract_title_from_markdown(markdown_text: str, fallback_title: str) -> str:
+    non_empty_seen = 0
+    for line in markdown_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        non_empty_seen += 1
+        if stripped.startswith("# "):
+            title = stripped[2:].strip()
+            if (
+                title
+                and not title.startswith("\\")
+                and not _PDF_BARE_DATE_RE.fullmatch(title)
+                and not _URL_LINE_RE.search(title)
+                and not _LEADING_PUNCT_RE.match(title)
+            ):
+                return _dehyphenate_broken_title(title)[:120]
+        if non_empty_seen >= 25:
+            break
+
     for line in markdown_text.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         if stripped.startswith("#"):
             title = stripped.lstrip("#").strip()
-            if title and not title.startswith("\\") and not _PDF_BARE_DATE_RE.fullmatch(title):
+            if (
+                title
+                and not title.startswith("\\")
+                and not _PDF_BARE_DATE_RE.fullmatch(title)
+                and not _URL_LINE_RE.search(title)
+                and not _LEADING_PUNCT_RE.match(title)
+            ):
                 return _dehyphenate_broken_title(title)[:120]
             continue
-        if stripped.startswith("\\") or _PDF_BARE_DATE_RE.fullmatch(stripped):
+        if (
+            stripped.startswith("\\")
+            or _PDF_BARE_DATE_RE.fullmatch(stripped)
+            or _URL_LINE_RE.search(stripped)
+            or _LEADING_PUNCT_RE.match(stripped)
+        ):
             continue
         if len(stripped) <= 120:
             return _dehyphenate_broken_title(stripped)[:120]

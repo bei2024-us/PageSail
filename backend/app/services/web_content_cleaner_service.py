@@ -231,6 +231,10 @@ def is_low_signal_web_title(title: str | None) -> bool:
         return True
     if _RAW_LATEX_TITLE_RE.match(cleaned):
         return True
+    if re.search(r"https?://", cleaned, re.IGNORECASE):
+        return True
+    if re.match(r"^[:—–\-,;.]", cleaned):
+        return True
     return False
 
 
@@ -268,7 +272,7 @@ def normalize_web_document_title(extracted_title: str, source_url: str) -> str:
     title = re.sub(r"\s+", " ", title).strip(" \t\r\n-|·")
     noise_tokens = [
         token.strip()
-        for token in re.split(r"[|｜·—–-]+", title)
+        for token in re.split(r"(?:[|｜·]+|\s+[—–-]+\s+)", title)
         if token.strip() and not TITLE_NOISE_PATTERN.fullmatch(token.strip())
     ]
     cleaned = " · ".join(noise_tokens).strip()

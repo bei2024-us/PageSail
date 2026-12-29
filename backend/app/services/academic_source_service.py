@@ -1,6 +1,7 @@
 """Optional native sources for link imports."""
 
 from dataclasses import dataclass
+import html as html_lib
 from html.parser import HTMLParser
 import re
 from typing import Literal
@@ -68,7 +69,7 @@ class _ArxivParser(HTMLParser):
         self.tags.append(tag)
         attr = dict(attrs)
         classes = (attr.get("class") or "").split()
-        if "skip" in self.stack or tag in _SKIP or attr.get("id") == "bib" or "ltx_bibliography" in classes:
+        if "skip" in self.stack or tag in _SKIP or attr.get("id") == "bib" or "ltx_bibliography" in classes or "ltx_ERROR" in classes:
             self.stack.append("skip")
             return
         if tag in ("article", "main"):
@@ -131,6 +132,60 @@ class _ArxivParser(HTMLParser):
             self.parts.append("\n")
 
 
+_BROKEN_H1_PREFIX_RE = re.compile(r"^[:—–\-,;.]")
+_CITATION_TITLE_META_RE = re.compile(
+    r'<meta\s+[^>]*name=["\']citation_title["\'][^>]*content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_HTML_TITLE_TAG_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_ARXIV_TITLE_ID_PREFIX_RE = re.compile(r"^\[\s*[\w./-]+\s*\]\s*")
+
+
+def _find_first_h1(markdown: str, *, max_non_empty_lines: int = 30) -> tuple[int, str] | None:
+    non_empty = 0
+    for idx, line in enumerate(markdown.splitlines()):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        non_empty += 1
+        match = re.match(r"^#\s+(.+)$", stripped)
+        if match:
+            return idx, match.group(1).strip()
+        if non_empty >= max_non_empty_lines:
+            break
+    return None
+
+
+def _has_broken_or_missing_h1(markdown: str) -> bool:
+    found = _find_first_h1(markdown)
+    if found is None:
+        return True
+    _, h1_text = found
+    return not h1_text or bool(_BROKEN_H1_PREFIX_RE.match(h1_text))
+
+
+def _extract_arxiv_abs_title(paper_id: str) -> str:
+    try:
+        abs_html = fetch_public_text(
+            f"https://arxiv.org/abs/{paper_id}",
+            max_bytes=min(settings.link_import_max_response_bytes, 512_000),
+            allowed_hosts=parse_allowed_hosts(settings.outbound_http_allowed_hosts),
+            timeout=upstream_timeout(15.0),
+        )
+    except Exception:
+        return ""
+    meta_match = _CITATION_TITLE_META_RE.search(abs_html)
+    if meta_match:
+        raw_title = meta_match.group(1)
+    else:
+        title_match = _HTML_TITLE_TAG_RE.search(abs_html)
+        if not title_match:
+            return ""
+        raw_title = _ARXIV_TITLE_ID_PREFIX_RE.sub("", title_match.group(1))
+    cleaned = re.sub(r"\s+", " ", html_lib.unescape(raw_title)).strip()
+    return cleaned
+
+
 def parse_arxiv_html_to_markdown(html: str, *, fallback_title: str = "") -> str:
     parser = _ArxivParser()
     parser.feed(html)
@@ -139,8 +194,14 @@ def parse_arxiv_html_to_markdown(html: str, *, fallback_title: str = "") -> str:
     text = "".join(parser.parts[start:end])
     text = re.sub(r" *\n *", "\n", text).strip()
     text = re.sub(r"\n{3,}", "\n\n", text)
-    if fallback_title and not text.startswith("# "):
-        text = f"# {fallback_title}\n\n{text}".strip()
+    if fallback_title:
+        found = _find_first_h1(text)
+        if found is None:
+            text = f"# {fallback_title}\n\n{text}".strip()
+        elif not found[1] or _BROKEN_H1_PREFIX_RE.match(found[1]):
+            lines = text.splitlines()
+            lines[found[0]] = f"# {fallback_title}"
+            text = "\n".join(lines).strip()
     return text
 
 
@@ -149,13 +210,19 @@ def fetch_academic_source_markdown(url: str) -> tuple[str, str] | None:
     if not match:
         return None
     try:
-        text = fetch_public_text(
+        raw_text = fetch_public_text(
             match.fetch_url, max_bytes=settings.link_import_max_response_bytes,
             allowed_hosts=parse_allowed_hosts(settings.outbound_http_allowed_hosts),
             timeout=upstream_timeout(30.0),
         )
         if match.source_kind == "arxiv_html":
-            text = parse_arxiv_html_to_markdown(text)
+            text = parse_arxiv_html_to_markdown(raw_text)
+            if match.paper_id and _has_broken_or_missing_h1(text):
+                abs_title = _extract_arxiv_abs_title(match.paper_id)
+                if abs_title:
+                    text = parse_arxiv_html_to_markdown(raw_text, fallback_title=abs_title)
+        else:
+            text = raw_text
         if len("".join(text.split())) >= 200:
             return text, match.source_kind
     except Exception:

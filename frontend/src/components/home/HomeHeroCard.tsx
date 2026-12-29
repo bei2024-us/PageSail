@@ -109,12 +109,12 @@ export function HomeHeroCard({
       />
       <div className="absolute inset-0 ps-hero-scrim pointer-events-none" aria-hidden="true" />
       <div className="absolute inset-0 bg-[var(--ps-surface)]/55 sm:hidden pointer-events-none" aria-hidden="true" />
-      <div className="relative z-10 flex flex-col justify-between p-6 sm:p-8 max-w-[580px]">
-        <div className="space-y-2.5">
-          <h2 className="font-display text-[22px] sm:text-[28px] font-semibold leading-[1.28] tracking-[-0.015em] text-[var(--ps-ink)] text-balance line-clamp-2">
+      <div className="relative z-10 flex flex-col justify-between p-6 sm:p-8 w-full min-w-0 max-w-[580px]">
+        <div className="space-y-2.5 min-w-0">
+          <h2 className="font-display text-[22px] sm:text-[28px] font-semibold leading-[1.28] tracking-[-0.015em] text-[var(--ps-ink)] text-balance line-clamp-2 break-words [overflow-wrap:anywhere]">
             <LazyMathText text={title} inline compact />
           </h2>
-          <p className="text-[14px] text-[var(--ps-ink-secondary)] leading-[1.55] max-w-[46ch] line-clamp-2 text-pretty">
+          <p className="text-[14px] text-[var(--ps-ink-secondary)] leading-[1.55] max-w-[46ch] line-clamp-2 text-pretty break-words [overflow-wrap:anywhere]">
             {subtitleText}
           </p>
         </div>

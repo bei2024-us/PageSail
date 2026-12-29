@@ -52,6 +52,12 @@ class _InMemoryTable:
         self._payload = payload
         return self
 
+    def upsert(self, payload, *, on_conflict=None):
+        self._op = "upsert"
+        self._payload = payload
+        self._on_conflict = on_conflict
+        return self
+
     def update(self, payload):
         self._op = "update"
         self._payload = payload
@@ -112,6 +118,7 @@ class _InMemoryTable:
         ]
 
     def execute(self):
+        self.db.execute_calls += 1
         rows = self.db.tables[self.name]
         if self._op == "insert":
             items = self._payload if isinstance(self._payload, list) else [self._payload]
@@ -122,6 +129,23 @@ class _InMemoryTable:
                 rows.append(record)
                 inserted.append(dict(record))
             return _Result(inserted)
+
+        if self._op == "upsert":
+            items = self._payload if isinstance(self._payload, list) else [self._payload]
+            conflict_cols = [c.strip() for c in str(self._on_conflict or "id").split(",") if c.strip()]
+            upserted = []
+            for item in items:
+                record = dict(item)
+                record.setdefault("id", str(uuid4()))
+                key = tuple(record.get(c) for c in conflict_cols)
+                existing = next((r for r in rows if tuple(r.get(c) for c in conflict_cols) == key), None)
+                if existing is not None:
+                    existing.update(record)
+                    upserted.append(dict(existing))
+                else:
+                    rows.append(record)
+                    upserted.append(dict(record))
+            return _Result(upserted)
 
         if self._op == "update":
             updated = []
@@ -156,6 +180,7 @@ class _InMemoryTable:
 
 class _InMemorySupabase:
     def __init__(self, *, documents=None, learning_memories=None, memory_links=None):
+        self.execute_calls = 0
         self.tables = {
             "documents": list(documents or []),
             "learning_memories": list(learning_memories or []),
@@ -366,6 +391,76 @@ def test_revoke_document_preserves_multi_doc_concepts_and_memory_nodes():
     assert "混合检索" in remaining_nodes
     assert remaining_nodes["混合检索"]["doc_count"] == 1
     assert any(n["canonical_key"] == f"memory:{_MEM_1}" for n in remaining_nodes.values())
+
+
+def test_revoke_document_batches_round_trips():
+    db = _InMemorySupabase(documents=_sample_docs())
+    # Seed 16 shared concepts across DOC_1 & DOC_2 plus 6 DOC_1-only concepts.
+    shared_ids = []
+    orphan_ids = []
+    for idx in range(16):
+        nid = str(uuid4())
+        shared_ids.append(nid)
+        db.tables["knowledge_nodes"].append(
+            {
+                "id": nid,
+                "device_uuid": _DEVICE_A,
+                "canonical_key": f"concept:shared_{idx}",
+                "label": f"Shared {idx}",
+                "node_type": "concept",
+                "summary": "",
+                "source_origin": "deterministic",
+                "confidence": 0.9,
+                "doc_count": 2,
+                "mention_count": 2,
+                "metadata": {},
+                "created_at": "2026-12-01T00:00:00Z",
+            }
+        )
+        db.tables["knowledge_mentions"].append(
+            {"id": str(uuid4()), "device_uuid": _DEVICE_A, "node_id": nid, "doc_id": _DOC_1}
+        )
+        db.tables["knowledge_mentions"].append(
+            {"id": str(uuid4()), "device_uuid": _DEVICE_A, "node_id": nid, "doc_id": _DOC_2}
+        )
+    for idx in range(6):
+        nid = str(uuid4())
+        orphan_ids.append(nid)
+        db.tables["knowledge_nodes"].append(
+            {
+                "id": nid,
+                "device_uuid": _DEVICE_A,
+                "canonical_key": f"concept:orphan_{idx}",
+                "label": f"Orphan {idx}",
+                "node_type": "concept",
+                "summary": "",
+                "source_origin": "deterministic",
+                "confidence": 0.9,
+                "doc_count": 1,
+                "mention_count": 1,
+                "metadata": {},
+                "created_at": "2026-12-01T00:00:00Z",
+            }
+        )
+        db.tables["knowledge_mentions"].append(
+            {"id": str(uuid4()), "device_uuid": _DEVICE_A, "node_id": nid, "doc_id": _DOC_1}
+        )
+
+    db.execute_calls = 0
+    stats = kg_service.revoke_document_from_knowledge_graph(db, _DEVICE_A, _DOC_1)
+
+    assert stats["deleted_mentions"] == 22
+    assert stats["pruned_nodes"] == 6
+    assert stats["kept_nodes"] == 16
+    # O(1) batched queries instead of 4xN per-node round trips (22*4 = 88).
+    assert db.execute_calls <= 15
+
+    remaining = {n["id"]: n for n in db.tables["knowledge_nodes"]}
+    for oid in orphan_ids:
+        assert oid not in remaining
+    for sid in shared_ids:
+        assert remaining[sid]["doc_count"] == 1
+        assert remaining[sid]["mention_count"] == 1
 
 
 def test_ego_graph_filtering_cap_and_device_isolation():
