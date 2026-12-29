@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeInsightTreeLayout,
+  computeWrappedOverviewLayout,
   estimateInsightNodeWidth,
   relayoutInsightRowPositions,
 } from './insightTreeLayout';
@@ -54,4 +55,31 @@ test('relayoutInsightRowPositions prevents overlap after placeholder IDs resolve
     const prevWidth = estimateInsightNodeWidth(prev.data.label, prev.data.hasChildren);
     assert.ok(curr.position.x >= prev.position.x + prevWidth + 40);
   }
+});
+
+test('computeWrappedOverviewLayout wraps dense L1 graphs into bounded rows for desktop and mobile', () => {
+  const nodes = [
+    { id: 'root', label: '阅读认知网络', doc_ids: [] },
+    ...Array.from({ length: 40 }, (_, i) => ({
+      id: `n-${i}`,
+      label: `Concept ${i}`,
+      doc_ids: ['d1'],
+    })),
+  ];
+  const edges = nodes.slice(1, 25).map((n) => ({ source: 'root', target: n.id, weight: 0.7 }));
+  const desktop = computeWrappedOverviewLayout({ nodes, edges }, { columnsPerRow: 6 });
+  const mobile = computeWrappedOverviewLayout({ nodes, edges }, { columnsPerRow: 3 });
+
+  const desktopRows = new Map<number, number>();
+  for (const item of desktop) {
+    desktopRows.set(item.y, (desktopRows.get(item.y) ?? 0) + 1);
+  }
+  const mobileRows = new Map<number, number>();
+  for (const item of mobile) {
+    mobileRows.set(item.y, (mobileRows.get(item.y) ?? 0) + 1);
+  }
+  assert.ok(Math.max(...desktopRows.values()) <= 6);
+  assert.ok(desktopRows.size >= 7);
+  assert.ok(Math.max(...mobileRows.values()) <= 3);
+  assert.ok(mobileRows.size >= 14);
 });

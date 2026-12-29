@@ -35,7 +35,7 @@ import {
   writeInsightSnapshot,
 } from '../offline/insightSnapshot';
 import { NODE_TYPE_LABELS, type PodcastBridgeConfig } from '../lib/egoGraphLayout';
-import { computeInsightTreeLayout } from '../lib/insightTreeLayout';
+import { computeWrappedOverviewLayout } from '../lib/insightTreeLayout';
 import { cn } from '../lib/utils';
 import { useAppStore } from '../store/useAppStore';
 import { evidenceRefToReaderTarget, type EvidenceRef } from '../types/evidence';
@@ -75,6 +75,7 @@ function mapDocumentsById(docs: DocumentItem[]): Record<string, DocumentItem> {
 
 function buildOverviewLayout(
   overview: KnowledgeGraphOverviewResponse,
+  viewportWidth = 1280,
 ): { nodes: Node[]; edges: Edge[] } {
   const nonDocNodes = overview.nodes.filter((n) => n.node_type !== 'document');
   const displayNodes = nonDocNodes.length >= 2 ? overview.nodes : overview.nodes;
@@ -97,7 +98,9 @@ function buildOverviewLayout(
   };
 
   const nodesById = new Map(displayNodes.map((n) => [n.id, n]));
-  const positioned = computeInsightTreeLayout(layoutData);
+  const positioned = computeWrappedOverviewLayout(layoutData, {
+    columnsPerRow: viewportWidth < 640 ? 3 : 6,
+  });
   const nodes: Node[] = positioned.map((item) => {
     const raw = nodesById.get(item.id);
     return {
@@ -260,15 +263,24 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const isCompactViewport = viewportWidth < 640;
+
   const applyOverview = useCallback(
     (next: KnowledgeGraphOverviewResponse) => {
       setOverview(next);
-      const layout = buildOverviewLayout(next);
+      const layout = buildOverviewLayout(next, viewportWidth);
       setNodes(layout.nodes);
       setEdges(layout.edges);
     },
-    [setEdges, setNodes],
+    [setEdges, setNodes, viewportWidth],
   );
+
+  useEffect(() => {
+    if (!overview) return;
+    const layout = buildOverviewLayout(overview, isCompactViewport ? 390 : 1280);
+    setNodes(layout.nodes);
+    setEdges(layout.edges);
+  }, [isCompactViewport, overview, setEdges, setNodes]);
 
   const loadGraph = useCallback(
     async (options: { sync?: boolean; filter?: RelationFilterGroup } = {}) => {
@@ -641,7 +653,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
               />
             ) : (
               <>
-                <div className="flex items-center justify-between px-4 h-11 border-b border-[var(--ps-border)] text-[12.5px] text-[var(--ps-ink-muted)]">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-4 py-2.5 sm:py-0 sm:min-h-11 border-b border-[var(--ps-border)] text-[12.5px] text-[var(--ps-ink-muted)]">
                   <span>概念、观点与文档关系网（点击节点查看证据与聚焦）</span>
                   <span className="tabular-nums shrink-0">
                     {stats

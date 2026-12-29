@@ -128,6 +128,12 @@ const getStatusLabel = (item: PodcastEpisodeItem, cached: boolean): { text: stri
       toneClass: 'bg-[var(--ps-warn-soft)] text-[color:var(--ps-warn)]',
     };
   }
+  if (item.status === 'draft') {
+    return {
+      text: '脚本已就绪 · 待合成',
+      toneClass: 'bg-[var(--ps-surface-tint)] text-[color:var(--ps-ink-secondary)]',
+    };
+  }
   if (item.status === 'partial_failed') {
     return {
       text: '部分片段失败',
