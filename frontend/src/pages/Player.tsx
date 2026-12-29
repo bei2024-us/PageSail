@@ -124,7 +124,9 @@ export default function Player({
   const [isAudioActionPending, setIsAudioActionPending] = useState(false);
   const [wormholeBurstCount, setWormholeBurstCount] = useState(0);
   const [isWormholeAnimating, setIsWormholeAnimating] = useState(false);
-  const scrollTimeoutRef = useRef<number | null>(null);
+  const programmaticScrollUntilRef = useRef(0);
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
   const prevIsPlayingRef = useRef(isPlaying);
   const lastPersistedRef = useRef<{
     archiveId: string;
@@ -341,34 +343,31 @@ export default function Player({
     };
   }, [currentAudioKind, persistProgress, persistDocumentProgress]);
 
-  const handleScroll = () => {
-    if (!isUserScrolling) return; // Only trigger if user initiated
-    
-    if (scrollTimeoutRef.current) {
-      window.clearTimeout(scrollTimeoutRef.current);
-    }
-    
-    scrollTimeoutRef.current = window.setTimeout(() => {
-      setIsUserScrolling(false);
-    }, 3000);
-  };
-
-  const handleTouchStart = () => {
+  const markUserScrolling = useCallback(() => {
     setIsUserScrolling(true);
-    if (scrollTimeoutRef.current) {
-      window.clearTimeout(scrollTimeoutRef.current);
-    }
-  };
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    if (Date.now() <= programmaticScrollUntilRef.current) return;
+    setIsUserScrolling(true);
+  }, []);
 
   const centeredId = activeTranscriptId ?? transcript[0]?.id;
   const hasCentered = useRef(false);
+
+  useEffect(() => {
+    hasCentered.current = false;
+    setIsUserScrolling(false);
+  }, [audioUrl]);
+
   useLayoutEffect(() => {
     const container = transcriptContainerRef.current;
     const item = activeItemRef.current;
     if (isUserScrolling || !container || !item) return;
 
     const center = () => {
-      if (!isPlaying && currentTime <= 0 && centeredId === transcript[0]?.id) {
+      if (currentTimeRef.current <= 0 && centeredId === transcript[0]?.id) {
+        programmaticScrollUntilRef.current = Date.now() + 150;
         container.scrollTo({ top: 0, behavior: 'instant' });
         hasCentered.current = true;
         return;
@@ -378,6 +377,7 @@ export default function Player({
       const targetY = pane.top + Math.min(pane.height * 0.36, 220);
       const offset = bounds.top + bounds.height / 2 - targetY;
       const nextTop = Math.max(0, container.scrollTop + offset);
+      programmaticScrollUntilRef.current = Date.now() + (hasCentered.current ? 600 : 150);
       container.scrollTo({ top: nextTop, behavior: hasCentered.current ? 'smooth' : 'instant' });
       hasCentered.current = true;
     };
@@ -401,7 +401,7 @@ export default function Player({
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, [centeredId, currentTime, isPlaying, isUserScrolling, transcript]);
+  }, [centeredId, isUserScrolling, transcript]);
 
   const replayTranscriptItem = useCallback((item: typeof transcript[number]) => {
     suppressAutoCenterUntilRef.current = Date.now() + AUTO_CENTER_SUPPRESS_MS;
@@ -709,6 +709,7 @@ export default function Player({
                   value={displayCurrentTime}
                   onChange={(e) => {
                     const newTime = Number(e.target.value);
+                    setIsUserScrolling(false);
                     seekTo(newTime);
                     syncTime(newTime);
                   }}
@@ -779,13 +780,16 @@ export default function Player({
           </div>
         </section>
 
-        <section className="lg:col-span-7 ps-card flex min-h-[320px] max-h-[72dvh] min-w-0 flex-col overflow-hidden">
+        <section className="relative lg:col-span-7 ps-card flex min-h-[320px] max-h-[72dvh] min-w-0 flex-col overflow-hidden">
           <h2 className="font-display border-b border-[var(--ps-border)] px-5 py-3 font-semibold">同步文稿</h2>
           <div
             ref={transcriptContainerRef}
             onScroll={handleScroll}
-            onTouchStart={handleTouchStart}
-            onTouchEnd={handleScroll}
+            onWheel={markUserScrolling}
+            onTouchStart={markUserScrolling}
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget) markUserScrolling();
+            }}
             className="relative min-h-0 flex-1 overflow-y-auto px-2 sm:px-4"
           >
             <div className="transcript-list flex flex-col gap-2 py-5">
@@ -859,6 +863,15 @@ export default function Player({
             </div>
             <div aria-hidden="true" className="transcript-tail h-24" />
           </div>
+          {isUserScrolling && transcript.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsUserScrolling(false)}
+              className="ps-btn-primary absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full! px-4 py-2 text-xs shadow-[var(--ps-shadow-md)]"
+            >
+              回到当前播放段落
+            </button>
+          )}
         </section>
       </main>
 
