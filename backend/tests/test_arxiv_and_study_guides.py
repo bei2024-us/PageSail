@@ -281,3 +281,49 @@ def test_delete_document_detaches_only_owned_notes(env, monkeypatch):
     assert notes[0]["source_doc_id"] is None and notes[0]["source_unarchived"] is True
     assert notes[0]["allow_rag_index"] is False and notes[0]["content"] == "keep" and notes[0]["updated_at"]
     assert notes[1]["source_doc_id"] == DOC and notes[1]["allow_rag_index"] is True
+
+
+def test_arxiv_skips_ltx_error_and_recovers_broken_h1_from_abs(monkeypatch):
+    broken_html = (
+        '<article>'
+        '<span class="ltx_ERROR undefined">\\checkdata</span>'
+        '<h1><object type="image/svg+xml" data="logo.svg"></object>: Automatic “Differentiation” via Text</h1>'
+        '<p>Author <span class="ltx_ERROR undefined">\\email</span>user@example.edu</p>'
+        '<p>' + ('body content ' * 40) + '</p>'
+        '</article>'
+    )
+    parsed = sources.parse_arxiv_html_to_markdown(broken_html)
+    assert "\\checkdata" not in parsed
+    assert "\\email" not in parsed
+    assert parsed.startswith("# : Automatic “Differentiation” via Text")
+
+    repaired = sources.parse_arxiv_html_to_markdown(
+        broken_html,
+        fallback_title='TextGrad: Automatic "Differentiation" via Text',
+    )
+    assert repaired.startswith('# TextGrad: Automatic "Differentiation" via Text')
+    assert ": Automatic “Differentiation” via Text" not in repaired
+
+    abs_html = '<html><head><meta name="citation_title" content="TextGrad: Automatic &#34;Differentiation&#34; via Text"></head></html>'
+    calls: list[str] = []
+
+    def _fake_fetch(url, **_kwargs):
+        calls.append(url)
+        if "/abs/" in url:
+            return abs_html
+        return broken_html
+
+    monkeypatch.setattr(sources, "fetch_public_text", _fake_fetch)
+    md, kind = sources.fetch_academic_source_markdown("https://arxiv.org/html/2406.07496")
+    assert kind == "arxiv_html"
+    assert md.startswith('# TextGrad: Automatic "Differentiation" via Text')
+    assert calls == ["https://arxiv.org/html/2406.07496", "https://arxiv.org/abs/2406.07496"]
+
+    # Healthy H1 must NOT trigger a second /abs/ fetch.
+    healthy_html = '<article><h1>Healthy Paper Title</h1><p>' + ('body content ' * 40) + '</p></article>'
+    calls.clear()
+    monkeypatch.setattr(sources, "fetch_public_text", lambda url, **_kwargs: (calls.append(url) or healthy_html))
+    md_ok, kind_ok = sources.fetch_academic_source_markdown("https://arxiv.org/html/2504.07079")
+    assert kind_ok == "arxiv_html"
+    assert md_ok.startswith("# Healthy Paper Title")
+    assert calls == ["https://arxiv.org/html/2504.07079"]

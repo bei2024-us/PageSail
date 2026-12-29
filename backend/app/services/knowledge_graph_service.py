@@ -2111,53 +2111,109 @@ def revoke_document_from_knowledge_graph(client, device_uuid: str, doc_id: str) 
         client.table("knowledge_nodes").delete().eq("device_uuid", device_uuid).eq("canonical_key", f"document:{doc_id}").execute()
 
         now_iso = _utc_now_iso()
-        for nid in affected_node_ids:
+        if not affected_node_ids:
+            return stats
+
+        affected_ids = sorted(affected_node_ids)
+        nodes_by_id: dict[str, dict[str, Any]] = {}
+        rem_docs_by_node: dict[str, set[str]] = {}
+        rem_mentions_by_node: dict[str, int] = {}
+        rem_ev_nodes: set[str] = set()
+
+        for id_chunk in _chunked(affected_ids, 50):
             node_rows = (
                 client.table("knowledge_nodes")
-                .select("id, node_type, source_origin")
+                .select(
+                    "id, device_uuid, canonical_key, label, node_type, summary, "
+                    "source_origin, confidence, doc_count, mention_count, metadata, created_at"
+                )
                 .eq("device_uuid", device_uuid)
-                .eq("id", nid)
-                .limit(1)
+                .in_("id", id_chunk)
                 .execute()
                 .data
                 or []
             )
-            if not node_rows:
-                continue
-            node = node_rows[0]
+            for row in node_rows:
+                if row.get("id"):
+                    nodes_by_id[str(row["id"])] = row
+
             remaining_mentions = (
                 client.table("knowledge_mentions")
-                .select("doc_id")
+                .select("node_id, doc_id")
                 .eq("device_uuid", device_uuid)
-                .eq("node_id", nid)
+                .in_("node_id", id_chunk)
+                .limit(5000)
                 .execute()
                 .data
                 or []
             )
+            for row in remaining_mentions:
+                nid = str(row.get("node_id") or "")
+                if not nid:
+                    continue
+                rem_mentions_by_node[nid] = rem_mentions_by_node.get(nid, 0) + 1
+                doc_ref = row.get("doc_id")
+                if doc_ref:
+                    rem_docs_by_node.setdefault(nid, set()).add(str(doc_ref))
+
             remaining_ev = (
                 client.table("knowledge_evidence")
-                .select("id")
+                .select("node_id")
                 .eq("device_uuid", device_uuid)
-                .eq("node_id", nid)
+                .in_("node_id", id_chunk)
+                .limit(5000)
                 .execute()
                 .data
                 or []
             )
-            rem_doc_count = len({str(r["doc_id"]) for r in remaining_mentions if r.get("doc_id")})
-            rem_mention_count = len(remaining_mentions)
+            for row in remaining_ev:
+                if row.get("node_id"):
+                    rem_ev_nodes.add(str(row["node_id"]))
 
-            if rem_mention_count == 0 and len(remaining_ev) == 0 and str(node.get("source_origin")) == "deterministic":
-                client.table("knowledge_nodes").delete().eq("device_uuid", device_uuid).eq("id", nid).execute()
-                stats["pruned_nodes"] += 1
+        prune_ids: list[str] = []
+        changed_rows: list[dict[str, Any]] = []
+        for nid, node in nodes_by_id.items():
+            rem_mention_count = rem_mentions_by_node.get(nid, 0)
+            rem_doc_count = len(rem_docs_by_node.get(nid, ()))
+            if rem_mention_count == 0 and nid not in rem_ev_nodes and str(node.get("source_origin")) == "deterministic":
+                prune_ids.append(nid)
             else:
-                client.table("knowledge_nodes").update(
-                    {
-                        "doc_count": rem_doc_count,
-                        "mention_count": rem_mention_count,
-                        "updated_at": now_iso,
-                    }
-                ).eq("device_uuid", device_uuid).eq("id", nid).execute()
                 stats["kept_nodes"] += 1
+                if (
+                    rem_doc_count != int(node.get("doc_count") or 0)
+                    or rem_mention_count != int(node.get("mention_count") or 0)
+                ):
+                    changed_rows.append(
+                        {
+                            **node,
+                            "device_uuid": device_uuid,
+                            "doc_count": rem_doc_count,
+                            "mention_count": rem_mention_count,
+                            "updated_at": now_iso,
+                        }
+                    )
+
+        for id_chunk in _chunked(prune_ids, 50):
+            client.table("knowledge_nodes").delete().eq("device_uuid", device_uuid).in_("id", id_chunk).execute()
+        stats["pruned_nodes"] = len(prune_ids)
+
+        if changed_rows:
+            table_builder = client.table("knowledge_nodes")
+            if hasattr(table_builder, "upsert"):
+                for row_chunk in _chunked(changed_rows, 100):
+                    client.table("knowledge_nodes").upsert(
+                        row_chunk,
+                        on_conflict="device_uuid,id",
+                    ).execute()
+            else:
+                for row in changed_rows:
+                    client.table("knowledge_nodes").update(
+                        {
+                            "doc_count": row["doc_count"],
+                            "mention_count": row["mention_count"],
+                            "updated_at": row["updated_at"],
+                        }
+                    ).eq("device_uuid", device_uuid).eq("id", row["id"]).execute()
         return stats
     except Exception as exc:
         if is_optional_missing_table_error(exc):

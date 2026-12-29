@@ -87,6 +87,21 @@ class MinerUParserServiceTest(unittest.TestCase):
             mineru_parser_service.extract_title_from_markdown(md4, "fallback"),
             "Real Paper Title",
         )
+        md5 = (
+            "\\checkdata\n\n"
+            "[   Code]https://github.com/bingreeky/MemEvolve\n\n"
+            "# MemEvolve: Meta-Evolution of Agent Memory Systems\n\n"
+            "August 24, 2026\n\nAbstract"
+        )
+        self.assertEqual(
+            mineru_parser_service.extract_title_from_markdown(md5, "fallback"),
+            "MemEvolve: Meta-Evolution of Agent Memory Systems",
+        )
+        md6 = ": Broken Leading Punctuation\n\n# Proper Heading After Broken Line\n\nBody"
+        self.assertEqual(
+            mineru_parser_service.extract_title_from_markdown(md6, "fallback"),
+            "Proper Heading After Broken Line",
+        )
 
 
 if __name__ == "__main__":

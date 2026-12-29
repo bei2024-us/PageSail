@@ -412,9 +412,9 @@ export function HomeLibraryView({
                     key={doc.id}
                     type="button"
                     onClick={() => onOpen(doc.id)}
-                    className="ps-card p-5 text-left flex flex-col justify-between gap-5 hover:border-[var(--ps-accent)] transition-colors"
+                    className="ps-card p-5 text-left flex flex-col justify-between gap-5 min-w-0 overflow-hidden hover:border-[var(--ps-accent)] transition-colors"
                   >
-                    <div className="space-y-2.5">
+                    <div className="space-y-2.5 min-w-0">
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ps-ink-muted)]">
                           <Icon className="w-3.5 h-3.5 text-[var(--ps-accent)]" />
@@ -424,10 +424,10 @@ export function HomeLibraryView({
                           {doc.document_purpose === 'record' ? '记录' : '学习'}
                         </span>
                       </div>
-                      <h3 className="font-display text-[17px] font-semibold leading-[1.35] text-[var(--ps-ink)] line-clamp-2">
+                      <h3 className="font-display text-[17px] font-semibold leading-[1.35] text-[var(--ps-ink)] line-clamp-2 break-words [overflow-wrap:anywhere]">
                         <LazyMathText text={title} inline compact />
                       </h3>
-                      <p className="text-[13px] text-[var(--ps-ink-secondary)] line-clamp-2 leading-[1.5]">
+                      <p className="text-[13px] text-[var(--ps-ink-secondary)] line-clamp-2 leading-[1.5] break-words [overflow-wrap:anywhere]">
                         {snippet || '点击打开正文精读。'}
                       </p>
                     </div>
