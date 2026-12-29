@@ -1,5 +1,4 @@
-import { updateMindSyncProgress } from '../api/mindSync';
-import { updateDocumentPodcastProgress } from '../api/documentPodcast';
+import { updatePodcastEpisodeProgress } from '../api/podcasts';
 import { useAppStore, type AudioKind } from '../store/useAppStore';
 
 export type AppView =
@@ -100,8 +99,7 @@ const persistCurrentAudioProgress = async (keepalive = true): Promise<void> => {
     state.currentAudioDocumentId
   ) {
     try {
-      await updateDocumentPodcastProgress(
-        state.currentAudioDocumentId,
+      await updatePodcastEpisodeProgress(
         state.currentDocumentPodcastId,
         {
           progress_sec: progressSec,
@@ -117,7 +115,7 @@ const persistCurrentAudioProgress = async (keepalive = true): Promise<void> => {
 
   if (state.currentAudioKind === 'mind_sync' && state.currentMindSyncArchiveId) {
     try {
-      await updateMindSyncProgress(
+      await updatePodcastEpisodeProgress(
         state.currentMindSyncArchiveId,
         {
           progress_sec: progressSec,

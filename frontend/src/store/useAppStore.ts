@@ -28,6 +28,15 @@ import {
   saveTtsPreferences,
   type TtsPreferences,
 } from '../lib/ttsPreferences';
+import {
+  createDefaultPodcastPresetStore,
+  loadPodcastPresetStore,
+  savePodcastPresetStore,
+  updatePresetInStore,
+  type PodcastPreset,
+  type PodcastPresetId,
+  type PodcastPresetStore,
+} from '../lib/podcastPresets';
 import { isDocumentReadyToRead } from '../lib/documentReadiness';
 import { createAudioSlice, type AudioSlice } from './audioSlice';
 import {
@@ -124,6 +133,12 @@ export interface AppState extends AudioSlice {
   ttsPreferences: TtsPreferences;
   updateTtsPreferences: (partial: Partial<TtsPreferences>) => void;
   resetTtsPreferences: () => void;
+  podcastPresetStore: PodcastPresetStore;
+  updatePodcastPreset: (id: PodcastPresetId, partial: Partial<Omit<PodcastPreset, 'id'>>) => void;
+  setDefaultPodcastPreset: (id: PodcastPresetId) => void;
+  resetPodcastPresets: () => void;
+  settingsFocusSection: 'podcast' | 'byok' | null;
+  setSettingsFocusSection: (section: 'podcast' | 'byok' | null) => void;
 }
 
 const hasFullDocumentContent = (document: DocumentItem | null | undefined): document is DocumentItem =>
@@ -374,5 +389,29 @@ export const useAppStore = create<AppState>((set, get, api) => ({
       saveTtsPreferences(next);
       return { ttsPreferences: next };
     }),
+  podcastPresetStore: loadPodcastPresetStore(),
+  updatePodcastPreset: (id, partial) =>
+    set((state) => {
+      const next = updatePresetInStore(state.podcastPresetStore, id, partial);
+      savePodcastPresetStore(next);
+      return { podcastPresetStore: next };
+    }),
+  setDefaultPodcastPreset: (id) =>
+    set((state) => {
+      const next: PodcastPresetStore = {
+        ...state.podcastPresetStore,
+        defaultPresetId: id,
+      };
+      savePodcastPresetStore(next);
+      return { podcastPresetStore: next };
+    }),
+  resetPodcastPresets: () =>
+    set(() => {
+      const next = createDefaultPodcastPresetStore();
+      savePodcastPresetStore(next);
+      return { podcastPresetStore: next };
+    }),
+  settingsFocusSection: null,
+  setSettingsFocusSection: (section) => set({ settingsFocusSection: section }),
   ...createAudioSlice(set, get, api),
 }));

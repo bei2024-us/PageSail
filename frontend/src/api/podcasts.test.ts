@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { planPodcastEpisode, synthesizePodcastEpisode, updatePodcastEpisodeScript } from './podcasts';
+import {
+  autoTriggerPodcastMindSync,
+  generatePodcastEpisode,
+  planPodcastEpisode,
+  synthesizePodcastEpisode,
+  updatePodcastEpisodeProgress,
+  updatePodcastEpisodeScript,
+} from './podcasts';
 
 const origFetch = globalThis.fetch;
 const origLocalStorage = (globalThis as { localStorage?: Storage }).localStorage;
@@ -151,4 +158,84 @@ test('synthesizePodcastEpisode attaches X-Idempotency-Key and segment_ids', asyn
   await synthesizePodcastEpisode('ep-1', { segment_ids: ['seg-3'] });
   assert.ok(observedHeaders?.get('X-Idempotency-Key'));
   assert.deepEqual(body.segment_ids, ['seg-3']);
+});
+
+test('generatePodcastEpisode posts to /api/v1/podcasts/episodes/generate with host_mode and preset', async () => {
+  let calledUrl = '';
+  let calledMethod = '';
+  let calledBody: Record<string, unknown> = {};
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calledUrl = String(input);
+    calledMethod = init?.method || 'GET';
+    calledBody = JSON.parse(String(init?.body || '{}'));
+    return new Response(
+      JSON.stringify({ episode_id: 'ep-gen', status: 'planning', host_mode: 'solo', segments: [] }),
+      { status: 202, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const ep = await generatePodcastEpisode({
+    scope: 'single_doc',
+    source_doc_ids: ['doc-1'],
+    host_mode: 'solo',
+    preset_id: 'preset-1',
+    preset_name: '单人领读',
+  });
+
+  assert.equal(calledUrl, '/api/v1/podcasts/episodes/generate');
+  assert.equal(calledMethod, 'POST');
+  assert.equal(calledBody.host_mode, 'solo');
+  assert.equal(calledBody.preset_id, 'preset-1');
+  assert.equal(ep.status, 'planning');
+});
+
+test('updatePodcastEpisodeProgress puts to /api/v1/podcasts/episodes/{id}/progress', async () => {
+  let calledUrl = '';
+  let calledMethod = '';
+  let calledBody: Record<string, unknown> = {};
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calledUrl = String(input);
+    calledMethod = init?.method || 'GET';
+    calledBody = JSON.parse(String(init?.body || '{}'));
+    return new Response(
+      JSON.stringify({
+        episode_id: 'ep-1',
+        device_uuid: 'dev-1',
+        progress_sec: 45,
+        duration_sec: 120,
+        updated_at: '2026-12-29T00:00:00Z',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  await updatePodcastEpisodeProgress('ep-1', { progress_sec: 45, duration_sec: 120 }, { keepalive: true });
+  assert.equal(calledUrl, '/api/v1/podcasts/episodes/ep-1/progress');
+  assert.equal(calledMethod, 'PUT');
+  assert.equal(calledBody.progress_sec, 45);
+});
+
+test('autoTriggerPodcastMindSync posts to /api/v1/podcasts/episodes/auto-trigger-if-needed', async () => {
+  let calledUrl = '';
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    calledUrl = String(input);
+    return new Response(
+      JSON.stringify({
+        status: 'skipped',
+        reason: 'llm_unavailable',
+        episode: null,
+        new_doc_count: 0,
+        period_days: 7,
+        min_new_docs: 3,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const res = await autoTriggerPodcastMindSync({ host_mode: 'solo' });
+  assert.equal(calledUrl, '/api/v1/podcasts/episodes/auto-trigger-if-needed');
+  assert.equal(res.status, 'skipped');
+  assert.equal(res.reason, 'llm_unavailable');
 });

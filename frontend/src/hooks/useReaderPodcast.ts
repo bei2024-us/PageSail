@@ -1,31 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { fetchLatestDocumentPodcast, generateDocumentPodcast } from '../api/documentPodcast';
+import { listPodcastEpisodes } from '../api/podcasts';
 import type { AppView } from '../lib/navigation';
-import type { TtsSpeechRate } from '../lib/ttsPreferences';
-import { describePodcast, isClientPodcast, podcastOwner } from '../lib/podcastBackend';
+import { episodeToTranscriptItems } from '../lib/podcastEpisodePlayback';
 import {
   buildTranscriptFromAnchors,
   PODCAST_RESUME_RESTART_THRESHOLD_SEC,
-  type AnchoredDocumentPodcastItem,
   type AnchoredTranscriptChunk,
 } from '../lib/readerHelpers';
-import type { ReaderBlock } from '../lib/readerBlocks';
 import { listCachedAudioRecords, resolveArchiveAudio, resolvePreferredAudioSource } from '../offline/audioCache';
-import { generateLocalPodcast } from '../offline/localPodcast';
 import type { TranscriptItem } from '../store/useAppStore';
 import type { DocumentItem } from '../types/document';
-import type { DocumentPodcastItem } from '../types/documentPodcast';
+import type { PodcastEpisodeItem } from '../types/podcastStudio';
 
 export function useReaderPodcast({
   currentReadingDocument,
   readingTitle,
-  readingSourceContent,
-  readingBlocks,
   readerReadBlockReason,
   currentAudioKind,
   currentAudioDocumentId,
   audioUrl,
-  ttsPreferences,
   setAudioData,
   seekTo,
   togglePlay,
@@ -33,13 +26,10 @@ export function useReaderPodcast({
 }: {
   currentReadingDocument: DocumentItem | null;
   readingTitle: string;
-  readingSourceContent: string;
-  readingBlocks: ReaderBlock[];
   readerReadBlockReason: string | null;
   currentAudioKind: string | null;
   currentAudioDocumentId: string | null;
   audioUrl: string | null;
-  ttsPreferences: { hostA: string; hostB: string; speechRate: TtsSpeechRate };
   setAudioData: (
     url: string,
     transcript: TranscriptItem[],
@@ -56,19 +46,17 @@ export function useReaderPodcast({
   onNavigate: (view: AppView) => void;
 }) {
   const currentReadingDocumentId = currentReadingDocument?.id ?? null;
-  const podcastDescription = describePodcast(ttsPreferences.hostA, ttsPreferences.hostB);
   const [podcastModalOpen, setPodcastModalOpen] = useState(false);
-  const [podcastModalTitle, setPodcastModalTitle] = useState('生成本篇伴读播客');
-  const [podcastModalMessage, setPodcastModalMessage] = useState(podcastDescription);
-  const [podcastModalCanGenerate, setPodcastModalCanGenerate] = useState(true);
-  const [podcastStudioOpen, setPodcastStudioOpen] = useState(false);
-  const [isPodcastLoading, setIsPodcastLoading] = useState(false);
+  const [podcastModalTitle, setPodcastModalTitle] = useState('本篇伴读播客');
+  const [podcastModalMessage, setPodcastModalMessage] = useState('');
+  const [podcastQuickOpen, setPodcastQuickOpen] = useState(false);
   const [checkingPodcast, setCheckingPodcast] = useState(false);
   const podcastLookup = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setCheckingPodcast(false);
     setPodcastModalOpen(false);
+    setPodcastQuickOpen(false);
     return () => {
       podcastLookup.current?.abort();
       podcastLookup.current = null;
@@ -82,47 +70,47 @@ export function useReaderPodcast({
     setPodcastModalOpen(false);
   };
 
-  const openDocumentPodcastPlayer = async (archive: DocumentPodcastItem, signal: AbortSignal) => {
-    const anchoredArchive = archive as AnchoredDocumentPodcastItem;
-    const savedProgress = Math.max(0, archive.progress_sec || 0);
-    const savedDuration = Math.max(0, archive.duration_sec || 0);
+  const openEpisodePlayer = async (episode: PodcastEpisodeItem, signal?: AbortSignal) => {
+    const docId = episode.source_doc_ids[0] || currentReadingDocument?.id || '';
+    const savedProgress = Math.max(0, episode.progress_sec || 0);
+    const savedDuration = Math.max(0, episode.duration_sec || 0);
     const nearEnd =
       savedDuration > 0 &&
       savedProgress >= Math.max(0, savedDuration - PODCAST_RESUME_RESTART_THRESHOLD_SEC);
     const resumeSec = nearEnd ? 0 : savedProgress;
+    const baseTranscript = episodeToTranscriptItems(episode, docId);
+
     const source = await resolveArchiveAudio({
       kind: 'document',
-      ownerId: archive.doc_id,
-      remoteUrl: archive.audio_url,
-      podcastId: archive.podcast_id,
+      ownerId: docId || episode.episode_id,
+      remoteUrl: episode.stitched_audio_url,
+      podcastId: episode.episode_id,
       title: readingTitle,
-      theme: archive.theme,
-      scriptText: archive.script_text,
-      transcript: anchoredArchive.transcript,
-      durationSec: archive.duration_sec,
+      theme: episode.theme,
+      scriptText: episode.script_text,
+      transcript: baseTranscript,
+      durationSec: episode.duration_sec,
     });
-    if (signal.aborted) return;
-    const sourceRecord = source.record;
-    const effectiveTheme = source.source === 'local' ? sourceRecord?.theme || archive.theme : archive.theme;
-    const effectiveScript =
-      source.source === 'local' ? sourceRecord?.scriptText || archive.script_text : archive.script_text;
-    const effectiveTranscript =
-      source.source === 'local'
-        ? ((sourceRecord?.transcript as AnchoredTranscriptChunk[] | undefined) || anchoredArchive.transcript)
-        : anchoredArchive.transcript;
-    const effectivePodcastId =
-      source.source === 'local' ? sourceRecord?.podcastId || archive.podcast_id : archive.podcast_id;
+    if (signal?.aborted) return;
 
-    setAudioData(
-      source.playbackUrl,
-      buildTranscriptFromAnchors(effectiveTranscript, effectiveScript, effectiveTheme || archive.theme, archive.doc_id),
-      {
-        documentPodcastId: effectivePodcastId,
-        documentId: currentReadingDocument?.id || null,
-        theme: effectiveTheme || archive.theme,
-        audioKind: 'document',
-      },
-    );
+    const record = source.record;
+    const effectiveTheme = source.source === 'local' ? record?.theme || episode.theme : episode.theme;
+    const effectiveTranscript =
+      source.source === 'local' && Array.isArray(record?.transcript) && record.transcript.length > 0
+        ? buildTranscriptFromAnchors(
+            record.transcript as AnchoredTranscriptChunk[],
+            record.scriptText || episode.script_text,
+            effectiveTheme,
+            docId,
+          )
+        : baseTranscript;
+
+    setAudioData(source.playbackUrl, effectiveTranscript, {
+      documentPodcastId: source.source === 'local' ? record?.podcastId || episode.episode_id : episode.episode_id,
+      documentId: currentReadingDocument?.id || docId || null,
+      theme: effectiveTheme || episode.theme,
+      audioKind: 'document',
+    });
     seekTo(resumeSec);
     togglePlay();
     onNavigate('player');
@@ -132,11 +120,7 @@ export function useReaderPodcast({
     if (!currentReadingDocument?.id) throw new Error('当前文档不可用');
     const docId = currentReadingDocument.id;
     const records = await listCachedAudioRecords('document');
-    const cachedId =
-      records.find((r) => r.ownerId === docId)?.ownerId ??
-      records.find((r) => r.ownerId.startsWith('tts-cloud:') && r.ownerId.endsWith(':' + docId))?.ownerId ??
-      records.find((r) => r.ownerId.startsWith('tts-mock:') && r.ownerId.endsWith(':' + docId))?.ownerId ??
-      podcastOwner(docId);
+    const cachedId = records.find((r) => r.ownerId === docId)?.ownerId ?? docId;
     const source = await resolvePreferredAudioSource('document', cachedId, null);
     if (signal.aborted) return;
     const cached = source.record;
@@ -147,12 +131,12 @@ export function useReaderPodcast({
         (cached.transcript as AnchoredTranscriptChunk[] | undefined) || [],
         cached.scriptText || '',
         cached.theme || readingTitle,
-        currentReadingDocument.id,
+        docId,
       ),
       {
         documentPodcastId: cached.podcastId || null,
         cacheOwnerId: cached.ownerId,
-        documentId: currentReadingDocument.id,
+        documentId: docId,
         theme: cached.theme || readingTitle,
         audioKind: 'document',
       },
@@ -163,18 +147,16 @@ export function useReaderPodcast({
   };
 
   const handleOpenPodcast = async () => {
-    if (isPodcastLoading || podcastLookup.current) return;
+    if (podcastLookup.current) return;
     if (!currentReadingDocument?.id) {
       setPodcastModalTitle('当前文章暂不可生成');
-      setPodcastModalMessage('请先进入真实上传文档，再使用单篇伴读播客能力。');
-      setPodcastModalCanGenerate(false);
+      setPodcastModalMessage('请先进入真实上传文档，再使用新版伴读播客。');
       setPodcastModalOpen(true);
       return;
     }
     if (readerReadBlockReason) {
       setPodcastModalTitle('文章仍在处理');
       setPodcastModalMessage(readerReadBlockReason);
-      setPodcastModalCanGenerate(false);
       setPodcastModalOpen(true);
       return;
     }
@@ -187,67 +169,50 @@ export function useReaderPodcast({
     const { signal } = controller;
     podcastLookup.current = controller;
     setCheckingPodcast(true);
-    setPodcastModalTitle('正在检查本篇播客…');
-    setPodcastModalMessage('正在查找可播放的伴读播客。');
-    setPodcastModalCanGenerate(false);
-    setPodcastModalOpen(true);
+
     try {
-      if (isClientPodcast) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         try {
           await openCachedDocumentPodcastPlayer(signal);
           return;
         } catch {
           if (signal.aborted) return;
+          setPodcastQuickOpen(true);
+          return;
         }
-        if (!navigator.onLine) throw new Error('offline');
       }
-      const matched = await fetchLatestDocumentPodcast(currentReadingDocument.id, signal);
+
+      const episodes = await listPodcastEpisodes(
+        { scope: 'single_doc', docId: currentReadingDocument.id, limit: 5 },
+        signal,
+      );
       if (signal.aborted) return;
-      if (matched?.status === 'ready' && matched.audio_url) {
-        await openDocumentPodcastPlayer(matched, signal);
+
+      const latest = episodes[0];
+      if (latest?.status === 'ready' && latest.stitched_audio_url) {
+        await openEpisodePlayer(latest, signal);
         return;
       }
-      if (!isClientPodcast && (matched?.status === 'processing' || matched?.status === 'pending')) {
+      if (latest?.status === 'planning' || latest?.status === 'synthesizing') {
         setPodcastModalTitle('播客正在生成中');
-        setPodcastModalMessage('这篇文章的单篇伴读播客已在后台生成中，请稍后在本页再次点击耳机播放。');
-        setPodcastModalCanGenerate(false);
+        setPodcastModalMessage(
+          latest.status === 'planning'
+            ? 'AI 正在提炼摘要、写稿并审稿润色，请稍后再次点击耳机查看。'
+            : 'AI 定稿完成，正在分段合成语音，请稍后再次点击耳机播放。',
+        );
         setPodcastModalOpen(true);
         return;
       }
-      if (matched?.status === 'failed') {
-        setPodcastModalTitle('重新生成本篇播客');
-        setPodcastModalMessage('上次生成未成功，是否现在重新异步生成？');
-        setPodcastModalCanGenerate(true);
-        setPodcastModalOpen(true);
-        return;
-      }
-      setPodcastModalTitle('生成本篇伴读播客');
-      setPodcastModalMessage(podcastDescription);
-      setPodcastModalCanGenerate(true);
-      setPodcastModalOpen(true);
-    } catch (error) {
+
+      setPodcastQuickOpen(true);
+    } catch {
       if (signal.aborted) return;
-      const message = error instanceof Error ? error.message : '';
       try {
         await openCachedDocumentPodcastPlayer(signal);
         return;
       } catch {
         if (signal.aborted) return;
-      }
-      if (isClientPodcast || message.startsWith('API request failed: 404 ')) {
-        setPodcastModalTitle('生成本篇伴读播客');
-        setPodcastModalMessage(podcastDescription);
-        setPodcastModalCanGenerate(true);
-        setPodcastModalOpen(true);
-      } else {
-        setPodcastModalTitle('播客服务暂不可用');
-        setPodcastModalMessage(
-          message.startsWith('API request failed: 429 ')
-            ? '请求过于频繁，请稍后再试。'
-            : '暂时无法读取单篇伴读播客状态，请检查网络后重试。',
-        );
-        setPodcastModalCanGenerate(false);
-        setPodcastModalOpen(true);
+        setPodcastQuickOpen(true);
       }
     } finally {
       if (podcastLookup.current === controller) {
@@ -257,78 +222,15 @@ export function useReaderPodcast({
     }
   };
 
-  const handleConfirmGeneratePodcast = async () => {
-    if (isPodcastLoading) return;
-    const controller = new AbortController();
-    if (podcastLookup.current) return;
-    podcastLookup.current = controller;
-    setIsPodcastLoading(true);
-    try {
-      if (!currentReadingDocument?.id) {
-        setPodcastModalTitle('当前文章暂不可生成');
-        setPodcastModalMessage('请先进入真实上传文档，再使用单篇伴读播客能力。');
-        setPodcastModalCanGenerate(false);
-        return;
-      }
-      if (isClientPodcast) {
-        if (!readingSourceContent.trim() || currentReadingDocument.content_is_preview) {
-          throw new Error('请先打开并缓存完整正文，再生成伴读播客。');
-        }
-        setPodcastModalTitle('正在生成本篇伴读播客');
-        setPodcastModalMessage(podcastDescription);
-        await generateLocalPodcast(
-          currentReadingDocument.id,
-          readingTitle,
-          readingSourceContent,
-          readingBlocks,
-          ttsPreferences.speechRate,
-          controller.signal,
-          ttsPreferences.hostA,
-          ttsPreferences.hostB,
-        );
-        if (!controller.signal.aborted) await openCachedDocumentPodcastPlayer(controller.signal);
-        return;
-      }
-      let task = await generateDocumentPodcast(currentReadingDocument.id, {
-        host_a: ttsPreferences.hostA,
-        host_b: ttsPreferences.hostB,
-        force_regenerate: true,
-        speech_rate: ttsPreferences.speechRate,
-      });
-      setPodcastModalTitle('正在生成本篇伴读播客');
-      setPodcastModalMessage(podcastDescription);
-      while (task.status === 'pending' || task.status === 'processing') {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        if (controller.signal.aborted) return;
-        const latest = await fetchLatestDocumentPodcast(currentReadingDocument.id, controller.signal);
-        if (latest.podcast_id !== task.podcast_id) throw new Error('播客记录已更新，请重新打开。');
-        task = latest;
-      }
-      if (task.status !== 'ready') throw new Error(task.error_message || '生成失败，请重试。');
-      await openDocumentPodcastPlayer(task, controller.signal);
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setPodcastModalTitle('生成请求失败');
-      setPodcastModalMessage(error instanceof Error ? error.message : '生成失败，请稍后重试。');
-      setPodcastModalCanGenerate(true);
-    } finally {
-      if (podcastLookup.current === controller) podcastLookup.current = null;
-      setIsPodcastLoading(false);
-    }
-  };
-
   return {
-    podcastDescription,
     podcastModalOpen,
     podcastModalTitle,
     podcastModalMessage,
-    podcastModalCanGenerate,
-    podcastStudioOpen,
-    setPodcastStudioOpen,
-    isPodcastLoading,
+    podcastQuickOpen,
+    setPodcastQuickOpen,
     checkingPodcast,
     dismissPodcastModal,
     handleOpenPodcast,
-    handleConfirmGeneratePodcast,
+    openEpisodePlayer,
   };
 }

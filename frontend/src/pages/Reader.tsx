@@ -126,10 +126,6 @@ import {
 import { ensureLocalVectorStoreHydrated, getLocalVectorChunkCount, markVectorDocAccessed } from '../offline/vectorStore';
 import { upsertReadingProgress } from '../offline/readingProgress';
 import { askReaderQaLocalFirst } from '../api/readerQa';
-import {
-  fetchLatestDocumentPodcast,
-  generateDocumentPodcast,
-} from '../api/documentPodcast';
 import type { RagInlineHit, RagInlineResponse, RagRetrievalTrace } from '../types/rag';
 import type {
   ReaderQaActionMode,
@@ -137,11 +133,11 @@ import type {
   ReaderQaRagContext,
   ReaderQaSource,
 } from '../types/readerQa';
-import type { DocumentPodcastItem } from '../types/documentPodcast';
-import type { PodcastEpisodeItem, PodcastHostVoice } from '../types/podcastStudio';
+import type { PodcastEpisodeItem } from '../types/podcastStudio';
 import type { AppView } from '../lib/navigation';
+import { episodeToTranscriptItems } from '../lib/podcastEpisodePlayback';
 
-const PodcastStudioDrawer = lazy(() => import('../components/PodcastStudioDrawer'));
+const PodcastQuickGenerateModal = lazy(() => import('../components/PodcastQuickGenerateModal'));
 import {
   FALLBACK_TITLE,
   NO_PARAGRAPHS,
@@ -235,9 +231,6 @@ import {
   type RagUserFeedbackValue,
 } from '../offline/userRagFeedback';
 import { normalizeMathText } from '../lib/mathText';
-import { generateLocalPodcast } from '../offline/localPodcast';
-
-import { isClientPodcast, podcastOwner, describePodcast } from '../lib/podcastBackend';
 
 const READER_QA_ACTIONS: Array<{
   mode: Exclude<ReaderQaActionMode, 'freeform'>;
@@ -1222,28 +1215,21 @@ export default function Reader({
   });
 
   const {
-    podcastDescription,
     podcastModalOpen,
     podcastModalTitle,
     podcastModalMessage,
-    podcastModalCanGenerate,
-    podcastStudioOpen,
-    setPodcastStudioOpen,
-    isPodcastLoading,
+    podcastQuickOpen,
+    setPodcastQuickOpen,
     checkingPodcast,
     dismissPodcastModal,
     handleOpenPodcast,
-    handleConfirmGeneratePodcast,
   } = useReaderPodcast({
     currentReadingDocument,
     readingTitle,
-    readingSourceContent,
-    readingBlocks,
     readerReadBlockReason,
     currentAudioKind,
     currentAudioDocumentId,
     audioUrl,
-    ttsPreferences,
     setAudioData,
     seekTo,
     togglePlay,
@@ -3469,49 +3455,27 @@ export default function Reader({
         dismissPodcastModal={dismissPodcastModal}
         podcastModalTitle={podcastModalTitle}
         podcastModalMessage={podcastModalMessage}
-        podcastModalCanGenerate={podcastModalCanGenerate}
-        isClientPodcast={isClientPodcast}
-        podcastDescription={podcastDescription}
         checkingPodcast={checkingPodcast}
-        isPodcastLoading={isPodcastLoading}
-        onOpenPodcastStudio={() => setPodcastStudioOpen(true)}
-        handleConfirmGeneratePodcast={handleConfirmGeneratePodcast}
+        onOpenPodcastQuick={() => setPodcastQuickOpen(true)}
       />
-      {podcastStudioOpen && currentReadingDocument?.id && (
+      {podcastQuickOpen && currentReadingDocument?.id && (
         <Suspense fallback={null}>
-          <PodcastStudioDrawer
-            open={podcastStudioOpen}
+          <PodcastQuickGenerateModal
+            open={podcastQuickOpen}
             scope="single_doc"
             sourceDocIds={[currentReadingDocument.id]}
-            defaultHostA={ttsPreferences.hostA as PodcastHostVoice}
-            defaultHostB={ttsPreferences.hostB as PodcastHostVoice}
-            defaultSpeechRate={ttsPreferences.speechRate}
-            onClose={() => setPodcastStudioOpen(false)}
-            onJumpToEvidence={(ref) => {
-              setPodcastStudioOpen(false);
-              if (ref.paragraph_id) {
-                jumpToOutlineParagraph(ref.paragraph_id);
-              }
-            }}
+            onClose={() => setPodcastQuickOpen(false)}
+            onNavigate={onNavigate}
             onEpisodeReady={(episode: PodcastEpisodeItem) => {
               if (!episode.stitched_audio_url) return;
-              const items: TranscriptItem[] = episode.transcript.map((item, idx) => ({
-                id: item.id || `chunk-${idx + 1}`,
-                speaker: item.speaker,
-                text: item.text,
-                startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
-                endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
-                source_doc_id: item.source_doc_id || currentReadingDocument.id,
-                source_paragraph_id: item.source_paragraph_id ?? null,
-                source_paragraph_index: item.source_paragraph_index ?? 0,
-              }));
+              const items = episodeToTranscriptItems(episode, currentReadingDocument.id);
               setAudioData(episode.stitched_audio_url, items, {
-                documentPodcastId: episode.legacy_document_podcast_id || episode.episode_id,
+                documentPodcastId: episode.episode_id,
                 documentId: currentReadingDocument.id,
                 theme: episode.theme,
                 audioKind: 'document',
               });
-              setPodcastStudioOpen(false);
+              setPodcastQuickOpen(false);
               seekTo(0);
               togglePlay();
               onNavigate('player');
