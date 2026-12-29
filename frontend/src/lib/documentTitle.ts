@@ -82,3 +82,30 @@ export const formatReadableVectorDocTitle = formatReadableDocumentTitle;
 
 export const formatCompactDocumentId = (docId: string): string =>
   docId.length > 16 ? `${docId.slice(0, 8)}...${docId.slice(-4)}` : docId;
+
+const HTML_ENTITY_MAP: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&nbsp;': ' ',
+};
+
+export const extractPlainTextPreview = (
+  rawContent: string | null | undefined,
+  maxChars: number,
+): string => {
+  if (!rawContent) return '';
+  return rawContent
+    .replace(IMAGE_MARKDOWN_PATTERN, '')
+    .replace(LINK_PATTERN, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/<sup>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<sup\d*<\/sup>/gi, '')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/gi, (entity) => HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxChars);
+};

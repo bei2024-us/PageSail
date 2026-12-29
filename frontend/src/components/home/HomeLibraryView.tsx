@@ -20,7 +20,7 @@ import type { AestheticId } from '../../lib/aestheticPreferences';
 import { getOrCreateDeviceUUID } from '../../utils/device';
 import { getReadingProgressEntries, type ReadingProgressEntry } from '../../offline/readingProgress';
 import { getDocumentReadBlockReason } from '../../lib/documentReadiness';
-import { formatReadableDocumentTitle } from '../../lib/documentTitle';
+import { extractPlainTextPreview, formatReadableDocumentTitle } from '../../lib/documentTitle';
 import { fileItems, loadFiling, nameFolder, removeFolder, type Filing } from '../../lib/folders';
 import { filterDocumentsByActiveCategory, resolveDocumentCategory } from '../../lib/document-category';
 import { v4 as uuidv4 } from 'uuid';
@@ -406,11 +406,7 @@ export function HomeLibraryView({
                   progress && progress.totalParagraphs > 0
                     ? Math.max(4, Math.min(100, Math.round(((progress.paragraphIndex + 1) / progress.totalParagraphs) * 100)))
                     : 0;
-                const snippet = doc.raw_content
-                  .replace(/^#{1,6}\s+/gm, '')
-                  .replace(/\s+/g, ' ')
-                  .trim()
-                  .slice(0, 72);
+                const snippet = extractPlainTextPreview(doc.raw_content, 72);
                 return (
                   <button
                     key={doc.id}

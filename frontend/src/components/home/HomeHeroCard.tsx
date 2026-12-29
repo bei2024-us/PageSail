@@ -1,6 +1,6 @@
 import { ArrowRight, Compass, Plus } from 'lucide-react';
 import type { DocumentItem } from '../../types/document';
-import { formatReadableDocumentTitle } from '../../lib/documentTitle';
+import { extractPlainTextPreview, formatReadableDocumentTitle } from '../../lib/documentTitle';
 import { formatReadSeconds, type ReadingProgressEntry } from '../../offline/readingProgress';
 import { getArtworkPath, type AestheticId } from '../../lib/aestheticPreferences';
 import { LazyMathText } from '../LazyMathText';
@@ -87,11 +87,7 @@ export function HomeHeroCard({
   const rawLen = leadDoc.raw_content_length ?? leadDoc.raw_content.length;
   const estMinutes = Math.max(1, Math.ceil(rawLen / 400));
   const subtitleText =
-    leadDoc.raw_content
-      .replace(/^#{1,6}\s+/gm, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 88) ||
+    extractPlainTextPreview(leadDoc.raw_content, 88) ||
     folderName ||
     `书架共 ${totalDocs} 份资料`;
 

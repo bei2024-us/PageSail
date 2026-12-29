@@ -121,3 +121,80 @@ export function relayoutInsightRowPositions<
     return { ...node, position: { ...node.position, x: nextX } };
   });
 }
+
+export function computeWrappedOverviewLayout(
+  data: InsightTreeGenerateResponse,
+  options: { columnsPerRow?: number; horizontalGap?: number; verticalGap?: number; tierGap?: number } = {},
+): LayoutNodePosition[] {
+  const columnsPerRow = Math.max(1, Math.floor(options.columnsPerRow ?? 6));
+  const hGap = options.horizontalGap ?? 28;
+  const rowGap = options.verticalGap ?? 96;
+  const tierGap = options.tierGap ?? 124;
+
+  const incomingCount = new Map<string, number>();
+  const outgoing = new Map<string, string[]>();
+  for (const edge of data.edges) {
+    incomingCount.set(edge.target, (incomingCount.get(edge.target) || 0) + 1);
+    const next = outgoing.get(edge.source) || [];
+    next.push(edge.target);
+    outgoing.set(edge.source, next);
+  }
+
+  const rootId = data.nodes.find((n) => n.id === 'root')?.id || data.nodes[0]?.id || 'root';
+  const depthMap = new Map<string, number>([[rootId, 0]]);
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const nextDepth = (depthMap.get(current) || 0) + 1;
+    for (const nextId of outgoing.get(current) || []) {
+      if (!depthMap.has(nextId)) {
+        depthMap.set(nextId, nextDepth);
+        queue.push(nextId);
+      }
+    }
+  }
+
+  const depthBuckets = new Map<number, typeof data.nodes>();
+  for (const node of data.nodes) {
+    const depth = depthMap.get(node.id) ?? (incomingCount.get(node.id) ? 2 : 1);
+    const bucket = depthBuckets.get(depth) || [];
+    bucket.push(node);
+    depthBuckets.set(depth, bucket);
+  }
+
+  const positions: LayoutNodePosition[] = [];
+  let cursorY = TOP_Y;
+  const sortedDepths = [...depthBuckets.keys()].sort((a, b) => a - b);
+  for (let dIdx = 0; dIdx < sortedDepths.length; dIdx += 1) {
+    const depth = sortedDepths[dIdx];
+    const siblings = depthBuckets.get(depth) || [];
+    for (let start = 0; start < siblings.length; start += columnsPerRow) {
+      const rowNodes = siblings.slice(start, start + columnsPerRow);
+      const widths = rowNodes.map((node) =>
+        estimateInsightNodeWidth(node.label, (outgoing.get(node.id) || []).length > 0),
+      );
+      const totalWidth = widths.reduce((sum, w) => sum + w, 0) + Math.max(0, rowNodes.length - 1) * hGap;
+      let cursorX = CENTER_X - totalWidth / 2;
+      rowNodes.forEach((node, index) => {
+        const width = widths[index];
+        const childrenCount = (outgoing.get(node.id) || []).length;
+        positions.push({
+          id: node.id,
+          label: node.label,
+          docIds: node.doc_ids || [],
+          isRoot: node.id === rootId,
+          hasChildren: childrenCount > 0,
+          depth,
+          width,
+          x: Math.round(cursorX),
+          y: Math.round(cursorY),
+        });
+        cursorX += width + hGap;
+      });
+      const isLastRowInDepth = start + columnsPerRow >= siblings.length;
+      cursorY += isLastRowInDepth ? tierGap : rowGap;
+    }
+  }
+
+  return positions;
+}
