@@ -378,8 +378,10 @@ def synthesize_episode_segments(
         ).eq("id", episode_id).eq("device_uuid", device_uuid).execute()
 
         # Sync legacy link table rows if linked.
-        script_text, transcript = _build_measured_transcript(segments)
         legacy_doc_podcast_id = episode.get("legacy_document_podcast_id")
+        legacy_mind_sync_id = episode.get("legacy_mind_sync_archive_id")
+        if legacy_doc_podcast_id or legacy_mind_sync_id:
+            script_text, transcript = _build_measured_transcript(segments)
         if legacy_doc_podcast_id:
             client.table("document_podcasts").update(
                 {
@@ -394,7 +396,6 @@ def synthesize_episode_segments(
                 }
             ).eq("id", str(legacy_doc_podcast_id)).eq("device_uuid", device_uuid).execute()
 
-        legacy_mind_sync_id = episode.get("legacy_mind_sync_archive_id")
         if legacy_mind_sync_id:
             client.table("mind_sync_archives").update(
                 {

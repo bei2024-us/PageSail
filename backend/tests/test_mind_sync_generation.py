@@ -359,25 +359,13 @@ class MindSyncConcurrencyTest(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         mock_gen.assert_not_called()
 
-    def test_trigger_dedups_in_flight_pending_without_new_insert(self):
-        pending = {**_failed_archive(), "status": "pending", "error_code": None, "error_message": None}
-
-        def responder(query):
-            if query.table == "mind_sync_archives" and query.op == "select":
-                return [pending]
-            return []
-
-        flex = _FlexClient(responder)
-        with patch.object(mind_sync_api, "get_supabase_client", return_value=flex), patch.object(
-            mind_sync_api, "_generate_audio_and_update_archive"
-        ) as mock_gen:
+    def test_trigger_retired_before_archive_access(self):
+        with patch.object(mind_sync_api, "get_supabase_client") as db:
             response = self._client().post("/api/v1/mind-sync/trigger", json={})
-
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["archive_id"], _ARCHIVE_ID)
-        # 去重：已有在途 pending 时不再 insert，也不派发后台任务
-        self.assertFalse(any(c.op == "insert" for c in flex.calls))
-        mock_gen.assert_not_called()
+        self.assertEqual(response.status_code, 410)
+        self.assertEqual(response.json()["detail"]["code"], "legacy_podcast_retired")
+        self.assertIn("/api/v1/podcasts/episodes/generate", response.json()["detail"]["message"])
+        db.assert_not_called()
 
     def test_archives_replays_stale_pending_background_job(self):
         pending = {

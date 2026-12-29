@@ -1,9 +1,9 @@
-"""Pydantic schemas for Phase C-1 configurable podcast orchestration."""
+"""Pydantic schemas for Podcast & Mind Sync V2."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -16,14 +16,16 @@ PodcastMode = Literal["overview", "deep_dive", "debate", "qa", "review", "compar
 PodcastLength = Literal["short", "medium", "long"]
 PodcastDensity = Literal["relaxed", "balanced", "dense"]
 PodcastSpeechRate = Literal["slow", "normal", "fast"]
+PodcastHostMode = Literal["solo", "dual"]
 PodcastHostVoice = Literal["Cherry", "Serena", "Elias", "Ethan", "Neil", "Eldric Sage"]
 PodcastSpeaker = Literal["主持人A", "主持人B"]
-PodcastScriptEngine = Literal["llm_byok", "deterministic", "user_edited"]
-PodcastEpisodeStatus = Literal["draft", "synthesizing", "ready", "partial_failed", "failed"]
+PodcastScriptEngine = Literal["llm_byok", "llm_platform", "llm_byok_reviewed", "llm_platform_reviewed", "user_edited"]
+PodcastEpisodeStatus = Literal["draft", "planning", "synthesizing", "ready", "partial_failed", "failed"]
 PodcastSegmentStatus = Literal["pending", "synthesizing", "ready", "failed"]
 
 PODCAST_CAPABILITIES = [
-    "outline_edit",
+    "multi_ai_review",
+    "solo_or_dual_host",
     "segment_cache",
     "segment_retry",
     "measured_v1",
@@ -46,17 +48,48 @@ class PodcastSegmentDraftInput(BaseModel):
     evidence_refs: list[EvidenceRef] = Field(default_factory=list)
 
 
-class PodcastPlanRequest(BaseModel):
-    scope: PodcastScope = "single_doc"
-    source_doc_ids: list[UUID] = Field(default_factory=list, max_length=5)
+class PodcastOptions(BaseModel):
+    host_mode: PodcastHostMode = "solo"
     mode: PodcastMode = "overview"
-    focus_topic: str = Field(default="", max_length=120)
     target_length: PodcastLength = "medium"
     density: PodcastDensity = "balanced"
     host_a: PodcastHostVoice = "Cherry"
     host_b: PodcastHostVoice = "Ethan"
     speech_rate: PodcastSpeechRate = "normal"
-    use_llm: bool = True
+    preset_id: str = Field(default="", max_length=64)
+    preset_name: str = Field(default="", max_length=80)
+
+
+class PodcastSourceOptions(PodcastOptions):
+    scope: PodcastScope = "single_doc"
+    source_doc_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    focus_topic: str = Field(default="", max_length=120)
+
+
+class PodcastPlanRequest(PodcastSourceOptions):
+    use_llm: bool = True  # Compatibility only: planning always requires LLM access.
+
+
+class PodcastGenerateRequest(PodcastSourceOptions):
+    force_regenerate: bool = False
+    sync: bool = False
+
+
+class PodcastAutoTriggerRequest(PodcastOptions):
+    enabled: bool = True
+    period_days: int = Field(default=7, ge=1, le=90)
+    min_new_docs: int = Field(default=3, ge=1, le=50)
+
+
+class PodcastEpisodeProgressRequest(BaseModel):
+    progress_sec: int = Field(ge=0)
+    duration_sec: int = Field(ge=0)
+
+
+class PodcastEpisodeProgressResponse(PodcastEpisodeProgressRequest):
+    episode_id: UUID
+    device_uuid: str
+    updated_at: datetime
 
 
 class PodcastScriptUpdateRequest(BaseModel):
@@ -118,7 +151,11 @@ class PodcastEpisodeItem(BaseModel):
     host_a: str = "Cherry"
     host_b: str = "Ethan"
     speech_rate: PodcastSpeechRate = "normal"
-    script_engine: PodcastScriptEngine = "deterministic"
+    host_mode: PodcastHostMode = "solo"
+    preset_id: str = ""
+    preset_name: str = ""
+    review_meta: dict[str, Any] = Field(default_factory=dict)
+    script_engine: PodcastScriptEngine = "user_edited"
     fallback_reason: str | None = None
     theme: str = ""
     outline: list[PodcastOutlineSection] = Field(default_factory=list)
@@ -137,6 +174,15 @@ class PodcastEpisodeItem(BaseModel):
     capabilities: list[str] = Field(default_factory=lambda: list(PODCAST_CAPABILITIES))
     created_at: datetime
     updated_at: datetime
+
+
+class PodcastAutoTriggerResponse(BaseModel):
+    status: Literal["triggered", "skipped"]
+    reason: str
+    episode: PodcastEpisodeItem | None = None
+    new_doc_count: int = 0
+    period_days: int = 7
+    min_new_docs: int = 3
 
 
 class PodcastEpisodeDeleteResponse(BaseModel):

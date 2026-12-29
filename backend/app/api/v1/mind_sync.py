@@ -158,6 +158,18 @@ def _create_mind_sync_archive(*args, **kwargs):
 
 
 @router.post("/trigger", response_model=MindSyncTriggerResponse, status_code=201, dependencies=[Depends(enforce_paid_rate_limit)])
+async def retired_trigger_mind_sync(
+    payload: MindSyncTriggerRequest,
+    background_tasks: BackgroundTasks,
+    device_uuid: str = Depends(get_device_uuid),
+) -> MindSyncTriggerResponse:
+    raise HTTPException(status_code=410, detail={
+        "code": "legacy_podcast_retired",
+        "message": "旧版思想织锦生成接口已下线，请使用 /api/v1/podcasts/episodes/generate",
+    })
+
+
+# Compatibility for direct Python callers only; this function is not an HTTP route.
 @_offload_sync_route
 def trigger_mind_sync(
     payload: MindSyncTriggerRequest,
@@ -215,6 +227,18 @@ def _trigger_mind_sync_sync(
     response_model=MindSyncAutoTriggerResponse,
     dependencies=[Depends(enforce_paid_rate_limit)],
 )
+async def retired_auto_trigger_mind_sync_if_needed(
+    payload: MindSyncAutoTriggerRequest,
+    background_tasks: BackgroundTasks,
+    device_uuid: str = Depends(get_device_uuid),
+) -> MindSyncAutoTriggerResponse:
+    raise HTTPException(status_code=410, detail={
+        "code": "legacy_podcast_retired",
+        "message": "旧版思想织锦生成接口已下线，请使用 /api/v1/podcasts/episodes/generate",
+    })
+
+
+# Compatibility for direct Python callers only; this function is not an HTTP route.
 @_offload_sync_route
 def auto_trigger_mind_sync_if_needed(
     payload: MindSyncAutoTriggerRequest,

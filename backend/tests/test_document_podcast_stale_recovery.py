@@ -1,5 +1,4 @@
 import unittest
-from datetime import datetime, timezone
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -12,7 +11,6 @@ from app.core.deps import get_device_uuid
 _DEVICE = "11111111-1111-1111-1111-111111111111"
 _DOC_ID = "22222222-2222-2222-2222-222222222222"
 _OLD_PODCAST_ID = "33333333-3333-3333-3333-333333333333"
-_NEW_PODCAST_ID = "44444444-4444-4444-4444-444444444444"
 
 
 class _Result:
@@ -38,11 +36,6 @@ class _Query:
 
     def update(self, payload):
         self._op = "update"
-        self._payload = payload
-        return self
-
-    def insert(self, payload):
-        self._op = "insert"
         self._payload = payload
         return self
 
@@ -80,22 +73,6 @@ class _Query:
         return True
 
     def execute(self):
-        if self._op == "insert":
-            payload = dict(self._payload or {})
-            row = {
-                "id": _NEW_PODCAST_ID,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "status": "pending",
-                "audio_url": "",
-                "error_code": None,
-                "error_message": None,
-                "progress_sec": 0,
-                "duration_sec": 0,
-                **payload,
-            }
-            self._rows.append(row)
-            return _Result([dict(row)])
-
         matches = [row for row in self._rows if self._matches(row)]
         if self._op == "update":
             for row in matches:
@@ -178,38 +155,17 @@ class DocumentPodcastStaleRecoveryTest(unittest.TestCase):
         self.assertEqual(payload["error_code"], "DOC_PODCAST_STALE")
         self.assertEqual(fake_client.tables["document_podcasts"][0]["status"], "failed")
 
-    def test_generate_after_stale_podcast_creates_new_task_instead_of_409(self):
-        fake_client = _FakeSupabaseClient([_podcast_row(status="pending")])
-        transcript = [
-            {
-                "id": "seg-1",
-                "speaker": "A",
-                "text": "摘要",
-                "source_doc_id": _DOC_ID,
-                "source_paragraph_id": None,
-                "source_paragraph_index": 0,
-            }
-        ]
-        with (
-            patch.object(documents_api, "get_supabase_client", return_value=fake_client),
-            patch.object(
-                documents_api,
-                "_build_single_doc_theme_script_and_transcript",
-                return_value=("端侧 QA 测试文档", "Host A: 摘要", transcript),
-            ),
-            patch.object(documents_api, "_generate_audio_and_update_document_podcast") as mock_generate,
-        ):
-            response = self.client.post(f"/api/v1/documents/{_DOC_ID}/podcast/generate", json={})
+    def test_generation_retired_before_db_or_tts(self):
+        with patch.object(documents_api, "get_supabase_client") as db:
+            for params in ({}, {"force_regenerate": True}):
+                with self.subTest(params=params):
+                    response = self.client.post(f"/api/v1/documents/{_DOC_ID}/podcast/generate", json=params)
+                    self.assertEqual(response.status_code, 410)
+                    self.assertEqual(response.json()["detail"]["code"], "legacy_podcast_retired")
+                    self.assertIn("/api/v1/podcasts/episodes/generate", response.json()["detail"]["message"])
+        db.assert_not_called()
 
-        self.assertEqual(response.status_code, 201)
-        payload = response.json()
-        self.assertEqual(payload["podcast_id"], _NEW_PODCAST_ID)
-        self.assertEqual(payload["status"], "pending")
-        self.assertEqual(fake_client.tables["document_podcasts"][0]["status"], "failed")
-        self.assertEqual(len(fake_client.tables["document_podcasts"]), 2)
-        mock_generate.assert_called_once()
-
-    def test_generate_after_stale_podcast_replays_existing_background_job(self):
+    def test_latest_after_stale_podcast_replays_existing_background_job(self):
         fake_client = _FakeSupabaseClient(
             [_podcast_row(status="pending")],
             [_background_job_row(status="pending")],
@@ -218,9 +174,9 @@ class DocumentPodcastStaleRecoveryTest(unittest.TestCase):
             patch.object(documents_api, "get_supabase_client", return_value=fake_client),
             patch.object(documents_api, "_generate_audio_and_update_document_podcast") as mock_generate,
         ):
-            response = self.client.post(f"/api/v1/documents/{_DOC_ID}/podcast/generate", json={})
+            response = self.client.get(f"/api/v1/documents/{_DOC_ID}/podcast/latest")
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["podcast_id"], _OLD_PODCAST_ID)
         self.assertEqual(payload["status"], "pending")
@@ -229,41 +185,6 @@ class DocumentPodcastStaleRecoveryTest(unittest.TestCase):
         self.assertEqual(fake_client.tables["background_jobs"][0]["status"], "processing")
         self.assertEqual(fake_client.tables["background_jobs"][0]["metadata"]["replay_count"], 1)
         mock_generate.assert_called_once()
-
-    def test_fresh_pending_podcast_retry_returns_same_task_without_duplicate_generation(self):
-        fresh = _podcast_row(status="pending", created_at=datetime.now(timezone.utc).isoformat())
-        fake_client = _FakeSupabaseClient([fresh])
-        with (
-            patch.object(documents_api, "get_supabase_client", return_value=fake_client),
-            patch.object(documents_api, "_generate_audio_and_update_document_podcast") as mock_generate,
-        ):
-            response = self.client.post(f"/api/v1/documents/{_DOC_ID}/podcast/generate", json={})
-
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["podcast_id"], fresh["id"])
-        self.assertEqual(fake_client.tables["document_podcasts"][0]["status"], "pending")
-        self.assertEqual(len(fake_client.tables["document_podcasts"]), 1)
-        mock_generate.assert_not_called()
-
-    def test_force_regenerate_lost_response_returns_same_ready_podcast(self):
-        key = "55555555-5555-5555-5555-555555555555"
-        ready = _podcast_row(status="ready", created_at=datetime.now(timezone.utc).isoformat())
-        ready["idempotency_key"] = key
-        ready["audio_url"] = "https://example.test/podcast.mp3"
-        fake_client = _FakeSupabaseClient([ready])
-        with (
-            patch.object(documents_api, "get_supabase_client", return_value=fake_client),
-            patch.object(documents_api, "_generate_audio_and_update_document_podcast") as mock_generate,
-        ):
-            response = self.client.post(
-                f"/api/v1/documents/{_DOC_ID}/podcast/generate",
-                json={"force_regenerate": True},
-                headers={"X-Idempotency-Key": key},
-            )
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["podcast_id"], ready["id"])
-        self.assertEqual(len(fake_client.tables["document_podcasts"]), 1)
-        mock_generate.assert_not_called()
 
 
 if __name__ == "__main__":
