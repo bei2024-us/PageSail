@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Languages, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { TARGET_LANG_LABELS, TARGET_LANG_OPTIONS, type TargetLang } from '../api/translations';
-import type { TranslationViewMode } from '../lib/progressiveTranslation';
+import { pickDefaultTargetLang, type TranslationViewMode } from '../lib/progressiveTranslation';
 
 export type ReaderTranslationStatus =
   | 'idle'
@@ -10,7 +10,8 @@ export type ReaderTranslationStatus =
   | 'translating'
   | 'paused'
   | 'completed'
-  | 'error';
+  | 'error'
+  | 'confirm_same_lang';
 
 type ReaderTranslationBarProps = {
   viewMode: TranslationViewMode;
@@ -20,8 +21,11 @@ type ReaderTranslationBarProps = {
   totalTranslatable: number;
   error: string | null;
   isDarkMode: boolean;
+  detectedSourceLang?: TargetLang | null;
+  suggestedTargetLang?: TargetLang;
   onViewModeChange: (mode: TranslationViewMode) => void;
   onTargetLangChange: (lang: TargetLang) => void;
+  onConfirmSameLanguage?: () => void;
   onTogglePause: () => void;
   onRetry: () => void;
   onClearTranslations: () => void;
@@ -41,8 +45,11 @@ export function ReaderTranslationBar({
   totalTranslatable,
   error,
   isDarkMode,
+  detectedSourceLang,
+  suggestedTargetLang,
   onViewModeChange,
   onTargetLangChange,
+  onConfirmSameLanguage,
   onTogglePause,
   onRetry,
   onClearTranslations,
@@ -50,20 +57,30 @@ export function ReaderTranslationBar({
   const isActive = viewMode !== 'original';
 
   const hasError = isActive && status === 'error';
-  const [showDetails, setShowDetails] = useState(hasError);
+  const needsSameLangConfirm = isActive && status === 'confirm_same_lang';
+  const shouldAutoOpen = hasError || needsSameLangConfirm;
+  const [showDetails, setShowDetails] = useState(shouldAutoOpen);
   const panelId = useId();
   const anchorName = `--tx-anchor-${panelId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const barRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const progress = `${translatedCount}/${totalTranslatable}`;
+  const resolvedSuggestedLang = suggestedTargetLang || pickDefaultTargetLang(detectedSourceLang ?? targetLang);
   const statusLabel = {
     idle: '已译', loading_cache: '读取缓存…', translating: '翻译中',
-    paused: '已暂停', completed: '已译', error: '翻译出错',
+    paused: '已暂停', completed: '已译', error: '翻译出错', confirm_same_lang: '同语种待确认',
   }[status];
+  const triggerSummary = error || hasError
+    ? '翻译提示'
+    : needsSameLangConfirm
+      ? '同语种提示'
+      : status === 'completed' && totalTranslatable === 0
+        ? `${TARGET_LANG_LABELS[targetLang]} · 无需翻译`
+        : `${TARGET_LANG_LABELS[targetLang]} · ${progress}`;
 
   useEffect(() => {
-    if (!isActive || hasError) setShowDetails(hasError);
-  }, [isActive, hasError]);
+    if (!isActive || shouldAutoOpen) setShowDetails(shouldAutoOpen);
+  }, [isActive, shouldAutoOpen]);
 
   useEffect(() => {
     if (!showDetails) return;
@@ -140,7 +157,7 @@ export function ReaderTranslationBar({
           className="ps-btn-ghost flex h-10 min-w-0 items-center gap-1 px-2"
         >
           <span className="truncate tabular-nums">
-            {error || hasError ? '翻译提示' : TARGET_LANG_LABELS[targetLang]} · {progress}
+            {triggerSummary}
           </span>
           <ChevronDown className={cn('h-4 w-4 shrink-0', showDetails && 'rotate-180')} />
         </button>
@@ -175,6 +192,38 @@ export function ReaderTranslationBar({
             </select>
             <span className="tabular-nums opacity-75">{statusLabel} {progress}</span>
           </div>
+          {needsSameLangConfirm && (
+            <div
+              role="status"
+              className="space-y-2 rounded-lg border px-2.5 py-2 text-xs leading-relaxed"
+              style={{
+                borderColor: 'color-mix(in srgb, var(--ps-warn) 40%, transparent)',
+                backgroundColor: 'var(--ps-warn-soft)',
+                color: 'var(--ps-warm-ink)',
+              }}
+            >
+              <p>
+                检测到本文主体已是{TARGET_LANG_LABELS[detectedSourceLang || targetLang]}
+                ，与目标语言相同，已暂停自动翻译以避免重复消耗额度。
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onTargetLangChange(resolvedSuggestedLang)}
+                  className="ps-btn-primary min-h-8 px-2.5 py-1 text-[11px] font-medium"
+                >
+                  改译为 {TARGET_LANG_LABELS[resolvedSuggestedLang]}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onConfirmSameLanguage?.()}
+                  className="ps-btn-secondary min-h-8 px-2.5 py-1 text-[11px] font-medium"
+                >
+                  仍要翻译（仅译其他语种段落）
+                </button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 text-[11px] empty:hidden">
             {translatedCount < totalTranslatable && (status === 'translating' || status === 'paused') && (
               <button

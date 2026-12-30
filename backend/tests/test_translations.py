@@ -354,3 +354,41 @@ def test_validation(env, path, body):
     assert env.http.post(path, json=body).status_code == 422
     env.get_db.assert_not_called()
     env.llm.assert_not_called()
+
+
+@pytest.mark.parametrize("target_lang,text", [
+    ("zh-CN", "这是一个关于知识图谱与检索增强生成的中文段落。"),
+    ("zh-CN", "通过参数高效微调技术 LoRA 与 Qwen 可以明显降低显存开销，公式为 $W = W_0 + BA$。"),
+    ("en", "This paragraph discusses parameter-efficient fine-tuning with $W_0$ and `torch.nn`."),
+    ("ja", "これは自然言語処理の論文を要約するテスト文章です。"),
+])
+def test_batch_skips_same_language_blocks(env, target_lang, text):
+    result = env.http.post(BATCH, headers=HEADERS, json=dict(
+        target_lang=target_lang,
+        anchors=[dict(anchor_id="same", text=text)],
+    )).json()
+    assert result["skipped_count"] == 1
+    assert result["translated_count"] == 0
+    assert result["items"][0]["skipped"] is True
+    assert result["items"][0]["translated_text"] == text
+    assert not env.tables[TABLE]
+    env.resolve.assert_not_called()
+    env.llm.assert_not_called()
+
+
+@pytest.mark.parametrize("target_lang,text", [
+    ("zh-CN", "这里引用了一句英文原文：Attention is all you need for sequence modeling tasks."),
+    ("en", "This English note quotes 中文结论 inside the paragraph."),
+    ("ja", "自然言語処理研究"),
+    ("en", "Les modèles génératifs sont très efficaces pour résumé."),
+])
+def test_batch_translates_mixed_or_non_matching_language_blocks(env, target_lang, text):
+    env.llm.return_value = json.dumps({"translations": {"mixed": "translated"}})
+    result = env.http.post(BATCH, headers=HEADERS, json=dict(
+        target_lang=target_lang,
+        anchors=[dict(anchor_id="mixed", text=text)],
+    )).json()
+    assert result["skipped_count"] == 0
+    assert result["translated_count"] == 1
+    assert result["items"][0]["skipped"] is False
+    env.llm.assert_called_once()

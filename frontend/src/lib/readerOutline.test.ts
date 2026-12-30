@@ -47,3 +47,40 @@ test('buildReaderOutline 对无标题文档返回空数组', () => {
     [],
   );
 });
+
+test('buildReaderOutline 在译文和双语模式下同步已译标题并保留数学公式', () => {
+  const source = [
+    { id: 'h1', kind: 'heading', plainText: '1 Introduction', level: 2 },
+    { id: 'h2', kind: 'heading', plainText: '2 Method with $W_0$', level: 2 },
+    { id: 'h3', kind: 'heading', plainText: '3 Long Heading Untranslated', level: 2 },
+  ];
+  const translated = new Map<string, string>([
+    ['h1', '## **1 引言**'],
+    ['h2', '### 2 基于 $W_0$ 的[方法](https://example.com)'],
+  ]);
+
+  assert.deepEqual(
+    buildReaderOutline(source, { viewMode: 'original', translatedTextByParagraphId: translated }).map((i) => i.title),
+    ['1 Introduction', '2 Method with $W_0$', '3 Long Heading Untranslated'],
+  );
+  assert.deepEqual(
+    buildReaderOutline(source, { viewMode: 'translated', translatedTextByParagraphId: translated }).map((i) => i.title),
+    ['1 引言', '2 基于 $W_0$ 的方法', '3 Long Heading Untranslated'],
+  );
+  assert.deepEqual(
+    buildReaderOutline(source, { viewMode: 'bilingual', translatedTextByParagraphId: translated }).map((i) => i.title),
+    ['1 引言', '2 基于 $W_0$ 的方法', '3 Long Heading Untranslated'],
+  );
+});
+
+test('buildReaderOutline 对超长已译标题仍按码点截断到 48 字', () => {
+  const outline = buildReaderOutline(
+    [{ id: 'h1', kind: 'heading', plainText: 'Original', level: 1 }],
+    {
+      viewMode: 'translated',
+      translatedTextByParagraphId: new Map([['h1', `## ${'译'.repeat(55)}`]]),
+    },
+  );
+  assert.equal(Array.from(outline[0].title).length, 49);
+  assert.ok(outline[0].title.endsWith('…'));
+});

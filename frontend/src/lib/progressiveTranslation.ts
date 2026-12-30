@@ -1,4 +1,4 @@
-import type { TranslationAnchorInput, TranslationItem } from '../api/translations';
+import type { TargetLang, TranslationAnchorInput, TranslationItem } from '../api/translations';
 
 export type TranslationViewMode = 'original' | 'translated' | 'bilingual';
 
@@ -13,6 +13,57 @@ export const MAX_TRANSLATION_SEGMENT_CHARS = 8000;
 
 const MARKDOWN_IMAGE_RE = /^!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)$/;
 const LETTER_OR_CJK_RE = /[\p{L}]/u;
+const NON_PROSE_CODE_FENCE_RE = /```[\s\S]*?```/g;
+const NON_PROSE_DISPLAY_MATH_RE = /\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]/g;
+const NON_PROSE_INLINE_MATH_RE = /\\\([\s\S]*?\\\)|\$(?!\$)[^$\n]+?\$(?!\$)/g;
+const NON_PROSE_INLINE_CODE_RE = /`[^`\n]+`/g;
+const NON_PROSE_IMAGE_RE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
+const NON_PROSE_LINK_RE = /\[([^\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
+const NON_PROSE_URL_RE = /https?:\/\/\S+/gi;
+const LONG_LATIN_SENTENCE_RE = /(?:[A-Za-z]{2,}[\s,;:'"()-]+){4,}[A-Za-z]{2,}/;
+
+export function stripNonProseForLangDetect(text: string): string {
+  return text
+    .replace(NON_PROSE_CODE_FENCE_RE, ' ')
+    .replace(NON_PROSE_DISPLAY_MATH_RE, ' ')
+    .replace(NON_PROSE_INLINE_MATH_RE, ' ')
+    .replace(NON_PROSE_INLINE_CODE_RE, ' ')
+    .replace(NON_PROSE_IMAGE_RE, ' ')
+    .replace(NON_PROSE_LINK_RE, '$1')
+    .replace(NON_PROSE_URL_RE, ' ');
+}
+
+function countProseScripts(prose: string): {
+  han: number;
+  kana: number;
+  latin: number;
+  otherAlpha: number;
+  hasLongLatinSentence: boolean;
+} {
+  let han = 0;
+  let kana = 0;
+  let latin = 0;
+  let otherAlpha = 0;
+  for (const ch of prose) {
+    const code = ch.codePointAt(0) ?? 0;
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3400 && code <= 0x4dbf)) {
+      han += 1;
+    } else if (code >= 0x3040 && code <= 0x30ff) {
+      kana += 1;
+    } else if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)) {
+      latin += 1;
+    } else if (LETTER_OR_CJK_RE.test(ch)) {
+      otherAlpha += 1;
+    }
+  }
+  return {
+    han,
+    kana,
+    latin,
+    otherAlpha,
+    hasLongLatinSentence: LONG_LATIN_SENTENCE_RE.test(prose),
+  };
+}
 
 export function isSkippableTranslationBlock(text: string): boolean {
   const block = text.trim();
@@ -34,6 +85,61 @@ export function isSkippableTranslationBlock(text: string): boolean {
   }
   if (MARKDOWN_IMAGE_RE.test(block)) return true;
   return !LETTER_OR_CJK_RE.test(block);
+}
+
+export function isBlockAlreadyInTargetLang(text: string, targetLang: TargetLang): boolean {
+  const prose = stripNonProseForLangDetect(text);
+  const { han, kana, latin, otherAlpha, hasLongLatinSentence } = countProseScripts(prose);
+  if (otherAlpha > 0) return false;
+  if (targetLang === 'zh-CN') {
+    return han >= 2 && kana === 0 && (latin === 0 || (han * 3 >= latin * 4 && !hasLongLatinSentence));
+  }
+  if (targetLang === 'en') {
+    return latin >= 2 && han === 0 && kana === 0;
+  }
+  if (targetLang === 'ja') {
+    return kana >= 2 && (latin === 0 || ((kana + han) * 3 >= latin * 4 && !hasLongLatinSentence));
+  }
+  return false;
+}
+
+export function isSkippableForTargetLang(text: string, targetLang?: TargetLang): boolean {
+  return isSkippableTranslationBlock(text) || Boolean(targetLang && isBlockAlreadyInTargetLang(text, targetLang));
+}
+
+export function detectDominantDocumentLang(
+  blocks: ReadonlyArray<Pick<TranslatableBlock, 'markdown' | 'plainText'>>,
+): TargetLang | null {
+  let sampled = '';
+  for (const block of blocks) {
+    const raw = block.markdown || block.plainText || '';
+    if (isSkippableTranslationBlock(raw)) continue;
+    const stripped = stripNonProseForLangDetect(raw).trim();
+    if (!stripped) continue;
+    sampled = sampled ? `${sampled}\n${stripped}` : stripped;
+    if (sampled.length >= 6000) {
+      sampled = sampled.slice(0, 6000);
+      break;
+    }
+  }
+  if (!sampled) return null;
+  const { han, kana, latin, otherAlpha } = countProseScripts(sampled);
+  const total = han + kana + latin + otherAlpha;
+  if (total < 16) return null;
+  if (kana >= 8 && (kana + han) / total >= 0.35) return 'ja';
+  const cjkWeight = (han + kana) * 3;
+  const latinWeight = latin;
+  if (han >= 12 && kana < 8 && cjkWeight / (cjkWeight + latinWeight + otherAlpha) >= 0.55) {
+    return 'zh-CN';
+  }
+  if (latin >= 30 && otherAlpha / total < 0.05 && latinWeight / (cjkWeight + latinWeight) >= 0.75) {
+    return 'en';
+  }
+  return null;
+}
+
+export function pickDefaultTargetLang(sourceLang: TargetLang | null): TargetLang {
+  return sourceLang === 'zh-CN' ? 'en' : 'zh-CN';
 }
 
 function chooseSplitPoint(text: string, start: number, maxChars: number): number {
@@ -63,10 +169,11 @@ function chooseSplitPoint(text: string, start: number, maxChars: number): number
 export function splitTranslationBlockSegments(
   block: TranslatableBlock,
   maxChars = MAX_TRANSLATION_SEGMENT_CHARS,
+  targetLang?: TargetLang,
 ): TranslationAnchorInput[] {
   if (!block?.id) return [];
   const text = (block.markdown || '').trim();
-  if (isSkippableTranslationBlock(text)) return [];
+  if (isSkippableForTargetLang(text, targetLang)) return [];
   const safeMax = Math.max(100, Math.floor(maxChars));
   if (text.length <= safeMax) {
     return [{ anchor_id: block.id, text }];
@@ -98,8 +205,9 @@ export function splitTranslationBlockSegments(
 export function resolveBlockTranslationText(
   block: TranslatableBlock,
   translatedMap: Readonly<Record<string, TranslationItem | undefined>>,
+  targetLang?: TargetLang,
 ): string | null {
-  const segments = splitTranslationBlockSegments(block);
+  const segments = splitTranslationBlockSegments(block, MAX_TRANSLATION_SEGMENT_CHARS, targetLang);
   if (segments.length === 0) return null;
   if (segments.length === 1) {
     const item = translatedMap[segments[0].anchor_id];
@@ -128,8 +236,9 @@ export function buildTranslationBatches(params: {
   activeIndex: number;
   cachedAnchorIds: ReadonlySet<string>;
   batchSize?: number;
+  targetLang?: TargetLang;
 }): TranslationAnchorInput[][] {
-  const { blocks, activeIndex, cachedAnchorIds } = params;
+  const { blocks, activeIndex, cachedAnchorIds, targetLang } = params;
   const batchSize = Math.max(1, Math.min(8, Math.round(params.batchSize ?? 4)));
   if (blocks.length === 0) return [];
 
@@ -147,7 +256,7 @@ export function buildTranslationBatches(params: {
   for (const idx of orderedIndices) {
     const block = blocks[idx];
     if (!block?.id) continue;
-    const segments = splitTranslationBlockSegments(block);
+    const segments = splitTranslationBlockSegments(block, MAX_TRANSLATION_SEGMENT_CHARS, targetLang);
     for (const segment of segments) {
       if (seen.has(segment.anchor_id) || cachedAnchorIds.has(segment.anchor_id)) continue;
       seen.add(segment.anchor_id);
@@ -165,6 +274,7 @@ export function buildTranslationBatches(params: {
 export function computeTranslationProgress(
   blocks: TranslatableBlock[],
   translatedMap: Readonly<Record<string, TranslationItem | undefined>>,
+  targetLang?: TargetLang,
 ): {
   totalTranslatable: number;
   translatedCount: number;
@@ -174,12 +284,12 @@ export function computeTranslationProgress(
   let translatedCount = 0;
   let skippedCount = 0;
   for (const block of blocks) {
-    if (isSkippableTranslationBlock(block.markdown || '')) {
+    if (isSkippableForTargetLang(block.markdown || '', targetLang)) {
       skippedCount += 1;
       continue;
     }
     totalTranslatable += 1;
-    if (resolveBlockTranslationText(block, translatedMap)) {
+    if (resolveBlockTranslationText(block, translatedMap, targetLang)) {
       translatedCount += 1;
     }
   }

@@ -20,7 +20,7 @@ from app.schemas.translation import (
 from app.services.byok_llm_client import ByokUpstreamError
 from app.services.translation_service import (
     escape_postgrest_ilike, extract_literal_excerpt, is_non_translatable_block,
-    translate_ephemeral_text, translate_segments_with_llm,
+    should_skip_translation_block, translate_ephemeral_text, translate_segments_with_llm,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["Translations"])
@@ -83,7 +83,7 @@ def translate_batch(doc_id: UUID, payload: TranslationBatchRequest, request: Req
     lang = payload.target_lang
     items = {}
     for key, anchor in anchors.items():
-        if is_non_translatable_block(anchor.text):
+        if should_skip_translation_block(anchor.text, lang):
             items[key] = TranslationItem(anchor_id=key, target_lang=lang, model_version=version,
                                          translated_text=anchor.text, skipped=True)
     skipped = len(items)
