@@ -13,6 +13,8 @@ import type { OpenMode } from '../lib/readerRagLocalFirst';
 import {
   buildTranslationBatches,
   computeTranslationProgress,
+  detectDominantDocumentLang,
+  pickDefaultTargetLang,
   splitTranslationBlockSegments,
   type TranslationViewMode,
 } from '../lib/progressiveTranslation';
@@ -49,12 +51,26 @@ export function useReaderTranslations({
   const [translationStatus, setTranslationStatus] = useState<ReaderTranslationStatus>('idle');
   const [translationError, setTranslationError] = useState<string | null>(null);
   const [translationRetryNonce, setTranslationRetryNonce] = useState(0);
+  const [confirmedSameLangKey, setConfirmedSameLangKey] = useState<string | null>(null);
+  const userPickedLangForDocRef = useRef<string | null>(null);
   const translationAbortRef = useRef<AbortController | null>(null);
   const translationRunSeqRef = useRef(0);
 
+  const detectedSourceLang = useMemo(
+    () => detectDominantDocumentLang(readingBlocks),
+    [readingBlocks],
+  );
+  const suggestedTargetLang = pickDefaultTargetLang(detectedSourceLang);
+  const sameLangKey = currentReadingDocumentId ? `${currentReadingDocumentId}:${translationTargetLang}` : null;
+  const isSameLanguageBlocked = Boolean(
+    detectedSourceLang &&
+      detectedSourceLang === translationTargetLang &&
+      confirmedSameLangKey !== sameLangKey,
+  );
+
   const translationProgress = useMemo(
-    () => computeTranslationProgress(readingBlocks, translationsByAnchor),
-    [readingBlocks, translationsByAnchor],
+    () => computeTranslationProgress(readingBlocks, translationsByAnchor, translationTargetLang),
+    [readingBlocks, translationsByAnchor, translationTargetLang],
   );
 
   const cancelActiveTranslation = useCallback(() => {
@@ -64,8 +80,17 @@ export function useReaderTranslations({
   }, []);
 
   useEffect(() => {
+    userPickedLangForDocRef.current = null;
+    setConfirmedSameLangKey(null);
     setTranslationViewMode('original');
   }, [currentReadingDocumentId]);
+
+  useEffect(() => {
+    if (!currentReadingDocumentId) return;
+    if (userPickedLangForDocRef.current === currentReadingDocumentId) return;
+    if (translationViewMode !== 'original') return;
+    setTranslationTargetLang(suggestedTargetLang);
+  }, [currentReadingDocumentId, suggestedTargetLang, translationViewMode]);
 
   useEffect(() => {
     cancelActiveTranslation();
@@ -92,6 +117,11 @@ export function useReaderTranslations({
       cancelActiveTranslation();
       return;
     }
+    if (isSameLanguageBlocked) {
+      cancelActiveTranslation();
+      setTranslationStatus('confirm_same_lang');
+      return;
+    }
 
     const docId = currentReadingDocumentId;
     const lang = translationTargetLang;
@@ -104,7 +134,7 @@ export function useReaderTranslations({
     const originalByAnchor = new Map<string, string>();
     for (const block of readingBlocks) {
       originalByAnchor.set(block.id, block.markdown);
-      for (const seg of splitTranslationBlockSegments(block)) {
+      for (const seg of splitTranslationBlockSegments(block, undefined, lang)) {
         originalByAnchor.set(seg.anchor_id, seg.text);
       }
     }
@@ -157,6 +187,7 @@ export function useReaderTranslations({
         activeIndex: activeParagraphIndex,
         cachedAnchorIds: new Set(Object.keys(merged)),
         batchSize: 4,
+        targetLang: lang,
       });
 
       if (batches.length === 0) {
@@ -206,8 +237,28 @@ export function useReaderTranslations({
     parseStatus,
     readingBlocks,
     translationStatus === 'paused',
+    isSameLanguageBlocked,
     translationRetryNonce,
   ]);
+
+  const selectTranslationTargetLang = useCallback(
+    (nextLang: TargetLang) => {
+      userPickedLangForDocRef.current = currentReadingDocumentId;
+      setConfirmedSameLangKey(null);
+      setTranslationError(null);
+      setTranslationStatus('idle');
+      setTranslationTargetLang(nextLang);
+    },
+    [currentReadingDocumentId],
+  );
+
+  const confirmSameLanguageTranslation = useCallback(() => {
+    if (!currentReadingDocumentId) return;
+    setConfirmedSameLangKey(`${currentReadingDocumentId}:${translationTargetLang}`);
+    setTranslationError(null);
+    setTranslationStatus('idle');
+    setTranslationRetryNonce((n) => n + 1);
+  }, [currentReadingDocumentId, translationTargetLang]);
 
   const handleToggleTranslationPause = useCallback(() => {
     setTranslationStatus((prev) => (prev === 'paused' ? 'idle' : 'paused'));
@@ -266,6 +317,10 @@ export function useReaderTranslations({
     setTranslationViewMode,
     translationTargetLang,
     setTranslationTargetLang,
+    detectedSourceLang,
+    suggestedTargetLang,
+    selectTranslationTargetLang,
+    confirmSameLanguageTranslation,
     translationsByAnchor,
     translationStatus,
     setTranslationStatus,

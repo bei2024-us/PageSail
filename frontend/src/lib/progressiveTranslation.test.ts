@@ -3,7 +3,10 @@ import test from 'node:test';
 import {
   buildTranslationBatches,
   computeTranslationProgress,
+  detectDominantDocumentLang,
+  isBlockAlreadyInTargetLang,
   isSkippableTranslationBlock,
+  pickDefaultTargetLang,
   resolveBlockTranslationText,
   splitTranslationBlockSegments,
 } from './progressiveTranslation';
@@ -142,4 +145,79 @@ test('句号位于 8000 边界时仍严格限制分段长度并保留全文', ()
   assert.ok(segments.length >= 2);
   assert.ok(segments.every((segment) => segment.text.length <= 8000));
   assert.equal(segments.map((segment) => segment.text).join(''), raw);
+});
+
+test('detectDominantDocumentLang and pickDefaultTargetLang handle zh/en/ja/mixed', () => {
+  const zhDoc = [
+    { id: '1', markdown: '这是一篇关于参数高效微调与知识图谱检索增强的技术笔记，介绍如何降低显存占用。' },
+    { id: '2', markdown: '我们在 LoRA 与 Qwen 模型上进行了多组对比实验，并保留公式 $W = W_0 + BA$。' },
+  ];
+  const enDoc = [
+    { id: '1', markdown: 'Parameter-efficient fine-tuning reduces memory cost while preserving downstream accuracy.' },
+    { id: '2', markdown: 'We evaluate low-rank adaptation across multiple reasoning benchmarks and ablation studies.' },
+  ];
+  const jaDoc = [
+    { id: '1', markdown: 'これは大規模言語モデルの効率的な微調整手法を解説する日本語の技術記事です。' },
+    { id: '2', markdown: '実験結果から、少ない計算資源でも高い精度を維持できることが確認されました。' },
+  ];
+  const shortDoc = [{ id: '1', markdown: 'Hi 你好' }];
+  const balancedMixedDoc = [
+    { id: '1', markdown: '这是一段中文说明用于平衡测试语种比例。' },
+    { id: '2', markdown: 'This English explanation balances the Chinese sentence carefully for detection testing.' },
+  ];
+
+  assert.equal(detectDominantDocumentLang(zhDoc), 'zh-CN');
+  assert.equal(pickDefaultTargetLang('zh-CN'), 'en');
+  assert.equal(detectDominantDocumentLang(enDoc), 'en');
+  assert.equal(pickDefaultTargetLang('en'), 'zh-CN');
+  assert.equal(detectDominantDocumentLang(jaDoc), 'ja');
+  assert.equal(pickDefaultTargetLang('ja'), 'zh-CN');
+  assert.equal(detectDominantDocumentLang(shortDoc), null);
+  assert.equal(pickDefaultTargetLang(null), 'zh-CN');
+  assert.equal(detectDominantDocumentLang(balancedMixedDoc), null);
+});
+
+test('isBlockAlreadyInTargetLang skips pure target-language blocks but keeps mixed/foreign text', () => {
+  assert.equal(isBlockAlreadyInTargetLang('这是一个纯中文段落，介绍了 LoRA 与 Qwen 的配合。', 'zh-CN'), true);
+  assert.equal(isBlockAlreadyInTargetLang('This is an English paragraph with $W_0$ and `nn.Linear`.', 'en'), true);
+  assert.equal(isBlockAlreadyInTargetLang('これは日本語のテスト文章です。', 'ja'), true);
+
+  assert.equal(
+    isBlockAlreadyInTargetLang('这里引用了一句英文原文：Attention is all you need for sequence modeling tasks.', 'zh-CN'),
+    false,
+  );
+  assert.equal(isBlockAlreadyInTargetLang('This English note quotes 中文结论 inside.', 'en'), false);
+  assert.equal(isBlockAlreadyInTargetLang('自然言語処理研究', 'ja'), false);
+  assert.equal(isBlockAlreadyInTargetLang('Les modèles génératifs sont très efficaces pour résumé.', 'en'), false);
+});
+
+test('buildTranslationBatches and computeTranslationProgress respect targetLang skip rules', () => {
+  const blocks = [
+    { id: 'zh1', markdown: '这是一段已经是中文的技术说明。' },
+    { id: 'en1', markdown: 'This paragraph still needs translation into Chinese.' },
+    { id: 'math', markdown: '$$x = 1$$' },
+  ];
+  const batches = buildTranslationBatches({
+    blocks,
+    activeIndex: 0,
+    cachedAnchorIds: new Set(),
+    targetLang: 'zh-CN',
+  });
+  assert.deepEqual(
+    batches.map((b) => b.map((a) => a.anchor_id)),
+    [['en1']],
+  );
+  assert.deepEqual(computeTranslationProgress(blocks, {}, 'zh-CN'), {
+    totalTranslatable: 1,
+    translatedCount: 0,
+    skippedCount: 2,
+  });
+  assert.equal(
+    resolveBlockTranslationText(
+      blocks[0],
+      { zh1: { anchor_id: 'zh1', target_lang: 'zh-CN', model_version: 'm1', translated_text: '重复译文' } },
+      'zh-CN',
+    ),
+    null,
+  );
 });

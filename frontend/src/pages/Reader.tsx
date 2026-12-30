@@ -42,7 +42,7 @@ import {
 import {
   buildTranslationBatches,
   computeTranslationProgress,
-  isSkippableTranslationBlock,
+  isSkippableForTargetLang,
   resolveBlockTranslationText,
   splitTranslationBlockSegments,
   type TranslationViewMode,
@@ -561,7 +561,6 @@ export default function Reader({
     () => new Map(readingBlocks.map((block) => [block.id, block.plainText || block.markdown] as const)),
     [readingBlocks],
   );
-  const outlineItems = useMemo(() => buildReaderOutline(readingBlocks), [readingBlocks]);
   const renderDocumentKey = currentReadingDocumentId || '__reader-empty__';
   const [renderState, setRenderState] = useState(() => ({
     documentKey: renderDocumentKey,
@@ -1196,7 +1195,10 @@ export default function Reader({
     translationViewMode,
     setTranslationViewMode,
     translationTargetLang,
-    setTranslationTargetLang,
+    detectedSourceLang,
+    suggestedTargetLang,
+    selectTranslationTargetLang,
+    confirmSameLanguageTranslation,
     translationsByAnchor,
     translationStatus,
     setTranslationStatus,
@@ -1214,6 +1216,32 @@ export default function Reader({
     textFoldLevel,
     effectiveOpenMode,
   });
+
+  const translatedHeadingMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (translationViewMode === 'original') return map;
+    for (const block of readingBlocks) {
+      if (block.kind !== 'heading') continue;
+      const translated = resolveBlockTranslationText(
+        block,
+        translationsByAnchor,
+        translationTargetLang,
+      );
+      if (translated) {
+        map.set(block.id, translated);
+      }
+    }
+    return map;
+  }, [readingBlocks, translationTargetLang, translationViewMode, translationsByAnchor]);
+
+  const outlineItems = useMemo(
+    () =>
+      buildReaderOutline(readingBlocks, {
+        viewMode: translationViewMode,
+        translatedTextByParagraphId: translatedHeadingMap,
+      }),
+    [readingBlocks, translationViewMode, translatedHeadingMap],
+  );
 
   const quickPodcastSourceDocIds = useMemo(
     () => (currentReadingDocument?.id ? [currentReadingDocument.id] : []),
@@ -3092,9 +3120,9 @@ export default function Reader({
                 onRecallJump={jumpToRecall}
                 onRemoveAnnotation={handleRemoveAnnotation}
                 translationViewMode={translationViewMode}
-                translatedText={resolveBlockTranslationText(block, translationsByAnchor)}
+                translatedText={resolveBlockTranslationText(block, translationsByAnchor, translationTargetLang)}
                 isTranslationPending={translationStatus === 'translating' || translationStatus === 'loading_cache'}
-                isTranslationSkipped={isSkippableTranslationBlock(block.markdown || '')}
+                isTranslationSkipped={isSkippableForTargetLang(block.markdown || '', translationTargetLang)}
               />
               {incoming.get(block.id)?.map(item => (
                 <button key={item.id} onClick={() => jumpToRecall(item.docId, item.paragraphPreview)}
@@ -3358,6 +3386,8 @@ export default function Reader({
               totalTranslatable={translationProgress.totalTranslatable}
               error={translationError}
               isDarkMode={isDarkMode}
+              detectedSourceLang={detectedSourceLang}
+              suggestedTargetLang={suggestedTargetLang}
               onViewModeChange={(nextMode) => {
                 setTranslationError(null);
                 if (nextMode !== 'original' && translationStatus === 'paused') {
@@ -3365,11 +3395,8 @@ export default function Reader({
                 }
                 setTranslationViewMode(nextMode);
               }}
-              onTargetLangChange={(nextLang) => {
-                setTranslationError(null);
-                setTranslationStatus('idle');
-                setTranslationTargetLang(nextLang);
-              }}
+              onTargetLangChange={selectTranslationTargetLang}
+              onConfirmSameLanguage={confirmSameLanguageTranslation}
               onTogglePause={handleToggleTranslationPause}
               onRetry={() => {
                 setTranslationError(null);

@@ -55,3 +55,32 @@ test('translation errors reveal the language and recovery controls in an anchore
   assert.match(panel, /单份权威原文/);
   assert.doesNotMatch(render('original', 'error'), /<select|role="alert"/);
 });
+
+test('same-language confirmation auto-opens details with switch and force actions', () => {
+  const html = renderToStaticMarkup(
+    <ReaderTranslationBar
+      viewMode="translated"
+      targetLang="zh-CN"
+      status="confirm_same_lang"
+      translatedCount={0}
+      totalTranslatable={0}
+      error={null}
+      isDarkMode={false}
+      detectedSourceLang="zh-CN"
+      suggestedTargetLang="en"
+      onViewModeChange={noop}
+      onTargetLangChange={noop}
+      onConfirmSameLanguage={noop}
+      onTogglePause={noop}
+      onRetry={noop}
+      onClearTranslations={noop}
+    />,
+  );
+  assert.match(html, /aria-expanded="true"/);
+  assert.match(html, /同语种提示/);
+  assert.match(html, /role="status"/);
+  assert.match(html, /检测到本文主体已是简体中文/);
+  assert.match(html, /改译为 English/);
+  assert.match(html, /仍要翻译（仅译其他语种段落）/);
+  assert.match(html, /单份权威原文/);
+});

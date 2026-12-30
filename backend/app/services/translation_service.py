@@ -11,6 +11,58 @@ from app.services.prompt_safety import (
 )
 
 TARGET_LANG_NAMES = {"zh-CN": "简体中文", "en": "English", "ja": "日本語"}
+_NON_PROSE_CODE_FENCE_RE = re.compile(r"```[\s\S]*?```")
+_NON_PROSE_DISPLAY_MATH_RE = re.compile(r"\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]")
+_NON_PROSE_INLINE_MATH_RE = re.compile(r"\\\([\s\S]*?\\\)|\$(?!\$)[^$\n]+?\$(?!\$)")
+_NON_PROSE_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+_NON_PROSE_IMAGE_RE = re.compile(r"!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)")
+_NON_PROSE_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)")
+_NON_PROSE_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_LONG_LATIN_SENTENCE_RE = re.compile(r"(?:[A-Za-z]{2,}[\s,;:'\"()-]+){4,}[A-Za-z]{2,}")
+
+
+def _strip_non_prose_for_lang_detect(text: str) -> str:
+    prose = _NON_PROSE_CODE_FENCE_RE.sub(" ", text)
+    prose = _NON_PROSE_DISPLAY_MATH_RE.sub(" ", prose)
+    prose = _NON_PROSE_INLINE_MATH_RE.sub(" ", prose)
+    prose = _NON_PROSE_INLINE_CODE_RE.sub(" ", prose)
+    prose = _NON_PROSE_IMAGE_RE.sub(" ", prose)
+    prose = _NON_PROSE_LINK_RE.sub(r"\1", prose)
+    prose = _NON_PROSE_URL_RE.sub(" ", prose)
+    return prose
+
+
+def is_same_language_block(text: str, target_lang: TargetLang) -> bool:
+    """Conservatively skip blocks whose prose is already strictly in the target language."""
+    prose = _strip_non_prose_for_lang_detect(text)
+    han = 0
+    kana = 0
+    latin = 0
+    other_alpha = 0
+    for ch in prose:
+        code = ord(ch)
+        if 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
+            han += 1
+        elif 0x3040 <= code <= 0x30FF:
+            kana += 1
+        elif ("A" <= ch <= "Z") or ("a" <= ch <= "z"):
+            latin += 1
+        elif ch.isalpha():
+            other_alpha += 1
+    if other_alpha > 0:
+        return False
+    has_long_latin_sentence = bool(_LONG_LATIN_SENTENCE_RE.search(prose))
+    if target_lang == "zh-CN":
+        return han >= 2 and kana == 0 and (
+            latin == 0 or (han * 3 >= latin * 4 and not has_long_latin_sentence)
+        )
+    if target_lang == "en":
+        return latin >= 2 and han == 0 and kana == 0
+    if target_lang == "ja":
+        return kana >= 2 and (
+            latin == 0 or ((kana + han) * 3 >= latin * 4 and not has_long_latin_sentence)
+        )
+    return False
 
 
 def is_non_translatable_block(text: str) -> bool:
@@ -21,6 +73,10 @@ def is_non_translatable_block(text: str) -> bool:
     if re.fullmatch(r"!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)", block):
         return True
     return not any(c.isalpha() for c in block)
+
+
+def should_skip_translation_block(text: str, target_lang: TargetLang) -> bool:
+    return is_non_translatable_block(text) or is_same_language_block(text, target_lang)
 
 
 def escape_postgrest_ilike(query: str) -> str:
