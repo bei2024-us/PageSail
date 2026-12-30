@@ -2,7 +2,7 @@ import { getArtworkPath } from '../lib/aestheticPreferences';
 import { useShallow } from 'zustand/react/shallow';
 import { AnimatePresence, motion } from 'motion/react';
 import { PodcastPicker, speedOptions } from '../components/PodcastPicker';
-import { Check, ChevronDown, Download, MoreHorizontal, Play, Pause, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, Download, MoreHorizontal, Play, Pause, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
@@ -124,6 +124,8 @@ export default function Player({
   const [isAudioActionPending, setIsAudioActionPending] = useState(false);
   const [wormholeBurstCount, setWormholeBurstCount] = useState(0);
   const [isWormholeAnimating, setIsWormholeAnimating] = useState(false);
+  const [jumpNotice, setJumpNotice] = useState<string | null>(null);
+  const jumpNoticeTimerRef = useRef<number | null>(null);
   const programmaticScrollUntilRef = useRef(0);
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
@@ -335,6 +337,9 @@ export default function Player({
       if (wormholeNavigateTimerRef.current) {
         window.clearTimeout(wormholeNavigateTimerRef.current);
       }
+      if (jumpNoticeTimerRef.current) {
+        window.clearTimeout(jumpNoticeTimerRef.current);
+      }
       if (currentAudioKind === 'mind_sync') {
         persistProgress({ keepalive: true });
       } else if (currentAudioKind === 'document') {
@@ -410,17 +415,90 @@ export default function Player({
     setIsUserScrolling(false);
   }, [seekTo, syncTime]);
 
-  const handleTranscriptTap = async (item: typeof transcript[number]) => {
-    if (currentAudioKind !== 'document') {
-      replayTranscriptItem(item);
-      return;
-    }
-
-    const targetDocId = item.sourceDocId || currentReadingDocument?.id || null;
+  const resolveTranscriptJumpTarget = useCallback((item: typeof transcript[number]) => {
+    const targetDocId =
+      item.sourceDocId || (currentAudioKind === 'document' ? currentReadingDocument?.id : null) || null;
     const targetParagraphId = item.sourceParagraphId || null;
     const targetParagraphIndex =
       typeof item.sourceParagraphIndex === 'number' ? item.sourceParagraphIndex : null;
     if (!targetDocId || (targetParagraphIndex === null && !targetParagraphId)) {
+      return null;
+    }
+    return { targetDocId, targetParagraphId, targetParagraphIndex };
+  }, [currentAudioKind, currentReadingDocument?.id]);
+
+  const showJumpNotice = useCallback((message: string) => {
+    setJumpNotice(message);
+    if (jumpNoticeTimerRef.current) {
+      window.clearTimeout(jumpNoticeTimerRef.current);
+    }
+    jumpNoticeTimerRef.current = window.setTimeout(() => {
+      setJumpNotice(null);
+      jumpNoticeTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const jumpToTranscriptSource = useCallback(async (item: typeof transcript[number]) => {
+    if (isWormholeAnimating) {
+      return;
+    }
+    const target = resolveTranscriptJumpTarget(item);
+    if (!target) {
+      return;
+    }
+    const { targetDocId, targetParagraphId, targetParagraphIndex } = target;
+    const targetDocument =
+      (currentReadingDocument?.id === targetDocId
+        ? currentReadingDocument
+        : documents.find((doc) => doc.id === targetDocId)) || null;
+
+    if (!targetDocument) {
+      console.warn('[Wormhole] Target document not found in store', targetDocId);
+      showJumpNotice('该来源文档已删除或不在本机，无法回跳');
+      return;
+    }
+
+    const detailedDocument = await ensureDocumentDetail(targetDocument);
+    if (!detailedDocument) {
+      console.warn('[Wormhole] Target document detail not available', targetDocId);
+      showJumpNotice('未能加载来源文档正文，请联网后重试');
+      return;
+    }
+
+    setCurrentReadingDocument(detailedDocument);
+    setPendingWormholeTarget({
+      docId: targetDocId,
+      paragraphId: targetParagraphId,
+      paragraphIndex: Math.max(0, targetParagraphIndex ?? 0),
+      transcriptId: item.id,
+      triggeredAt: Date.now(),
+    });
+    setWormholeBurstCount((count) => count + 1);
+    setIsWormholeAnimating(true);
+    void triggerMediumHaptic();
+    if (wormholeNavigateTimerRef.current) {
+      window.clearTimeout(wormholeNavigateTimerRef.current);
+    }
+    wormholeNavigateTimerRef.current = window.setTimeout(() => {
+      setIsWormholeAnimating(false);
+      onNavigate('reader');
+    }, WORMHOLE_TRANSITION_MS);
+  }, [
+    currentReadingDocument,
+    documents,
+    ensureDocumentDetail,
+    isWormholeAnimating,
+    onNavigate,
+    resolveTranscriptJumpTarget,
+    setCurrentReadingDocument,
+    setPendingWormholeTarget,
+    showJumpNotice,
+  ]);
+
+  const handleTranscriptTap = async (item: typeof transcript[number]) => {
+    const target = resolveTranscriptJumpTarget(item);
+    if (!target) {
+      replayTranscriptItem(item);
       return;
     }
 
@@ -449,43 +527,7 @@ export default function Player({
       singleTapTimerRef.current = null;
     }
     transcriptTapRef.current = null;
-    if (isWormholeAnimating) {
-      return;
-    }
-    const targetDocument =
-      (currentReadingDocument?.id === targetDocId
-        ? currentReadingDocument
-        : documents.find((doc) => doc.id === targetDocId)) || null;
-
-    if (!targetDocument) {
-      console.warn('[Wormhole] Target document not found in store', targetDocId);
-      return;
-    }
-
-    const detailedDocument = await ensureDocumentDetail(targetDocument);
-    if (!detailedDocument) {
-      console.warn('[Wormhole] Target document detail not available', targetDocId);
-      return;
-    }
-
-    setCurrentReadingDocument(detailedDocument);
-    setPendingWormholeTarget({
-      docId: targetDocId,
-      paragraphId: targetParagraphId,
-      paragraphIndex: Math.max(0, targetParagraphIndex ?? 0),
-      transcriptId: item.id,
-      triggeredAt: now,
-    });
-    setWormholeBurstCount((count) => count + 1);
-    setIsWormholeAnimating(true);
-    void triggerMediumHaptic();
-    if (wormholeNavigateTimerRef.current) {
-      window.clearTimeout(wormholeNavigateTimerRef.current);
-    }
-    wormholeNavigateTimerRef.current = window.setTimeout(() => {
-      setIsWormholeAnimating(false);
-      onNavigate('reader');
-    }, WORMHOLE_TRANSITION_MS);
+    await jumpToTranscriptSource(item);
   };
 
   const handleDownloadToLocal = async () => {
@@ -510,7 +552,7 @@ export default function Player({
         theme: currentMindSyncTheme || currentReadingDocument?.title || currentAudioTitle,
         sourceDocIds: currentAudioKind === 'mind_sync' ? currentMindSyncSourceDocIds : undefined,
         scriptText: buildScriptTextFromTranscript(),
-        transcript: currentAudioKind === 'document'
+        transcript: transcript.length > 0
           ? transcript.map((item) => ({
               id: item.id,
               speaker: item.speaker,
@@ -781,7 +823,14 @@ export default function Player({
         </section>
 
         <section className="relative lg:col-span-7 ps-card flex min-h-[320px] max-h-[72dvh] min-w-0 flex-col overflow-hidden">
-          <h2 className="font-display border-b border-[var(--ps-border)] px-5 py-3 font-semibold">同步文稿</h2>
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--ps-border)] px-5 py-3">
+            <h2 className="font-display font-semibold">同步文稿</h2>
+            {transcript.some((item) => Boolean(resolveTranscriptJumpTarget(item))) && (
+              <span className="text-[11.5px] text-[color:var(--ps-ink-muted)]">
+                单击定位 · 双击或点右侧回跳原文
+              </span>
+            )}
+          </div>
           <div
             ref={transcriptContainerRef}
             onScroll={handleScroll}
@@ -793,20 +842,9 @@ export default function Player({
             className="relative min-h-0 flex-1 overflow-y-auto px-2 sm:px-4"
           >
             <div className="transcript-list flex flex-col gap-2 py-5">
-              {showTranscriptDebugHints && currentAudioKind === 'document' && (
-                <div className="px-1">
-                  <div
-                    className={cn(
-                      "ps-tag bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]",
-                      isWormholeAnimating && "opacity-0",
-                    )}
-                  >
-                    单击定位 / 双击回跳原文
-                  </div>
-                </div>
-              )}
               {transcript.map((item) => {
                 const isActive = item.id === centeredId;
+                const jumpTarget = resolveTranscriptJumpTarget(item);
                 return (
                   <div
                     key={item.id}
@@ -818,11 +856,32 @@ export default function Player({
                       isActive ? "bg-[var(--ps-accent-soft)] text-[color:var(--ps-ink)]" : "text-[color:var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)]"
                     )}
                   >
-                    <div className={cn(
-                      "text-[10px] font-bold uppercase tracking-wider mb-2",
-                      isActive ? "text-[color:var(--ps-accent)]" : "text-[color:var(--ps-ink-muted)]"
-                    )}>
-                      {item.speaker}{item.voice ? ` · ${item.voice}` : ''}
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className={cn(
+                        "text-[10px] font-bold uppercase tracking-wider",
+                        isActive ? "text-[color:var(--ps-accent)]" : "text-[color:var(--ps-ink-muted)]"
+                      )}>
+                        {item.speaker}{item.voice ? ` · ${item.voice}` : ''}
+                      </div>
+                      {jumpTarget && (
+                        <button
+                          type="button"
+                          aria-label="回跳原文段落"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void jumpToTranscriptSource(item);
+                          }}
+                          className={cn(
+                            "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                            isActive
+                              ? "border-[var(--ps-accent)]/30 bg-[var(--ps-surface)] text-[color:var(--ps-accent)] hover:bg-[var(--ps-surface-raised)]"
+                              : "border-[var(--ps-border)] text-[color:var(--ps-ink-muted)] hover:border-[var(--ps-accent)]/40 hover:text-[color:var(--ps-accent)]",
+                          )}
+                        >
+                          <span>回跳原文</span>
+                          <ArrowUpRight className="size-3" />
+                        </button>
+                      )}
                     </div>
                     <p className="font-display text-base leading-relaxed sm:text-lg">
                       <MathRichText
@@ -871,6 +930,14 @@ export default function Player({
             >
               回到当前播放段落
             </button>
+          )}
+          {jumpNotice && (
+            <div
+              role="status"
+              className="pointer-events-none absolute top-14 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full border border-[var(--ps-border-strong)] bg-[var(--ps-surface-raised)] px-4 py-2 text-xs font-medium text-[color:var(--ps-ink)] shadow-[var(--ps-shadow-md)]"
+            >
+              {jumpNotice}
+            </div>
           )}
         </section>
       </main>

@@ -488,7 +488,8 @@ export default function Reader({
     ? formatReadableDocumentTitle(currentReadingDocument.title, currentReadingDocument.source_url)
     : FALLBACK_TITLE;
   const webSourceUrl =
-    currentReadingDocument?.document_type === 'link' && isHttpSourceUrl(currentReadingDocument.source_url)
+    (currentReadingDocument?.document_type === 'link' || currentReadingDocument?.document_type === 'arxiv_html') &&
+    isHttpSourceUrl(currentReadingDocument.source_url)
       ? currentReadingDocument.source_url.trim()
       : null;
   const degradedNotice = useMemo(
@@ -2909,7 +2910,7 @@ export default function Reader({
                     <MathRichText text={readingTitle} inline compact />
                   </h1>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] font-sans text-[var(--ps-ink-muted)] tabular-nums">
-                    <span>{currentReadingDocument?.document_type === 'voice_note' ? '语音速记' : webSourceUrl ? '网页链接' : hasOriginalPdfSource(currentReadingDocument) ? 'PDF 文档' : '个人笔记'}</span>
+                    <span>{currentReadingDocument?.document_type === 'voice_note' ? '语音速记' : currentReadingDocument?.document_type === 'arxiv_html' ? 'arXiv 论文' : webSourceUrl ? '网页链接' : hasOriginalPdfSource(currentReadingDocument) ? 'PDF 文档' : '个人笔记'}</span>
                     <span>·</span>
                     <span>{(currentReadingDocument?.document_purpose || 'study') === 'study' ? '学习主材料' : '参考记录'}</span>
                     <span>·</span>

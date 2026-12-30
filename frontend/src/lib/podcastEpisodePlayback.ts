@@ -17,31 +17,43 @@ export function episodeToTranscriptItems(
   fallbackDocId?: string,
 ): TranscriptItem[] {
   if (Array.isArray(episode.transcript) && episode.transcript.length > 0) {
-    return episode.transcript.map((item, idx) => ({
-      id: item.id || `chunk-${idx + 1}`,
-      speaker: item.speaker || '主持人A',
-      text: sanitizeTranscriptDisplayText(item.text || ''),
-      startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
-      endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
-      source_doc_id: item.source_doc_id || fallbackDocId || null,
-      source_paragraph_id: item.source_paragraph_id ?? null,
-      source_paragraph_index: typeof item.source_paragraph_index === 'number' ? item.source_paragraph_index : 0,
-    }));
+    return episode.transcript.map((item, idx) => {
+      const primaryRef = item.evidence_refs?.[0];
+      return {
+        id: item.id || `chunk-${idx + 1}`,
+        speaker: item.speaker || '主持人A',
+        text: sanitizeTranscriptDisplayText(item.text || ''),
+        voice: item.voice || undefined,
+        startTime: typeof item.startTime === 'number' ? item.startTime : idx * 6,
+        endTime: typeof item.endTime === 'number' ? item.endTime : (idx + 1) * 6,
+        measuredTiming: typeof item.measuredTiming === 'boolean' ? item.measuredTiming : undefined,
+        sourceDocId: item.source_doc_id || primaryRef?.doc_id || fallbackDocId || null,
+        sourceParagraphId: item.source_paragraph_id ?? primaryRef?.paragraph_id ?? null,
+        sourceParagraphIndex:
+          typeof item.source_paragraph_index === 'number'
+            ? item.source_paragraph_index
+            : typeof primaryRef?.paragraph_index === 'number'
+              ? primaryRef.paragraph_index
+              : null,
+      };
+    });
   }
 
-  return (episode.segments || []).map((seg, idx) => ({
-    id: seg.segment_id || `chunk-${idx + 1}`,
-    speaker: seg.speaker || '主持人A',
-    text: sanitizeTranscriptDisplayText(seg.text || ''),
-    startTime: typeof seg.start_ms === 'number' ? seg.start_ms / 1000 : idx * 6,
-    endTime: typeof seg.end_ms === 'number' ? seg.end_ms / 1000 : (idx + 1) * 6,
-    source_doc_id: seg.evidence_refs?.[0]?.doc_id || fallbackDocId || null,
-    source_paragraph_id: seg.evidence_refs?.[0]?.paragraph_id ?? null,
-    source_paragraph_index:
-      typeof seg.evidence_refs?.[0]?.paragraph_index === 'number'
-        ? seg.evidence_refs[0].paragraph_index
-        : 0,
-  }));
+  return (episode.segments || []).map((seg, idx) => {
+    const primaryRef = seg.evidence_refs?.[0];
+    return {
+      id: seg.segment_id || `chunk-${idx + 1}`,
+      speaker: seg.speaker || '主持人A',
+      text: sanitizeTranscriptDisplayText(seg.text || ''),
+      voice: seg.voice || undefined,
+      startTime: typeof seg.start_ms === 'number' ? seg.start_ms / 1000 : idx * 6,
+      endTime: typeof seg.end_ms === 'number' ? seg.end_ms / 1000 : (idx + 1) * 6,
+      measuredTiming: typeof seg.start_ms === 'number' && typeof seg.end_ms === 'number',
+      sourceDocId: primaryRef?.doc_id || fallbackDocId || null,
+      sourceParagraphId: primaryRef?.paragraph_id ?? null,
+      sourceParagraphIndex: typeof primaryRef?.paragraph_index === 'number' ? primaryRef.paragraph_index : null,
+    };
+  });
 }
 
 export function shouldPollPodcastEpisodes(episodes: PodcastEpisodeItem[]): boolean {
