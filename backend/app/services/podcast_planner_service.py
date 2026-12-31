@@ -238,14 +238,17 @@ _WRITER = (
     "思想织锦（mind_sync）要联系多篇原文，区分共同点和分歧。摘要、图谱与记忆只供选题，"
     "事实只能来自候选原文。每段必须引用至少一个支持其内容的 cand_idx（只能填 candidates 中的 cand_idx，"
     "范围为 0 到 candidate_count-1，严禁填写 paragraph_index），不能编造数据或结论。"
+    "严禁虚构主持人个人经历或第一人称创作场景（如“上周我写了一篇文章”“我最近做过实验”等），"
+    "请使用中立的资料视角（如“这篇资料讨论了……”），或在思想织锦中使用“你收藏/阅读的资料”与论文作者视角切入。"
     "严格只输出 JSON，最多 16 段，每段不超过 600 字："
     '{"theme":"主题","outline":[{"title":"小节名","goal":"目标"}],'
     '"segments":[{"section_title":"小节名","speaker":"主持人A","text":"台词","evidence_indices":[0]}]}'
 )
 _CRITIC = (
     "你是独立的播客审稿人（Critic）。逐段对照候选原文，找出无依据的事实、机械重复、PPT 式口吻、"
-    "偏离模式或主持配置的节奏、遗漏的焦点，以及思想织锦缺失的跨文档综合。仅给出可执行的编辑意见。"
-    "segment_idx 从 0 开始，score 为 1 至 10 的整数。严格只输出 JSON："
+    "偏离模式或主持配置的节奏、遗漏的焦点，以及思想织锦缺失的跨文档综合。同时检查是否存在虚构主持人个人经历"
+    "或第一人称写文等越界开场；若发现，必须设 approved=false，标记 category=\"fabricated_persona\" 并要求改写为中立资料或作者视角。"
+    "仅给出可执行的编辑意见。segment_idx 从 0 开始，score 为 1 至 10 的整数。严格只输出 JSON："
     '{"approved":false,"score":6,"issues":[{"segment_idx":0,"category":"类别","suggestion":"建议"}],'
     '"global_feedback":"整体意见"}'
 )
@@ -422,6 +425,8 @@ def plan_podcast_episode(
     for issue in review.issues:
         issue.suggestion = sanitize_untrusted_audio_text(issue.suggestion, fallback="", limit=400)
     actionable = [i for i in review.issues if i.segment_idx < len(draft.segments) and i.suggestion]
+    if any(i.category.strip().lower() == "fabricated_persona" for i in actionable):
+        review.approved = False
     meta = {
         "reviewed": True, "approved": review.approved, "critic_score": review.score,
         "issue_count": len(review.issues), "revised": False, "global_feedback": review.global_feedback,

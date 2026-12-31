@@ -11,10 +11,15 @@ import { isPassiveCloudBlocked } from '../lib/outboundPolicy';
 import type { ReaderBlock } from '../lib/readerBlocks';
 import type { OpenMode } from '../lib/readerRagLocalFirst';
 import {
+  buildDocTitleAnchorId,
   buildTranslationBatches,
   computeTranslationProgress,
   detectDominantDocumentLang,
+  findMatchingSingleHeadingBlock,
+  isSkippableForTargetLang,
+  MAX_TRANSLATION_SEGMENT_CHARS,
   pickDefaultTargetLang,
+  resolveBlockTranslationText,
   splitTranslationBlockSegments,
   type TranslationViewMode,
 } from '../lib/progressiveTranslation';
@@ -34,6 +39,7 @@ export function useReaderTranslations({
   currentReadingDocumentId,
   parseStatus,
   readingBlocks,
+  readingTitle,
   activeParagraphIndex,
   textFoldLevel,
   effectiveOpenMode,
@@ -41,6 +47,7 @@ export function useReaderTranslations({
   currentReadingDocumentId: string | null;
   parseStatus?: string | null;
   readingBlocks: ReaderBlock[];
+  readingTitle?: string;
   activeParagraphIndex: number;
   textFoldLevel: string;
   effectiveOpenMode: OpenMode;
@@ -53,6 +60,8 @@ export function useReaderTranslations({
   const [translationRetryNonce, setTranslationRetryNonce] = useState(0);
   const [confirmedSameLangKey, setConfirmedSameLangKey] = useState<string | null>(null);
   const userPickedLangForDocRef = useRef<string | null>(null);
+  const activeParagraphIndexRef = useRef(activeParagraphIndex);
+  activeParagraphIndexRef.current = activeParagraphIndex;
   const translationAbortRef = useRef<AbortController | null>(null);
   const translationRunSeqRef = useRef(0);
 
@@ -69,9 +78,27 @@ export function useReaderTranslations({
   );
 
   const translationProgress = useMemo(
-    () => computeTranslationProgress(readingBlocks, translationsByAnchor, translationTargetLang),
-    [readingBlocks, translationsByAnchor, translationTargetLang],
+    () => computeTranslationProgress(readingBlocks, translationsByAnchor, translationTargetLang, readingTitle),
+    [readingBlocks, translationsByAnchor, translationTargetLang, readingTitle],
   );
+
+  const translatedDocumentTitle = useMemo(() => {
+    const trimmed = (readingTitle || '').trim();
+    if (!trimmed || trimmed.length > MAX_TRANSLATION_SEGMENT_CHARS) {
+      return null;
+    }
+    const matchingHeading = findMatchingSingleHeadingBlock(readingBlocks, trimmed);
+    const raw = matchingHeading
+      ? resolveBlockTranslationText(matchingHeading, translationsByAnchor, translationTargetLang)
+      : (() => {
+          if (isSkippableForTargetLang(trimmed, translationTargetLang)) return null;
+          const item = translationsByAnchor[buildDocTitleAnchorId(trimmed)];
+          return item && !item.skipped && item.translated_text?.trim() ? item.translated_text : null;
+        })();
+    if (!raw) return null;
+    const cleaned = raw.trim().replace(/^#{1,6}\s+/, '').trim();
+    return cleaned || null;
+  }, [readingBlocks, readingTitle, translationTargetLang, translationsByAnchor]);
 
   const cancelActiveTranslation = useCallback(() => {
     translationRunSeqRef.current += 1;
@@ -132,6 +159,14 @@ export function useReaderTranslations({
     translationAbortRef.current = controller;
 
     const originalByAnchor = new Map<string, string>();
+    const trimmedTitle = (readingTitle || '').trim();
+    if (
+      trimmedTitle &&
+      trimmedTitle.length <= MAX_TRANSLATION_SEGMENT_CHARS &&
+      !findMatchingSingleHeadingBlock(readingBlocks, trimmedTitle)
+    ) {
+      originalByAnchor.set(buildDocTitleAnchorId(trimmedTitle), trimmedTitle);
+    }
     for (const block of readingBlocks) {
       originalByAnchor.set(block.id, block.markdown);
       for (const seg of splitTranslationBlockSegments(block, undefined, lang)) {
@@ -184,10 +219,12 @@ export function useReaderTranslations({
       if (controller.signal.aborted || translationRunSeqRef.current !== seq) return;
       const batches = buildTranslationBatches({
         blocks: readingBlocks,
-        activeIndex: activeParagraphIndex,
+        activeIndex: activeParagraphIndexRef.current,
         cachedAnchorIds: new Set(Object.keys(merged)),
         batchSize: 4,
         targetLang: lang,
+        prioritizeHeadings: true,
+        documentTitle: readingTitle,
       });
 
       if (batches.length === 0) {
@@ -236,6 +273,7 @@ export function useReaderTranslations({
     currentReadingDocumentId,
     parseStatus,
     readingBlocks,
+    readingTitle,
     translationStatus === 'paused',
     isSameLanguageBlocked,
     translationRetryNonce,
@@ -322,6 +360,7 @@ export function useReaderTranslations({
     selectTranslationTargetLang,
     confirmSameLanguageTranslation,
     translationsByAnchor,
+    translatedDocumentTitle,
     translationStatus,
     setTranslationStatus,
     translationError,
