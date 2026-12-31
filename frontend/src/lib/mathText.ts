@@ -348,8 +348,10 @@ export function mathAwareExcerpt(text: string, maxLen: number, suffix = '…'): 
       }
       break;
     }
-    output += text[position];
-    position += 1;
+    const codePoint = text.codePointAt(position);
+    const step = codePoint !== undefined && codePoint > 0xffff ? 2 : 1;
+    output += text.slice(position, position + step);
+    position += step;
   }
   if (position >= text.length) return output;
   return `${output.trimEnd()}${suffix}`;

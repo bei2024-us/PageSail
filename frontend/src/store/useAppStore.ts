@@ -72,8 +72,20 @@ export type InsightCitation = {
   title: string;
   docId?: string | null;
   content?: string | null;
+  sectionTitle?: string | null;
+  sourceLabel?: string | null;
 };
-export type InsightData = { text: string; citations: InsightCitation[] } | null;
+export type InsightData = {
+  text: string;
+  docId?: string | null;
+  chunkId?: string | null;
+  phrase?: string | null;
+  sourceLabel?: string | null;
+  relatedCount?: number;
+  paragraphId?: string | null;
+  isSameDoc?: boolean;
+  citations: InsightCitation[];
+} | null;
 
 export type WormholeTarget = {
   resumeReading?: boolean;
@@ -217,7 +229,7 @@ export const useAppStore = create<AppState>((set, get, api) => ({
   isInsightOpen: false,
   currentInsight: null,
   openInsight: (data) => set({ isInsightOpen: true, currentInsight: data }),
-  closeInsight: () => set({ isInsightOpen: false }),
+  closeInsight: () => set({ isInsightOpen: false, currentInsight: null }),
   isDigestBannerVisible: true,
   dismissDigestBanner: () => set({ isDigestBannerVisible: false }),
   documents: [],

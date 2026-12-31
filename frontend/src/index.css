@@ -360,22 +360,43 @@ html[data-theme='dark'] .katex {
 }
 
 .wavy-underline {
-  --rag-wave-rest: var(--ps-accent);
-  --rag-wave-peak: var(--ps-warm);
+  appearance: none;
+  display: inline;
+  margin: 0;
+  padding: 0 1px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: inherit;
   text-decoration-line: underline;
   text-decoration-style: wavy;
-  text-decoration-color: var(--rag-wave-rest);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 0.18em;
-  animation: rag-wave-breathe 2.6s infinite ease-in-out;
+  text-decoration-color: var(--ps-accent);
+  text-decoration-color: color-mix(in srgb, var(--ps-accent) 72%, transparent);
+  text-decoration-thickness: 1.4px;
+  text-underline-offset: 0.2em;
+  text-decoration-skip-ink: none;
+  opacity: 1;
+  transition: background-color 150ms ease, text-decoration-color 150ms ease;
 }
-.wavy-underline-light {
-  --rag-wave-rest: rgba(27, 77, 92, 0.72);
-  --rag-wave-peak: rgba(180, 105, 62, 0.9);
+.wavy-underline:hover,
+.wavy-underline:focus-visible,
+.wavy-underline[aria-expanded='true'] {
+  background-color: var(--ps-accent-soft);
+  text-decoration-color: var(--ps-accent);
 }
-.wavy-underline-dark {
-  --rag-wave-rest: rgba(106, 184, 200, 0.78);
-  --rag-wave-peak: rgba(212, 138, 92, 0.92);
+.wavy-underline:focus-visible {
+  outline: 2px solid var(--ps-accent);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .wavy-underline {
+    padding-block: 6px;
+    margin-block: -6px;
+  }
 }
 
 /* Wormhole & Jump Highlights */
@@ -442,10 +463,6 @@ html[data-theme='dark'] .katex {
 @keyframes breathe {
   0%, 100% { opacity: 0.45; }
   50% { opacity: 1; }
-}
-@keyframes rag-wave-breathe {
-  0%, 100% { opacity: 0.82; text-decoration-color: var(--rag-wave-rest); }
-  50% { opacity: 1; text-decoration-color: var(--rag-wave-peak); }
 }
 @keyframes wormhole-jump-breathe {
   0% { opacity: 0; }
@@ -584,7 +601,6 @@ dialog[aria-label="关于页航"] {
   z-index: 20;
   background: linear-gradient(transparent, var(--ps-bg));
 }
-.reader-insight,
 .reader-qa {
   background-color: var(--ps-surface-raised);
   border-color: var(--ps-border);
