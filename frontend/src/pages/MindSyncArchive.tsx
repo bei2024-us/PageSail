@@ -183,6 +183,11 @@ export default function MindSyncArchive({
   const [error, setError] = useState<string | null>(null);
   const [cachedIds, setCachedIds] = useState<Record<string, boolean>>({});
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickMounted, setQuickMounted] = useState(false);
+  const openQuickModal = () => {
+    setQuickMounted(true);
+    setQuickOpen(true);
+  };
   const [startNotice, setStartNotice] = useState<string | null>(null);
   const startNoticeTimerRef = useRef<number | null>(null);
 
@@ -488,7 +493,7 @@ export default function MindSyncArchive({
             title="暂无新版思想织锦"
             description="使用你的预设方案，AI 会先提炼文章摘要，再结合知识图谱与阅读记忆生成并审稿。"
             actionLabel="生成新一期思想织锦"
-            onAction={() => setQuickOpen(true)}
+            onAction={openQuickModal}
           />
         )}
 
@@ -618,7 +623,7 @@ export default function MindSyncArchive({
           <div className="flex flex-wrap items-center justify-center gap-2 pb-4">
             <button
               type="button"
-              onClick={() => setQuickOpen(true)}
+              onClick={openQuickModal}
               className="ps-btn-primary min-h-11 px-5 text-sm"
             >
               把最近的阅读整理成新一期
@@ -627,7 +632,7 @@ export default function MindSyncArchive({
         )}
       </div>
 
-      {quickOpen && (
+      {quickMounted && (
         <Suspense fallback={null}>
           <PodcastQuickGenerateModal
             open={quickOpen}

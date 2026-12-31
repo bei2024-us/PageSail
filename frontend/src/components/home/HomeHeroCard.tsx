@@ -99,7 +99,7 @@ export function HomeHeroCard({
   return (
     <section
       aria-label="继续阅读"
-      className="relative overflow-hidden rounded-[var(--ps-radius-card)] border border-[var(--ps-border)] min-h-[212px] sm:min-h-[236px] flex items-stretch bg-[var(--ps-surface)]"
+      className="relative overflow-hidden rounded-[var(--ps-radius-card)] border border-[var(--ps-border)] min-h-[212px] sm:min-h-[236px] flex items-stretch bg-[var(--ps-surface)] hover:border-[var(--ps-border-strong)] hover:shadow-[var(--ps-shadow-md)]"
     >
       <img
         src={heroArtwork}
@@ -123,7 +123,7 @@ export function HomeHeroCard({
           <button
             type="button"
             onClick={() => onOpenLead(leadDoc.id)}
-            className="ps-btn-primary h-10 px-5 text-[14px]"
+            className="ps-btn-primary h-10 px-5 text-[14px] motion-safe:transition-transform motion-safe:duration-150 motion-safe:active:scale-[0.985]"
           >
             <span>{progress ? '继续精读' : '开始阅读'}</span>
             <ArrowRight className="w-4 h-4" />

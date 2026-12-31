@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Languages, Pause, Play, RotateCw, Trash2 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { cn } from '../lib/utils';
 import { TARGET_LANG_LABELS, TARGET_LANG_OPTIONS, type TargetLang } from '../api/translations';
 import { pickDefaultTargetLang, type TranslationViewMode } from '../lib/progressiveTranslation';
@@ -125,23 +126,33 @@ export function ReaderTranslationBar({
         {VIEW_MODES.map((item) => {
           const active = viewMode === item.value;
           return (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => {
-                setShowDetails(false);
-                onViewModeChange(item.value);
-              }}
-              className={cn(
-                'min-h-8 rounded-[6px] px-3 font-medium transition-colors',
-                active
-                  ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
-                  : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)] hover:bg-[var(--ps-surface-tint)]',
+            <span key={item.value} className="relative inline-flex">
+              {active && (
+                <motion.span
+                  layoutId="reader-tx-mode-pill"
+                  aria-hidden="true"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="pointer-events-none absolute inset-0 rounded-[6px]"
+                  style={{ backgroundColor: 'var(--ps-accent-soft)' }}
+                />
               )}
-            >
-              {item.label}
-            </button>
+              <button
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setShowDetails(false);
+                  onViewModeChange(item.value);
+                }}
+                className={cn(
+                  'relative z-10 min-h-8 rounded-[6px] px-3 font-medium transition-colors',
+                  active
+                    ? 'text-[var(--ps-accent)]'
+                    : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)] hover:bg-[var(--ps-surface-tint)]',
+                )}
+              >
+                {item.label}
+              </button>
+            </span>
           );
         })}
       </div>
@@ -168,17 +179,22 @@ export function ReaderTranslationBar({
         </span>
       )}
 
-      {isActive && showDetails && (
-        <div
-          id={panelId}
-          style={{
-            positionAnchor: anchorName,
-            borderColor: 'var(--ps-border-strong)',
-            backgroundColor: 'var(--ps-surface-raised)',
-            color: 'var(--ps-ink)',
-          }}
-          className="reader-translation-details absolute top-full right-0 z-20 mt-1 w-full max-w-sm max-h-[min(60dvh,24rem)] overflow-y-auto overscroll-contain space-y-2 rounded-xl border p-3 shadow-lg"
-        >
+      <AnimatePresence>
+        {isActive && showDetails && (
+          <motion.div
+            id={panelId}
+            initial={{ opacity: 0, y: -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            style={{
+              positionAnchor: anchorName,
+              borderColor: 'var(--ps-border-strong)',
+              backgroundColor: 'var(--ps-surface-raised)',
+              color: 'var(--ps-ink)',
+            }}
+            className="reader-translation-details absolute top-full right-0 z-20 mt-1 w-full max-w-sm max-h-[min(60dvh,24rem)] overflow-y-auto overscroll-contain space-y-2 rounded-xl border p-3 shadow-lg"
+          >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <select
               aria-label="目标语言"
@@ -273,8 +289,9 @@ export function ReaderTranslationBar({
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ps-ink-muted)' }}>
             仅作展示与译文字面检索，向量库仍只保留单份权威原文；纯公式与代码块自动跳过。
           </p>
-        </div>
-      )}
+        </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

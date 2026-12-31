@@ -1255,6 +1255,7 @@ export default function Reader({
     () => (currentReadingDocument?.id ? [currentReadingDocument.id] : []),
     [currentReadingDocument?.id],
   );
+  const [podcastQuickMounted, setPodcastQuickMounted] = useState(false);
 
   const {
     podcastModalOpen,
@@ -3511,9 +3512,12 @@ export default function Reader({
         podcastModalTitle={podcastModalTitle}
         podcastModalMessage={podcastModalMessage}
         checkingPodcast={checkingPodcast}
-        onOpenPodcastQuick={() => setPodcastQuickOpen(true)}
+        onOpenPodcastQuick={() => {
+          setPodcastQuickMounted(true);
+          setPodcastQuickOpen(true);
+        }}
       />
-      {podcastQuickOpen && currentReadingDocument?.id && (
+      {podcastQuickMounted && currentReadingDocument?.id && (
         <Suspense fallback={null}>
           <PodcastQuickGenerateModal
             open={podcastQuickOpen}

@@ -211,7 +211,9 @@
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
+  min-height: 44px;
   padding-block: 0.5rem;
+  padding-inline: 0.25rem;
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--ps-ink-muted);
@@ -224,7 +226,7 @@
 .ps-tab[data-active='true'] {
   color: var(--ps-ink);
 }
-.ps-tab[data-active='true']::after {
+.ps-tab:not(.ps-tab-animated)[data-active='true']::after {
   content: '';
   position: absolute;
   inset: auto 0 -1px 0;
@@ -627,25 +629,37 @@ dialog[aria-label="关于页航"] {
 
 /* View Transitions */
 :root {
-  --duration-exit: 140ms;
-  --duration-enter: 190ms;
-  --duration-move: 220ms;
+  --duration-exit: 170ms;
+  --duration-enter: 260ms;
+  --duration-move: 280ms;
 }
 ::view-transition { pointer-events: none; }
 ::view-transition-group(.nav-forward),
-::view-transition-group(.nav-back) { animation-duration: var(--duration-move); }
-::view-transition-old(.nav-forward), ::view-transition-new(.nav-back) { --nav-offset: -12px; }
-::view-transition-new(.nav-forward), ::view-transition-old(.nav-back) { --nav-offset: 12px; }
+::view-transition-group(.nav-back),
+::view-transition-group(.nav-lateral) { animation-duration: var(--duration-move); }
+::view-transition-old(.nav-forward), ::view-transition-new(.nav-back) { --nav-offset: -24px; }
+::view-transition-new(.nav-forward), ::view-transition-old(.nav-back) { --nav-offset: 24px; }
 ::view-transition-old(.nav-forward), ::view-transition-old(.nav-back) {
   animation: page-fade var(--duration-exit) ease-in reverse both,
-             page-slide var(--duration-move) ease-in reverse both;
+             page-slide var(--duration-move) cubic-bezier(.16, 1, .3, 1) reverse both;
 }
 ::view-transition-new(.nav-forward), ::view-transition-new(.nav-back) {
-  animation: page-fade var(--duration-enter) ease-out both,
-             page-slide var(--duration-move) cubic-bezier(.2,.75,.25,1) both;
+  animation: page-fade var(--duration-enter) cubic-bezier(.16, 1, .3, 1) both,
+             page-slide var(--duration-move) cubic-bezier(.16, 1, .3, 1) both;
+}
+::view-transition-old(.nav-lateral) {
+  animation: page-fade 180ms ease-in reverse both;
+}
+::view-transition-new(.nav-lateral) {
+  animation: page-fade 220ms cubic-bezier(.16, 1, .3, 1) both;
 }
 @keyframes page-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes page-slide { from { translate: var(--nav-offset) 0; } to { translate: 0 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .page-content[data-fallback-motion='true'] > :not(dialog) {
+    animation: page-fade 200ms cubic-bezier(.16, 1, .3, 1) both;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   body,

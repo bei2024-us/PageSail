@@ -255,6 +255,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
 
   // Podcast studio bridge state
   const [bridgeConfig, setBridgeConfig] = useState<PodcastBridgeConfig | null>(null);
+  const [bridgeOpen, setBridgeOpen] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -739,7 +740,10 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
               }}
               onFocusNode={(node) => inspectNode(node, { openEgo: true, pushTrail: true })}
               onJumpToEvidence={handleJumpToEvidence}
-              onOpenPodcastBridge={(cfg) => setBridgeConfig(cfg)}
+              onOpenPodcastBridge={(cfg) => {
+                setBridgeConfig(cfg);
+                setBridgeOpen(true);
+              }}
             />
           </aside>
         </div>
@@ -759,13 +763,13 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
       {bridgeConfig && (
         <Suspense fallback={null}>
           <PodcastQuickGenerateModal
-            open={Boolean(bridgeConfig)}
+            open={bridgeOpen}
             scope={bridgeConfig.sourceDocIds.length > 1 ? 'mind_sync' : 'single_doc'}
             sourceDocIds={bridgeConfig.sourceDocIds}
             availableDocs={availableDocs}
             initialMode={bridgeConfig.mode}
             initialFocusTopic={bridgeConfig.focusTopic}
-            onClose={() => setBridgeConfig(null)}
+            onClose={() => setBridgeOpen(false)}
             onNavigate={(view) => onNavigate?.(view)}
             onEpisodeStarted={(episode: PodcastEpisodeItem) => {
               setNotice(
@@ -783,7 +787,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
                 documentId: episode.scope === 'single_doc' ? episode.source_doc_ids[0] : undefined,
                 sourceDocIds: episode.source_doc_ids,
               });
-              setBridgeConfig(null);
+              setBridgeOpen(false);
               seekTo(0);
               onNavigate?.('player');
             }}

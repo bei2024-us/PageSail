@@ -1,7 +1,16 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
-export function AboutDialog({ open, onClose }: { open: boolean; isDarkMode: boolean; onClose: () => void }) {
+export function AboutDialog({
+  open,
+  onClose,
+  onReplaySplash,
+}: {
+  open: boolean;
+  isDarkMode: boolean;
+  onClose: () => void;
+  onReplaySplash?: () => void;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -72,13 +81,27 @@ export function AboutDialog({ open, onClose }: { open: boolean; isDarkMode: bool
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onClose()}
-          className="ps-btn-primary mt-5 w-full px-4 py-3 text-sm"
-        >
-          我知道了
-        </button>
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+          {onReplaySplash && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onReplaySplash();
+              }}
+              className="ps-btn-secondary min-h-[44px] flex-1 px-4 py-2.5 text-sm"
+            >
+              重播开屏动画
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onClose()}
+            className="ps-btn-primary min-h-[44px] flex-1 px-4 py-2.5 text-sm"
+          >
+            我知道了
+          </button>
+        </div>
       </div>
     </dialog>
   );

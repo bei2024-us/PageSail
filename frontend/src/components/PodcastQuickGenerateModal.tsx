@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -144,8 +145,6 @@ export default function PodcastQuickGenerateModal({
     [],
   );
 
-  if (!open) return null;
-
   const toggleDocSelection = (docId: string) => {
     setSelectedDocIds((prev) => {
       if (prev.includes(docId)) {
@@ -252,22 +251,34 @@ export default function PodcastQuickGenerateModal({
   const isRunning = submitting;
 
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={scope === 'single_doc' ? '生成本篇伴读播客' : '生成新一期思想织锦'}
-        onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-2xl"
-        style={{
-          backgroundColor: 'var(--ps-surface-raised)',
-          borderColor: 'var(--ps-border-strong)',
-          color: 'var(--ps-ink)',
-        }}
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="podcast-quick-generate-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+          onClick={onClose}
+        >
+          <motion.div
+            key="podcast-quick-generate-dialog"
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 14, scale: 0.98, pointerEvents: 'none' }}
+            transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={scope === 'single_doc' ? '生成本篇伴读播客' : '生成新一期思想织锦'}
+            onClick={(event) => event.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-2xl"
+            style={{
+              backgroundColor: 'var(--ps-surface-raised)',
+              borderColor: 'var(--ps-border-strong)',
+              color: 'var(--ps-ink)',
+            }}
+          >
         <div
           className="flex shrink-0 items-center justify-between border-b px-4 py-3 sm:px-6"
           style={{ borderColor: 'var(--ps-border)' }}
@@ -518,7 +529,9 @@ export default function PodcastQuickGenerateModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   CheckSquare,
   Ellipsis,
@@ -368,34 +369,44 @@ export function HomeLibraryView({
         {displayedList.length > 0 ? (
           layout === 'list' || selected ? (
             <div className="ps-card divide-y divide-[var(--ps-border)] overflow-hidden">
-              {displayedList.slice(0, limit).map((doc) => (
-                <HomeDocumentRow
+              {displayedList.slice(0, limit).map((doc, idx) => (
+                <motion.div
                   key={doc.id}
-                  doc={doc}
-                  folderName={folderLabel(doc.id)}
-                  progress={progressByDoc.get(doc.id) ?? null}
-                  selecting={Boolean(selected)}
-                  selected={Boolean(selected?.includes(doc.id))}
-                  onSelectToggle={(id) =>
-                    setSelected((curr) => {
-                      if (!curr) return [id];
-                      return curr.includes(id)
-                        ? curr.filter((x) => x !== id)
-                        : [...curr, id];
-                    })
+                  initial={idx < 8 ? { opacity: 0, y: 8 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    idx < 8
+                      ? { duration: 0.22, delay: idx * 0.03, ease: [0.16, 1, 0.3, 1] }
+                      : { duration: 0 }
                   }
-                  onOpen={onOpen}
-                  onMove={(id) => {
-                    setSelected([id]);
-                    openDialog('移至文件夹');
-                  }}
-                  onManage={onManage}
-                />
+                >
+                  <HomeDocumentRow
+                    doc={doc}
+                    folderName={folderLabel(doc.id)}
+                    progress={progressByDoc.get(doc.id) ?? null}
+                    selecting={Boolean(selected)}
+                    selected={Boolean(selected?.includes(doc.id))}
+                    onSelectToggle={(id) =>
+                      setSelected((curr) => {
+                        if (!curr) return [id];
+                        return curr.includes(id)
+                          ? curr.filter((x) => x !== id)
+                          : [...curr, id];
+                      })
+                    }
+                    onOpen={onOpen}
+                    onMove={(id) => {
+                      setSelected([id]);
+                      openDialog('移至文件夹');
+                    }}
+                    onManage={onManage}
+                  />
+                </motion.div>
               ))}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {displayedList.slice(0, limit).map((doc) => {
+              {displayedList.slice(0, limit).map((doc, idx) => {
                 const title = formatReadableDocumentTitle(doc.title, doc.source_url);
                 const category = resolveDocumentCategory(doc);
                 const isWebLink = Boolean(doc.source_url && /^https?:\/\//i.test(doc.source_url));
@@ -408,11 +419,18 @@ export function HomeLibraryView({
                     : 0;
                 const snippet = extractPlainTextPreview(doc.raw_content, 72);
                 return (
-                  <button
+                  <motion.button
                     key={doc.id}
                     type="button"
+                    initial={idx < 8 ? { opacity: 0, y: 10 } : false}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={
+                      idx < 8
+                        ? { duration: 0.24, delay: idx * 0.03, ease: [0.16, 1, 0.3, 1] }
+                        : { duration: 0 }
+                    }
                     onClick={() => onOpen(doc.id)}
-                    className="ps-card p-5 text-left flex flex-col justify-between gap-5 min-w-0 overflow-hidden hover:border-[var(--ps-accent)] transition-colors"
+                    className="ps-card p-5 text-left flex flex-col justify-between gap-5 min-w-0 overflow-hidden hover:border-[var(--ps-accent)] hover:shadow-[var(--ps-shadow-md)] motion-safe:transition-transform motion-safe:duration-150 motion-safe:active:scale-[0.99]"
                   >
                     <div className="space-y-2.5 min-w-0">
                       <div className="flex items-center justify-between gap-2">
@@ -435,7 +453,7 @@ export function HomeLibraryView({
                       <span className="truncate">{folderLabel(doc.id)}</span>
                       <span>已读 {percent}%</span>
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
