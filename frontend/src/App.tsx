@@ -1,6 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
+import { MotionConfig } from 'motion/react';
 import { GlobalAudioBridge } from './components/GlobalAudioBridge';
 import { UploadQueueBridge } from './components/UploadQueueBridge';
+import { LaunchSplash, shouldShowLaunchSplash } from './components/LaunchSplash';
 import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, startTransition, addTransitionType, ViewTransition, lazy, Suspense } from 'react';
 import { AppShell } from './components/AppShell';
 import { AboutDialog } from './components/AboutDialog';
@@ -59,7 +61,32 @@ const routeClasses = {
   default: 'none',
   'nav-forward': 'nav-forward',
   'nav-back': 'nav-back',
+  'nav-lateral': 'nav-lateral',
 } as const;
+
+type NavTransitionDirection = 'nav-forward' | 'nav-back' | 'nav-lateral';
+
+function classifyNavTransition(from: AppView, to: AppView): NavTransitionDirection {
+  if (to === 'reader' && (from === 'home' || from === 'inbox' || from === 'tree' || from === 'archive')) {
+    return 'nav-forward';
+  }
+  if (from === 'reader' && (to === 'home' || to === 'inbox' || to === 'tree' || to === 'archive')) {
+    return 'nav-back';
+  }
+  if (to === 'player' && (from === 'home' || from === 'reader' || from === 'archive')) {
+    return 'nav-forward';
+  }
+  if (from === 'player' && (to === 'reader' || to === 'archive' || to === 'home')) {
+    return 'nav-back';
+  }
+  if (from === 'resources' && (to === 'restore' || to === 'audio-resources')) {
+    return 'nav-forward';
+  }
+  if ((from === 'restore' || from === 'audio-resources') && to === 'resources') {
+    return 'nav-back';
+  }
+  return 'nav-lateral';
+}
 
 function RouteFallback() {
   return (
@@ -71,6 +98,8 @@ function RouteFallback() {
 
 export default function App() {
   const [currentView, setCurrentView] = useState<AppView>('home');
+  const [splashOpen, setSplashOpen] = useState<boolean>(() => shouldShowLaunchSplash());
+  const handleSplashComplete = useCallback(() => setSplashOpen(false), []);
   const {
     theme,
     aesthetic,
@@ -278,7 +307,7 @@ export default function App() {
   const loadedReader = useRef<typeof import('./pages/Reader').default | null>(null);
   const Reader = loadedReader.current ?? LazyReader;
   const routeIntent = useRef(0);
-  const showView = useCallback(async (to: AppView, direction: 'nav-forward' | 'nav-back') => {
+  const showView = useCallback(async (to: AppView, direction: NavTransitionDirection) => {
     const intent = ++routeIntent.current;
     pendingViewRef.current = to;
     if (to === 'reader') {
@@ -329,8 +358,8 @@ export default function App() {
       }
     }
 
-    const goingBack = isHomeView(nextView) || (from === 'player' && nextView === 'reader');
-    void showView(nextView, goingBack ? 'nav-back' : 'nav-forward');
+    const direction = classifyNavTransition(from, nextView);
+    void showView(nextView, direction);
   }, [showView]);
 
   useLayoutEffect(() => {
@@ -344,7 +373,7 @@ export default function App() {
         if (reader) reader.dataset.leaving = 'true';
       }
       await applyNavigationTransition({ from, to: target, reason });
-      if (!await showView(target, 'nav-back')) return;
+      if (!await showView(target, classifyNavTransition(from, target))) return;
       if (typeof window !== 'undefined' && reason !== 'history') {
         if (isHomeView(target)) {
           window.history.replaceState(getRootNavState(), '');
@@ -477,7 +506,14 @@ export default function App() {
   }, [navigateTo]);
 
   useEffect(() => {
+    if (tempSession || quickLookup) {
+      setSplashOpen(false);
+    }
+  }, [tempSession, quickLookup]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (splashOpen) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         handleOpenSearch();
@@ -485,10 +521,11 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleOpenSearch]);
+  }, [handleOpenSearch, splashOpen]);
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
+      <LaunchSplash open={splashOpen} onComplete={handleSplashComplete} />
       <div className="relative z-[202]">
         <ShareInbox onRead={doc => {
           setCurrentReadingDocument(doc);
@@ -539,7 +576,21 @@ export default function App() {
         onOpenCapture={handleOpenCapture}
         onOpenAbout={() => showAbout(true)}
       >
-        <div className="page-content" data-fallback-motion={typeof document === 'undefined' || typeof document.startViewTransition !== 'function'} data-view={currentView}>
+        <div
+          className="page-content"
+          data-fallback-motion={
+            !(
+              typeof document !== 'undefined' &&
+              typeof document.startViewTransition === 'function' &&
+              typeof CSS !== 'undefined' &&
+              typeof CSS.supports === 'function' &&
+              CSS.supports('view-transition-class', 'pagesail') &&
+              typeof (globalThis as { ViewTransition?: { prototype: object } }).ViewTransition !== 'undefined' &&
+              'types' in (globalThis as { ViewTransition: { prototype: object } }).ViewTransition.prototype
+            )
+          }
+          data-view={currentView}
+        >
           {(currentView === 'home' || (currentView === 'reader' && readerOrigin.current === 'home')) && (
             <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
               <Home active={currentView === 'home'} onNavigate={navigateTo} isAboutOpen={aboutOpen} setIsAboutOpen={showAbout} />
@@ -606,9 +657,14 @@ export default function App() {
               </ViewTransition>
             )}
           </Suspense>
-          <AboutDialog open={aboutOpen} isDarkMode={theme === 'dark'} onClose={() => showAbout(false)} />
+          <AboutDialog
+            open={aboutOpen}
+            isDarkMode={theme === 'dark'}
+            onClose={() => showAbout(false)}
+            onReplaySplash={() => setSplashOpen(true)}
+          />
         </div>
       </AppShell>
-    </>
+    </MotionConfig>
   );
 }

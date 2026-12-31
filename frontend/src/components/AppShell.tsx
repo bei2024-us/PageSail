@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   Compass,
@@ -285,22 +286,30 @@ export function AppShell({
                 aria-current={item.active ? 'page' : undefined}
                 title={collapsed ? item.label : undefined}
                 className={cn(
-                  'w-full flex items-center rounded-[10px] text-[13.5px] font-medium transition-colors',
+                  'relative w-full flex items-center rounded-[10px] text-[13.5px] font-medium transition-colors',
                   collapsed ? 'justify-center h-10 px-0' : 'gap-2.5 h-10 px-3',
                   item.active
-                    ? 'bg-[var(--ps-surface)] text-[var(--ps-ink)] shadow-[var(--ps-shadow-sm)] border border-[var(--ps-border)]'
-                    : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)] border border-transparent',
+                    ? 'text-[var(--ps-ink)]'
+                    : 'text-[var(--ps-ink-secondary)] hover:bg-[var(--ps-surface-tint)] hover:text-[var(--ps-ink)]',
                 )}
               >
+                {item.active && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    aria-hidden="true"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="pointer-events-none absolute inset-0 rounded-[10px] bg-[var(--ps-surface)] border border-[var(--ps-border)] shadow-[var(--ps-shadow-sm)]"
+                  />
+                )}
                 <Icon
                   className={cn(
-                    'w-[17px] h-[17px] shrink-0',
+                    'relative z-10 w-[17px] h-[17px] shrink-0',
                     item.active ? 'text-[var(--ps-accent)]' : 'text-[var(--ps-ink-muted)]',
                   )}
                 />
-                {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                {!collapsed && <span className="relative z-10 truncate flex-1 text-left">{item.label}</span>}
                 {!collapsed && item.badge !== undefined && (
-                  <span className="ps-tag bg-[var(--ps-warn-soft)] text-[var(--ps-warn)] tabular-nums">
+                  <span className="relative z-10 ps-tag bg-[var(--ps-warn-soft)] text-[var(--ps-warn)] tabular-nums">
                     {item.badge}
                   </span>
                 )}
@@ -424,37 +433,46 @@ export function AppShell({
         </main>
 
         {/* Active Mini Audio Bar */}
-        {showMiniPlayer && (
-          <div className="fixed bottom-16 lg:bottom-5 left-3 right-3 lg:left-auto lg:right-6 lg:w-[340px] z-30 flex items-center gap-3 p-2.5 rounded-[14px] bg-[var(--ps-surface-raised)] border border-[var(--ps-border)] shadow-[var(--ps-shadow-md)]">
-            <button
-              type="button"
-              onClick={() => onNavigate('player')}
-              className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+        <AnimatePresence>
+          {showMiniPlayer && (
+            <motion.div
+              key="global-mini-player"
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 16 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed bottom-16 lg:bottom-5 left-3 right-3 lg:left-auto lg:right-6 lg:w-[340px] z-30 flex items-center gap-3 p-2.5 rounded-[14px] bg-[var(--ps-surface-raised)] border border-[var(--ps-border)] shadow-[var(--ps-shadow-md)]"
             >
-              <img
-                src={miniCover}
-                alt=""
-                className="w-10 h-10 rounded-lg object-cover shrink-0 ps-artwork-adaptive"
-              />
-              <div className="min-w-0">
-                <p className="text-[13px] font-medium truncate text-[var(--ps-ink)]">
-                  {miniTitle}
-                </p>
-                <p className="text-[11.5px] text-[var(--ps-ink-muted)] tabular-nums">
-                  {formatTime(currentTime)} / {formatTime(duration)}
-                </p>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={togglePlay}
-              aria-label={isPlaying ? '暂停播放' : '继续播放'}
-              className="grid place-items-center w-9 h-9 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] shrink-0"
-            >
-              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => onNavigate('player')}
+                className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+              >
+                <img
+                  src={miniCover}
+                  alt=""
+                  className="w-10 h-10 rounded-lg object-cover shrink-0 ps-artwork-adaptive"
+                />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium truncate text-[var(--ps-ink)]">
+                    {miniTitle}
+                  </p>
+                  <p className="text-[11.5px] text-[var(--ps-ink-muted)] tabular-nums">
+                    {formatTime(currentTime)} / {formatTime(duration)}
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={isPlaying ? '暂停播放' : '继续播放'}
+                className="grid place-items-center w-9 h-9 rounded-full bg-[var(--ps-accent)] text-[var(--ps-accent-ink)] shrink-0 motion-safe:transition-transform motion-safe:active:scale-95"
+              >
+                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Mobile Bottom 4-Tab Bar */}
         <nav

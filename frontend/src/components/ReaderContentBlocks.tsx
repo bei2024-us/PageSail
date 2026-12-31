@@ -192,21 +192,27 @@ export const ReaderBlockView = memo(function ReaderBlockView({
         />
       )}
       {translationViewMode === 'translated' && !isTranslationSkipped && translatedText ? (
-        <div
+        <motion.div
           data-testid="reader-translated-block"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
           className={cn(
             'font-sans text-[0.98em] leading-relaxed',
             isDarkMode ? 'text-[#E2E4EC]' : 'text-[#242934]',
           )}
         >
           <MathRichText text={translatedText} components={markdownImageComponents} />
-        </div>
+        </motion.div>
       ) : (
         renderBlockBody(block)
       )}
       {translationViewMode === 'bilingual' && !isTranslationSkipped && translatedText ? (
-        <div
+        <motion.div
           data-testid="reader-bilingual-translation"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
           className="mt-2 rounded-lg border-l-2 px-3 py-2 font-sans text-[0.93em] leading-relaxed"
           style={{
             borderLeftColor: 'var(--ps-accent)',
@@ -215,7 +221,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
           }}
         >
           <MathRichText text={translatedText} components={markdownImageComponents} />
-        </div>
+        </motion.div>
       ) : null}
       {translationViewMode !== 'original' && !isTranslationSkipped && !translatedText && isTranslationPending ? (
         <span className={cn('mt-1 inline-block rounded-full px-2 py-0.5 font-sans text-[10px] opacity-65', isDarkMode ? 'bg-white/10' : 'bg-black/5')}>

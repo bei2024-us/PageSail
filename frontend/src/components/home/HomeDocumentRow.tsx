@@ -61,7 +61,7 @@ export function HomeDocumentRow({
         type="button"
         aria-pressed={selecting ? selected : undefined}
         onClick={() => (selecting ? onSelectToggle(doc.id) : onOpen(doc.id))}
-        className="flex flex-1 min-w-0 items-center gap-3.5 text-left"
+        className="flex flex-1 min-w-0 items-center gap-3.5 text-left motion-safe:transition-transform motion-safe:duration-150 motion-safe:active:scale-[0.99]"
       >
         <span
           className={cn(

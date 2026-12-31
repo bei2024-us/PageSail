@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { motion } from 'motion/react';
 import type { AppView } from '../lib/navigation';
 
 export interface SectionTabItem {
@@ -68,9 +69,18 @@ export function SectionSubNav({
                   data-active={active}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => onNavigate(tab.view)}
-                  className="ps-tab"
+                  className="ps-tab ps-tab-animated"
                 >
                   {tab.label}
+                  {active && (
+                    <motion.span
+                      layoutId="section-subnav-indicator"
+                      aria-hidden="true"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                      className="pointer-events-none absolute inset-x-0 -bottom-px h-[2px] rounded-t-sm"
+                      style={{ backgroundColor: 'var(--ps-accent)' }}
+                    />
+                  )}
                 </button>
               );
             })}
