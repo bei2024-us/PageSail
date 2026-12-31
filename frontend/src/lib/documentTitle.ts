@@ -109,3 +109,26 @@ export const extractPlainTextPreview = (
     .trim()
     .slice(0, maxChars);
 };
+
+export const formatInsightExcerpt = (
+  rawContent: string | null | undefined,
+  maxChars = 420,
+): string => {
+  if (!rawContent) return '';
+  const protectedMath = protectMathSpans(rawContent);
+  const cleaned = protectedMath.restore(
+    protectedMath.text
+      .replace(IMAGE_MARKDOWN_PATTERN, '')
+      .replace(LINK_PATTERN, '$1')
+      .replace(/^\s*#{1,6}\s+/gm, '')
+      .replace(/[ \t]+#+[ \t]*$/gm, '')
+      // Remove only broken malformed `<sup1</sup>` artifacts without stripping valid superscripts.
+      .replace(/<sup\d*<\/sup>/gi, '')
+      // Unwrap only non-semantic container tags so math superscripts (`x<sup>2</sup>`) and comparisons (`a<b and c>d`) stay intact.
+      .replace(/<\/?(?:span|div|section|article|font)\b[^>]*>/gi, '')
+      .replace(/&(amp|lt|gt|quot|#39|nbsp);/gi, (entity) => HTML_ENTITY_MAP[entity.toLowerCase()] ?? entity)
+      .replace(/\s+/g, ' ')
+      .trim(),
+  );
+  return mathAwareExcerpt(cleaned, maxChars);
+};

@@ -1,16 +1,16 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Compass, FileText, Headphones, Highlighter, Pause, PenLine, Play, X } from 'lucide-react';
-import type { CSSProperties, Dispatch, SetStateAction } from 'react';
+import { Headphones, Highlighter, Pause, PenLine, Play, X } from 'lucide-react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { Connection } from '../../offline/connections';
-import { sheetMotion } from '../../lib/sheetMotion';
 import { selectSkyWhisperHits } from '../../lib/readerTieredQa';
 import { cn } from '../../lib/utils';
 import { addReaderAnnotation, isReaderAnnotationLimitReached } from '../../offline/readerAnnotations';
+import type { InsightData } from '../../store/useAppStore';
 import type { DocumentItem } from '../../types/document';
 import type { RagInlineHit } from '../../types/rag';
-import { MathRichText } from '../MathRichText';
 import { RecallPicker } from '../RecallPicker';
 import { SkyModeWhisperCard } from '../SkyModeWhisperCard';
+import { ReaderInsightPopover } from './ReaderInsightPopover';
 
 export function ReaderOverlays({
   isDarkMode,
@@ -38,6 +38,8 @@ export function ReaderOverlays({
   currentInsight,
   closeInsight,
   insightAnchor,
+  insightTriggerRef,
+  onOpenAllClues,
   handleOpenRagSourceDoc,
   effectiveReadingMode,
   inspectorOpen,
@@ -79,9 +81,11 @@ export function ReaderOverlays({
   sourceJumpNotice: string | null;
   showSourceJumpNotice: (message: string) => void;
   isInsightOpen: boolean;
-  currentInsight: { text: string; citations: { id: string; title: string; docId?: string; content?: string }[] } | null;
+  currentInsight: InsightData;
   closeInsight: () => void;
   insightAnchor: DOMRect | null;
+  insightTriggerRef: RefObject<HTMLElement | null>;
+  onOpenAllClues?: () => void;
   handleOpenRagSourceDoc: (docId: string, snippet: string | null | undefined) => Promise<void>;
   effectiveReadingMode: string;
   inspectorOpen: boolean;
@@ -247,63 +251,19 @@ export function ReaderOverlays({
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {isInsightOpen && currentInsight && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              onClick={closeInsight}
-              className="fixed inset-0 bg-black/20 z-[60]"
-            />
-            <motion.div
-              {...sheetMotion(matchMedia('(min-width: 1000px) and (orientation: landscape)').matches)}
-              style={insightAnchor ? ({ '--insight-left': `${insightAnchor.right + 12}px`, '--insight-top': `${insightAnchor.top}px` } as CSSProperties) : undefined}
-              className={`reader-insight fixed bottom-0 left-0 right-0 max-w-[480px] mx-auto h-[55vh] backdrop-blur-2xl rounded-t-[32px] z-[61] shadow-[0_-10px_40px_rgba(0,0,0,0.08)] flex flex-col font-sans border transition-colors duration-700 ${isDarkMode ? 'bg-[#1C1C1E]/90 border-gray-800' : 'bg-white/90 border-white/50'}`}
-            >
-              <div className="flex justify-center pt-4 pb-2">
-                <div className={`w-12 h-1.5 rounded-full ${isDarkMode ? 'bg-gray-600' : 'bg-gray-300/80'}`} />
-              </div>
-              <div className="px-6 py-4 flex-1 overflow-y-auto hide-scrollbar">
-                <div className="flex items-center gap-2 mb-5">
-                  <Compass className="w-4 h-4" style={{ color: 'var(--ps-accent)' }} />
-                  <h3 className="text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--ps-accent)' }}>
-                    关联洞察
-                  </h3>
-                </div>
-                <div className={`leading-[1.7] text-[15px] mb-8 transition-colors duration-700 ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-                  <MathRichText text={currentInsight.text} />
-                </div>
-                <div className={`mt-auto pt-5 border-t transition-colors duration-700 ${isDarkMode ? 'border-gray-800' : 'border-gray-200/60'}`}>
-                  <h4 className={`text-[11px] font-bold mb-3 uppercase tracking-widest ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`}>溯源参考</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {currentInsight.citations.map((citation) => (
-                      <button
-                        key={citation.id}
-                        onClick={() => {
-                          if (citation.docId) {
-                            void handleOpenRagSourceDoc(citation.docId, citation.content);
-                          } else {
-                            showSourceJumpNotice('该来源未携带文档信息，无法打开');
-                          }
-                        }}
-                        className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium shadow-sm border transition-all ${isDarkMode ? 'bg-gray-800/60 hover:bg-gray-800 text-gray-300 border-gray-700' : 'bg-white/60 hover:bg-white text-gray-700 border-gray-100'}`}
-                      >
-                        <FileText className={`w-3.5 h-3.5 ${isDarkMode ? 'text-gray-500' : 'text-gray-400'}`} />
-                        {citation.title}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+      <ReaderInsightPopover
+        open={isInsightOpen}
+        insight={currentInsight}
+        anchorRect={insightAnchor}
+        triggerRef={insightTriggerRef}
+        onClose={closeInsight}
+        onOpenSourceDoc={handleOpenRagSourceDoc}
+        onMissingSourceDoc={() => showSourceJumpNotice('该来源未携带文档信息，无法打开')}
+        onOpenAllClues={onOpenAllClues}
+        inspectorOpen={inspectorOpen}
+      />
 
-      {effectiveReadingMode === 'sky' && !inspectorOpen && effectiveLayoutMode !== 'original_pdf' && (
+      {effectiveReadingMode === 'sky' && !inspectorOpen && !isInsightOpen && effectiveLayoutMode !== 'original_pdf' && (
         <SkyModeWhisperCard
           hits={selectSkyWhisperHits(ragHits, dismissedSkyKeys, 2, currentReadingDocumentId ?? undefined)}
           titleByDocId={readerTitleByDocId}

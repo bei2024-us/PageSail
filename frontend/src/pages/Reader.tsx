@@ -354,12 +354,6 @@ export default function Reader({
   }, [isReaderQaOpen]);
   const insightTriggerRef = useRef<HTMLElement | null>(null);
   const [insightAnchor, setInsightAnchor] = useState<DOMRect | null>(null);
-  useEffect(() => {
-    if (!isInsightOpen) return;
-    const update = () => setInsightAnchor(insightTriggerRef.current?.getBoundingClientRect() ?? null);
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, [isInsightOpen]);
 
   const [isOutlineOpen, setIsOutlineOpen] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth >= 1200,
@@ -1403,6 +1397,9 @@ export default function Reader({
     setRagError(null);
     setRagTrace(null);
     setWormholeParagraphId(null);
+    closeInsight();
+    setInsightAnchor(null);
+    insightTriggerRef.current = null;
     setRagDebugInfo({
       stage: 'idle',
       activeParagraphId: null,
@@ -1963,7 +1960,19 @@ export default function Reader({
   }, [currentReadingDocument?.id, setReaderQaOpen]);
 
   useEffect(() => {
+    if (!isInsightOpen || !currentInsight) return;
+    const sameDoc = !currentInsight.docId || currentInsight.docId === currentReadingDocumentId;
+    if (!sameDoc) {
+      closeInsight();
+      setInsightAnchor(null);
+      insightTriggerRef.current = null;
+    }
+  }, [isInsightOpen, currentInsight, currentReadingDocumentId, closeInsight]);
+
+  useEffect(() => {
     return () => {
+      closeInsight();
+      insightTriggerRef.current = null;
       ragCloudAbortControllerRef.current?.abort();
       ragCloudAbortControllerRef.current = null;
       if (wormholeTimerRef.current) {
@@ -2112,23 +2121,61 @@ export default function Reader({
     const citationTitle = selectedHit.doc_id
       ? findDocumentById(selectedHit.doc_id)?.title || `关联文档片段 · ${selectedHit.doc_id.slice(0, 8)}`
       : '关联文档片段';
+    const sourceLabel =
+      selectedHit.rag_hit_source === 'cloud'
+        ? '云端增强'
+        : selectedHit.rag_hit_source === 'on_device_vector'
+          ? '端侧语义'
+          : selectedHit.rag_hit_source === 'bm25_local' || selectedHit.rag_hit_source === 'local'
+            ? '本地联想'
+            : '相关线索';
+    const relatedCount = selectSkyWhisperHits(
+      ragHits,
+      dismissedSkyKeys,
+      6,
+      currentReadingDocumentId ?? undefined,
+    ).length;
+    const isActiveTrigger =
+      isInsightOpen &&
+      currentInsight?.docId === currentReadingDocumentId &&
+      currentInsight?.chunkId === selectedHit.chunk_id &&
+      currentInsight?.paragraphId === paragraphId &&
+      currentInsight?.phrase === phrase;
 
     return (
       <>
         {renderInlineMarkdown(before, `${paragraphId}-before`)}
-        <motion.span
-          whileTap={{ scale: 0.98 }}
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={isActiveTrigger}
           onClick={(event) => {
+            event.stopPropagation();
+            if (isActiveTrigger) {
+              closeInsight();
+              setInsightAnchor(null);
+              insightTriggerRef.current = null;
+              return;
+            }
             insightTriggerRef.current = event.currentTarget;
             setInsightAnchor(event.currentTarget.getBoundingClientRect());
             openInsight({
               text: selectedHit.content,
+              docId: currentReadingDocumentId,
+              chunkId: selectedHit.chunk_id,
+              phrase,
+              sourceLabel,
+              relatedCount,
+              paragraphId,
+              isSameDoc: selectedHit.doc_id === currentReadingDocumentId,
               citations: [
                 {
                   id: selectedHit.chunk_id,
                   title: citationTitle,
                   docId: selectedHit.doc_id,
                   content: selectedHit.content,
+                  sectionTitle: selectedHit.section_title ?? null,
+                  sourceLabel,
                 },
               ],
             });
@@ -2138,16 +2185,10 @@ export default function Reader({
               stage: ragDebugInfo.stage,
             });
           }}
-          className={cn(
-            "wavy-underline cursor-pointer",
-            isDarkMode ? "wavy-underline-dark" : "wavy-underline-light",
-            isDarkMode ? "text-gray-100" : "text-gray-900"
-          )}
-          animate={{ opacity: [0.8, 1, 0.8] }}
-          transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
+          className="wavy-underline cursor-pointer"
         >
           {renderInlineMarkdown(phrase, `${paragraphId}-highlight`)}
-        </motion.span>
+        </button>
         {renderInlineMarkdown(after, `${paragraphId}-after`)}
       </>
     );
@@ -3495,6 +3536,11 @@ export default function Reader({
         currentInsight={currentInsight}
         closeInsight={closeInsight}
         insightAnchor={insightAnchor}
+        insightTriggerRef={insightTriggerRef}
+        onOpenAllClues={() => {
+          setInspectorTab('clues');
+          setInspectorOpen(true);
+        }}
         handleOpenRagSourceDoc={handleOpenRagSourceDoc}
         effectiveReadingMode={effectiveReadingMode}
         inspectorOpen={inspectorOpen}
