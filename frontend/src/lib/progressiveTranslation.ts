@@ -10,6 +10,53 @@ export type TranslatableBlock = {
 };
 
 export const MAX_TRANSLATION_SEGMENT_CHARS = 8000;
+export const DOC_TITLE_TRANSLATION_ANCHOR_PREFIX = '__doc_title__:';
+
+export function buildDocTitleAnchorId(title: string): string {
+  const normalized = (title || '').trim();
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ ((code << 5) | (code >>> 11)), 0x85ebca6b);
+  }
+  const hex = `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+  return `${DOC_TITLE_TRANSLATION_ANCHOR_PREFIX}${hex}`;
+}
+
+export function isDocTitleTranslationAnchorId(anchorId: string | null | undefined): boolean {
+  return (
+    anchorId === '__doc_title__' ||
+    (typeof anchorId === 'string' && anchorId.startsWith(DOC_TITLE_TRANSLATION_ANCHOR_PREFIX))
+  );
+}
+
+export function findMatchingSingleHeadingBlock(
+  blocks: ReadonlyArray<TranslatableBlock>,
+  documentTitle?: string,
+): TranslatableBlock | null {
+  const normalizedTitle = (documentTitle || '').replace(/\s+/g, ' ').trim();
+  if (!normalizedTitle || blocks.length !== 1) return null;
+  const only = blocks[0];
+  if (!only || only.kind !== 'heading') return null;
+  const headingText = (only.plainText || only.markdown.replace(/^#{1,6}\s+/, ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+  return headingText === normalizedTitle ? only : null;
+}
+
+function getEligibleTitleForTranslation(
+  blocks: ReadonlyArray<TranslatableBlock>,
+  documentTitle: string | undefined,
+  targetLang?: TargetLang,
+): { anchorId: string; text: string } | null {
+  const trimmed = (documentTitle || '').trim();
+  if (!trimmed || trimmed.length > MAX_TRANSLATION_SEGMENT_CHARS) return null;
+  if (findMatchingSingleHeadingBlock(blocks, trimmed)) return null;
+  if (isSkippableForTargetLang(trimmed, targetLang)) return null;
+  return { anchorId: buildDocTitleAnchorId(trimmed), text: trimmed };
+}
 
 const MARKDOWN_IMAGE_RE = /^!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)$/;
 const LETTER_OR_CJK_RE = /[\p{L}]/u;
@@ -142,6 +189,14 @@ export function pickDefaultTargetLang(sourceLang: TargetLang | null): TargetLang
   return sourceLang === 'zh-CN' ? 'en' : 'zh-CN';
 }
 
+export function pickSelectionTargetLang(text: string): TargetLang {
+  const prose = stripNonProseForLangDetect(text || '');
+  const { han, kana, latin } = countProseScripts(prose);
+  if (kana >= 2) return 'zh-CN';
+  if (han >= 2 && kana === 0 && han * 3 >= latin) return 'en';
+  return 'zh-CN';
+}
+
 function chooseSplitPoint(text: string, start: number, maxChars: number): number {
   const hardEnd = Math.min(text.length, start + maxChars);
   if (hardEnd >= text.length) return text.length;
@@ -237,30 +292,51 @@ export function buildTranslationBatches(params: {
   cachedAnchorIds: ReadonlySet<string>;
   batchSize?: number;
   targetLang?: TargetLang;
+  prioritizeHeadings?: boolean;
+  documentTitle?: string;
 }): TranslationAnchorInput[][] {
-  const { blocks, activeIndex, cachedAnchorIds, targetLang } = params;
+  const { blocks, activeIndex, cachedAnchorIds, targetLang, prioritizeHeadings = false, documentTitle } = params;
   const batchSize = Math.max(1, Math.min(8, Math.round(params.batchSize ?? 4)));
-  if (blocks.length === 0) return [];
-
-  const safeActive = Math.max(0, Math.min(blocks.length - 1, activeIndex));
-  const windowStart = Math.max(0, safeActive - 1);
-  const windowEnd = Math.min(blocks.length - 1, safeActive + 3);
-
-  const orderedIndices: number[] = [];
-  for (let i = windowStart; i <= windowEnd; i += 1) orderedIndices.push(i);
-  for (let i = windowEnd + 1; i < blocks.length; i += 1) orderedIndices.push(i);
-  for (let i = windowStart - 1; i >= 0; i -= 1) orderedIndices.push(i);
-
   const pending: TranslationAnchorInput[] = [];
   const seen = new Set<string>();
-  for (const idx of orderedIndices) {
-    const block = blocks[idx];
-    if (!block?.id) continue;
-    const segments = splitTranslationBlockSegments(block, MAX_TRANSLATION_SEGMENT_CHARS, targetLang);
-    for (const segment of segments) {
-      if (seen.has(segment.anchor_id) || cachedAnchorIds.has(segment.anchor_id)) continue;
-      seen.add(segment.anchor_id);
-      pending.push(segment);
+
+  const eligibleTitle = getEligibleTitleForTranslation(blocks, documentTitle, targetLang);
+  if (eligibleTitle && !cachedAnchorIds.has(eligibleTitle.anchorId)) {
+    seen.add(eligibleTitle.anchorId);
+    pending.push({ anchor_id: eligibleTitle.anchorId, text: eligibleTitle.text });
+  }
+
+  if (blocks.length > 0) {
+    const safeActive = Math.max(0, Math.min(blocks.length - 1, activeIndex));
+    const windowStart = Math.max(0, safeActive - 1);
+    const windowEnd = Math.min(blocks.length - 1, safeActive + 3);
+
+    const orderedIndices: number[] = [];
+    const queuedIdx = new Set<number>();
+    const pushIndex = (idx: number) => {
+      if (queuedIdx.has(idx)) return;
+      queuedIdx.add(idx);
+      orderedIndices.push(idx);
+    };
+
+    for (let i = windowStart; i <= windowEnd; i += 1) pushIndex(i);
+    if (prioritizeHeadings) {
+      for (let i = 0; i < blocks.length; i += 1) {
+        if (blocks[i]?.kind === 'heading') pushIndex(i);
+      }
+    }
+    for (let i = windowEnd + 1; i < blocks.length; i += 1) pushIndex(i);
+    for (let i = windowStart - 1; i >= 0; i -= 1) pushIndex(i);
+
+    for (const idx of orderedIndices) {
+      const block = blocks[idx];
+      if (!block?.id) continue;
+      const segments = splitTranslationBlockSegments(block, MAX_TRANSLATION_SEGMENT_CHARS, targetLang);
+      for (const segment of segments) {
+        if (seen.has(segment.anchor_id) || cachedAnchorIds.has(segment.anchor_id)) continue;
+        seen.add(segment.anchor_id);
+        pending.push(segment);
+      }
     }
   }
 
@@ -275,6 +351,7 @@ export function computeTranslationProgress(
   blocks: TranslatableBlock[],
   translatedMap: Readonly<Record<string, TranslationItem | undefined>>,
   targetLang?: TargetLang,
+  documentTitle?: string,
 ): {
   totalTranslatable: number;
   translatedCount: number;
@@ -283,6 +360,14 @@ export function computeTranslationProgress(
   let totalTranslatable = 0;
   let translatedCount = 0;
   let skippedCount = 0;
+  const eligibleTitle = getEligibleTitleForTranslation(blocks, documentTitle, targetLang);
+  if (eligibleTitle) {
+    totalTranslatable += 1;
+    const titleItem = translatedMap[eligibleTitle.anchorId];
+    if (titleItem && !titleItem.skipped && titleItem.translated_text?.trim()) {
+      translatedCount += 1;
+    }
+  }
   for (const block of blocks) {
     if (isSkippableForTargetLang(block.markdown || '', targetLang)) {
       skippedCount += 1;

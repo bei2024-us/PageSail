@@ -409,3 +409,28 @@ def test_list_episodes_passes_json_string_to_postgrest_contains(monkeypatch):
     assert col == "source_doc_ids"
     assert isinstance(val, str), f"JSONB contains requires JSON string, got {type(val).__name__}"
     assert json.loads(val) == [target_doc]
+
+
+def test_planner_prompts_forbid_fabricated_host_persona():
+    from app.services import podcast_planner_service as planner
+
+    assert "严禁虚构主持人个人经历" in planner._WRITER
+    assert "这篇资料讨论了" in planner._WRITER
+    assert 'category="fabricated_persona"' in planner._CRITIC
+    assert "approved=false" in planner._CRITIC
+
+
+def test_critic_fabricated_persona_forces_revision_even_if_approved():
+    fabricated_review = json.dumps({
+        "approved": True,
+        "score": 8,
+        "issues": [{"segment_idx": 0, "category": "fabricated_persona", "suggestion": "改为中立资料视角开场"}],
+        "global_feedback": "去除第一人称写文叙述",
+    })
+    rewritten = "这篇资料讨论了语义检索在记忆回溯中的作用。"
+    complete = Mock(side_effect=[_draft(text="上周我写了一篇文章。"), fabricated_review, _draft(text=rewritten)])
+    plan = _plan(complete, host_mode="dual", host_a="Serena", host_b="Neil")
+    assert complete.call_count == 3
+    assert plan.review_meta["approved"] is False
+    assert plan.review_meta["revised"] is True
+    assert plan.segments[0].text == rewritten

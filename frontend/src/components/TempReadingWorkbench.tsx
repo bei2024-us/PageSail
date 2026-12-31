@@ -74,10 +74,12 @@ import { LocalPdfViewer } from './LocalPdfViewer';
 import { MathRichText } from './MathRichText';
 import { ActionChecklistItemCard } from './ActionChecklistItemCard';
 import {
+  TARGET_LANG_LABELS,
   TARGET_LANG_OPTIONS,
   translateEphemeralSelection,
   type TargetLang,
 } from '../api/translations';
+import { isBlockAlreadyInTargetLang, pickSelectionTargetLang } from '../lib/progressiveTranslation';
 import { loadByokConfig } from '../lib/byokPreferences';
 
 export type TempReadingWorkbenchProps = {
@@ -266,6 +268,7 @@ export default function TempReadingWorkbench({
       setEphemeralResult(null);
       setEphemeralError('');
       setActiveSelection(selection);
+      setEphemeralLang(pickSelectionTargetLang(selection.selectedText.trim().slice(0, 3000)));
       setActiveHit(null);
       setQuery(selection.selectedText);
       void runLocalOnlySearch(selection.selectedText);
@@ -1375,6 +1378,11 @@ export default function TempReadingWorkbench({
                           取消
                         </button>
                       </div>
+                      {activeSelection.selectedText.trim() && isBlockAlreadyInTargetLang(activeSelection.selectedText.trim().slice(0, 3000), ephemeralLang) && (
+                        <p role="status" className="text-[11px] opacity-90">
+                          检测到选区已是{TARGET_LANG_LABELS[ephemeralLang]}，可切换目标语言避免重复消耗额度。
+                        </p>
+                      )}
                       {ephemeralError && (
                         <p role="alert" className="text-[var(--ps-danger)]">
                           {ephemeralError}

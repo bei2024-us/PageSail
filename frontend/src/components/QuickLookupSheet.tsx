@@ -36,10 +36,12 @@ import {
 } from '../api/ephemeralPage';
 import { addReaderAnnotation } from '../offline/readerAnnotations';
 import {
+  TARGET_LANG_LABELS,
   TARGET_LANG_OPTIONS,
   translateEphemeralSelection,
   type TargetLang,
 } from '../api/translations';
+import { isBlockAlreadyInTargetLang, pickSelectionTargetLang } from '../lib/progressiveTranslation';
 import { loadByokConfig } from '../lib/byokPreferences';
 import { MathRichText } from './MathRichText';
 import { ActionChecklistItemCard } from './ActionChecklistItemCard';
@@ -102,7 +104,8 @@ export default function QuickLookupSheet({
   const [notice, setNotice] = useState('');
 
   const [translateDisclosureOpen, setTranslateDisclosureOpen] = useState(false);
-  const [targetLang, setTargetLang] = useState<TargetLang>('zh-CN');
+  const [targetLang, setTargetLang] = useState<TargetLang>(() => pickSelectionTargetLang(payload.text.trim().slice(0, 3000)));
+  const userPickedTargetLangRef = useRef(false);
   const [translateBusy, setTranslateBusy] = useState(false);
   const [translatedResult, setTranslatedResult] = useState<{
     lang: TargetLang;
@@ -206,6 +209,8 @@ export default function QuickLookupSheet({
     const trimmed = payload.text.trim();
     queryRef.current = trimmed;
     setQuery(trimmed);
+    userPickedTargetLangRef.current = false;
+    setTargetLang(pickSelectionTargetLang(trimmed.slice(0, 3000)));
     setActiveHit(null);
     setTranslatedResult(null);
     setTranslateError('');
@@ -242,6 +247,9 @@ export default function QuickLookupSheet({
 
   const handleQueryChange = (nextValue: string) => {
     setQuery(nextValue);
+    if (!userPickedTargetLangRef.current && nextValue.trim()) {
+      setTargetLang(pickSelectionTargetLang(nextValue.trim().slice(0, 3000)));
+    }
     setActiveHit(null);
     setTranslateDisclosureOpen(false);
     setCloudDisclosureOpen(false);
@@ -546,7 +554,10 @@ export default function QuickLookupSheet({
                 <select
                   aria-label="临时翻译目标语言"
                   value={targetLang}
-                  onChange={(e) => setTargetLang(e.target.value as TargetLang)}
+                  onChange={(e) => {
+                    userPickedTargetLangRef.current = true;
+                    setTargetLang(e.target.value as TargetLang);
+                  }}
                   className="ps-select px-2 py-1"
                 >
                   {TARGET_LANG_OPTIONS.map((opt) => (
@@ -571,6 +582,11 @@ export default function QuickLookupSheet({
                   取消
                 </button>
               </div>
+              {query.trim() && isBlockAlreadyInTargetLang(query.trim().slice(0, 3000), targetLang) && (
+                <p role="status" className="text-[11px] opacity-90">
+                  检测到选区已是{TARGET_LANG_LABELS[targetLang]}，可切换目标语言避免重复消耗额度。
+                </p>
+              )}
               {translateError && (
                 <p role="alert" className="text-[var(--ps-danger)]">
                   {translateError}

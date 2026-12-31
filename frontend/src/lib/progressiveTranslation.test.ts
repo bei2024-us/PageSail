@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildDocTitleAnchorId,
   buildTranslationBatches,
   computeTranslationProgress,
   detectDominantDocumentLang,
   isBlockAlreadyInTargetLang,
+  isDocTitleTranslationAnchorId,
   isSkippableTranslationBlock,
   pickDefaultTargetLang,
+  pickSelectionTargetLang,
   resolveBlockTranslationText,
   splitTranslationBlockSegments,
 } from './progressiveTranslation';
@@ -220,4 +223,108 @@ test('buildTranslationBatches and computeTranslationProgress respect targetLang 
     ),
     null,
   );
+});
+
+test('pickSelectionTargetLang handles short zh/en/ja snippets', () => {
+  assert.equal(pickSelectionTargetLang('注意力机制'), 'en');
+  assert.equal(pickSelectionTargetLang('使用 LoRA 微调'), 'en');
+  assert.equal(pickSelectionTargetLang('Agentic Memory'), 'zh-CN');
+  assert.equal(pickSelectionTargetLang('これはテスト'), 'zh-CN');
+});
+
+test('buildTranslationBatches prioritizes document title and all headings ahead of distant body blocks', () => {
+  const blocks = [
+    { id: 'h0', kind: 'heading', markdown: '## Earlier Section' },
+    { id: 'p0', kind: 'paragraph', markdown: 'First paragraph.' },
+    { id: 'p1', kind: 'paragraph', markdown: 'Second paragraph.' },
+    { id: 'p2', kind: 'paragraph', markdown: 'Third paragraph.' },
+    { id: 'p3', kind: 'paragraph', markdown: 'Fourth paragraph.' },
+    { id: 'p4', kind: 'paragraph', markdown: 'Fifth paragraph.' },
+    { id: 'h1', kind: 'heading', markdown: '## Later Section One' },
+    { id: 'p5', kind: 'paragraph', markdown: 'Sixth paragraph.' },
+    { id: 'h2', kind: 'heading', markdown: '## Later Section Two' },
+  ];
+
+  const title = 'Paper Main Title';
+  const titleAnchor = buildDocTitleAnchorId(title);
+  assert.ok(isDocTitleTranslationAnchorId(titleAnchor));
+  assert.ok(titleAnchor.length <= 128);
+  assert.notEqual(titleAnchor, buildDocTitleAnchorId('Renamed Paper Title'));
+
+  const batches = buildTranslationBatches({
+    blocks,
+    activeIndex: 3,
+    cachedAnchorIds: new Set(),
+    batchSize: 4,
+    targetLang: 'zh-CN',
+    prioritizeHeadings: true,
+    documentTitle: title,
+  });
+
+  const flat = batches.flat().map((a) => a.anchor_id);
+  // Title first -> viewport [2..6] (includes h1 at index 6) -> remaining headings (h0, h2) -> forward body (p5) -> backward body (p0)
+  assert.deepEqual(flat, [titleAnchor, 'p1', 'p2', 'p3', 'p4', 'h1', 'h0', 'h2', 'p5', 'p0']);
+
+  // Rename invalidates cache automatically because anchor ID includes title fingerprint.
+  const renamedBatches = buildTranslationBatches({
+    blocks: [],
+    activeIndex: 0,
+    cachedAnchorIds: new Set([titleAnchor]),
+    targetLang: 'zh-CN',
+    prioritizeHeadings: true,
+    documentTitle: 'Renamed Paper Title',
+  });
+  assert.equal(renamedBatches.flat()[0].anchor_id, buildDocTitleAnchorId('Renamed Paper Title'));
+
+  // 8000-char title accepted; 8001-char and whitespace titles excluded from batch & progress.
+  const title8000 = 'A'.repeat(8000);
+  const title8001 = 'A'.repeat(8001);
+  assert.equal(
+    buildTranslationBatches({ blocks: [], activeIndex: 0, cachedAnchorIds: new Set(), targetLang: 'zh-CN', documentTitle: title8000 }).flat().length,
+    1,
+  );
+  assert.equal(
+    buildTranslationBatches({ blocks: [], activeIndex: 0, cachedAnchorIds: new Set(), targetLang: 'zh-CN', documentTitle: title8001 }).flat().length,
+    0,
+  );
+  assert.equal(
+    buildTranslationBatches({ blocks: [], activeIndex: 0, cachedAnchorIds: new Set(), targetLang: 'zh-CN', documentTitle: '   ' }).flat().length,
+    0,
+  );
+
+  // Heading-only single-block document must not emit duplicate title + heading anchors.
+  const singleHeading = [{ id: 'rvp-1', kind: 'heading', plainText: 'Same Title', markdown: '# Same Title' }];
+  assert.deepEqual(
+    buildTranslationBatches({ blocks: singleHeading, activeIndex: 0, cachedAnchorIds: new Set(), targetLang: 'zh-CN', prioritizeHeadings: true, documentTitle: 'Same Title' }).flat().map((a) => a.anchor_id),
+    ['rvp-1'],
+  );
+  assert.equal(computeTranslationProgress(singleHeading, {}, 'zh-CN', 'Same Title').totalTranslatable, 1);
+
+  // Chinese title is skipped when targetLang is zh-CN and excluded from progress count.
+  const zhBatches = buildTranslationBatches({
+    blocks: [{ id: 'en1', kind: 'paragraph', markdown: 'Needs translation into Chinese.' }],
+    activeIndex: 0,
+    cachedAnchorIds: new Set(),
+    targetLang: 'zh-CN',
+    prioritizeHeadings: true,
+    documentTitle: '中文主标题无需再翻',
+  });
+  assert.deepEqual(zhBatches.flat().map((a) => a.anchor_id), ['en1']);
+  assert.deepEqual(computeTranslationProgress(blocks, {
+    [titleAnchor]: {
+      anchor_id: titleAnchor,
+      target_lang: 'zh-CN',
+      model_version: 'm1',
+      translated_text: '论文主标题',
+    },
+  }, 'zh-CN', title), {
+    totalTranslatable: 10,
+    translatedCount: 1,
+    skippedCount: 0,
+  });
+  assert.deepEqual(computeTranslationProgress(blocks, {}, 'zh-CN', '中文主标题'), {
+    totalTranslatable: 9,
+    translatedCount: 0,
+    skippedCount: 0,
+  });
 });

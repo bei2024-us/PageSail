@@ -42,6 +42,7 @@ import {
 import {
   buildTranslationBatches,
   computeTranslationProgress,
+  isDocTitleTranslationAnchorId,
   isSkippableForTargetLang,
   resolveBlockTranslationText,
   splitTranslationBlockSegments,
@@ -1200,6 +1201,7 @@ export default function Reader({
     selectTranslationTargetLang,
     confirmSameLanguageTranslation,
     translationsByAnchor,
+    translatedDocumentTitle,
     translationStatus,
     setTranslationStatus,
     translationError,
@@ -1212,10 +1214,16 @@ export default function Reader({
     currentReadingDocumentId,
     parseStatus: currentReadingDocument?.parse_status,
     readingBlocks,
+    readingTitle,
     activeParagraphIndex,
     textFoldLevel,
     effectiveOpenMode,
   });
+
+  const displayedHeaderTitle =
+    translationViewMode === 'translated' && translatedDocumentTitle
+      ? translatedDocumentTitle
+      : readingTitle;
 
   const translatedHeadingMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1976,6 +1984,12 @@ export default function Reader({
       return;
     }
     if (pendingWormholeTarget.docId !== currentReadingDocument.id) {
+      return;
+    }
+
+    if (isDocTitleTranslationAnchorId(pendingWormholeTarget.paragraphId)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setPendingWormholeTarget(null);
       return;
     }
 
@@ -2825,7 +2839,7 @@ export default function Reader({
 
       {/* Unified Prototype 56px Sticky Reader Top Bar */}
       <ReaderTopBar
-        title={readingTitle}
+        title={displayedHeaderTitle}
         onBack={onBack}
         structureRailOpen={isOutlineOpen}
         onToggleStructureRail={() => {
@@ -2935,8 +2949,16 @@ export default function Reader({
                 {/* Pure Prototype Editorial Document Header (no stacked toolbar noise!) */}
                 <header className="space-y-3 pb-6 border-b border-[var(--ps-border)]">
                   <h1 className="font-display text-[26px] sm:text-[32px] font-semibold leading-[1.24] tracking-[-0.02em] text-[var(--ps-ink)]">
-                    <MathRichText text={readingTitle} inline compact />
+                    <MathRichText text={displayedHeaderTitle} inline compact />
                   </h1>
+                  {translationViewMode === 'bilingual' && translatedDocumentTitle && (
+                    <p
+                      data-testid="reader-bilingual-title"
+                      className="text-[18px] sm:text-[20px] font-sans font-medium leading-snug text-[var(--ps-ink-secondary)]"
+                    >
+                      <MathRichText text={translatedDocumentTitle} inline compact />
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] font-sans text-[var(--ps-ink-muted)] tabular-nums">
                     <span>{currentReadingDocument?.document_type === 'voice_note' ? '语音速记' : currentReadingDocument?.document_type === 'arxiv_html' ? 'arXiv 论文' : webSourceUrl ? '网页链接' : hasOriginalPdfSource(currentReadingDocument) ? 'PDF 文档' : '个人笔记'}</span>
                     <span>·</span>
