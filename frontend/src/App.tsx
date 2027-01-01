@@ -653,7 +653,7 @@ export default function App() {
             )}
             {currentView === 'settings' && (
               <ViewTransition default="none" enter={routeClasses} exit={routeClasses}>
-                <Settings onBack={requestBack} />
+                <Settings onBack={requestBack} onNavigate={navigateTo} />
               </ViewTransition>
             )}
           </Suspense>
