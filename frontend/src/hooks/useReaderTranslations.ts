@@ -41,7 +41,7 @@ export function useReaderTranslations({
   readingBlocks,
   readingTitle,
   activeParagraphIndex,
-  textFoldLevel,
+  isTranslationFoldActive,
   effectiveOpenMode,
 }: {
   currentReadingDocumentId: string | null;
@@ -49,7 +49,7 @@ export function useReaderTranslations({
   readingBlocks: ReaderBlock[];
   readingTitle?: string;
   activeParagraphIndex: number;
-  textFoldLevel: string;
+  isTranslationFoldActive: boolean;
   effectiveOpenMode: OpenMode;
 }) {
   const [translationViewMode, setTranslationViewMode] = useState<TranslationViewMode>('original');
@@ -131,7 +131,7 @@ export function useReaderTranslations({
   useEffect(() => {
     if (
       translationViewMode === 'original' ||
-      textFoldLevel !== 'l3_full' ||
+      !isTranslationFoldActive ||
       effectiveOpenMode !== 'library' ||
       !currentReadingDocumentId ||
       (parseStatus && parseStatus !== 'ready') ||
@@ -268,7 +268,7 @@ export function useReaderTranslations({
   }, [
     translationViewMode,
     translationTargetLang,
-    textFoldLevel,
+    isTranslationFoldActive,
     effectiveOpenMode,
     currentReadingDocumentId,
     parseStatus,

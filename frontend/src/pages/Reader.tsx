@@ -17,7 +17,9 @@ import {
   type ReaderBlock,
 } from '../lib/readerBlocks';
 import { TextFoldToggle, TextFoldView } from '../components/TextFoldView';
-import type { TextFoldLevel } from '../lib/textFold';
+import { TextFoldStreamBanner } from '../components/reader/TextFoldStreamBanner';
+import { resolveParagraphFoldLevel } from '../lib/textFold';
+import { useReaderTextFold } from '../hooks/useReaderTextFold';
 import {
   ReaderTranslationBar,
   type ReaderTranslationStatus,
@@ -406,7 +408,6 @@ export default function Reader({
     loadReadingModePreference(getOrCreateDeviceUUID()),
   );
   const [layoutMode, setLayoutMode] = useState<ReaderLayoutMode>('markdown');
-  const [textFoldLevel, setTextFoldLevel] = useState<TextFoldLevel>('l3_full');
   const [purposeSaving, setPurposeSaving] = useState(false);
   const [dismissedSkyKeys, setDismissedSkyKeys] = useState<Set<string>>(() => new Set());
   const skyRagCacheRef = useRef<Map<string, ReaderRagDisplayState>>(new Map());
@@ -544,6 +545,37 @@ export default function Reader({
     () => buildReaderBlocks(readingSourceContent, readingTitle, readingFallbackParagraphs),
     [readingFallbackParagraphs, readingSourceContent, readingTitle],
   );
+  // Derive passive fetch permission directly from effective reading/open mode
+  // so Reader's first render frame never leaks a passive call while activeView is still 'home'.
+  const allowTextFoldPassiveFetch =
+    effectiveOpenMode === 'library' && effectiveReadingMode !== 'immersive';
+  const allowTextFoldManualFetch =
+    effectiveOpenMode === 'library' &&
+    Boolean(currentReadingDocument) &&
+    currentReadingDocument?.parse_status === 'ready';
+  const {
+    textFoldLevel,
+    setGlobalFoldLevel: setTextFoldLevel,
+    paragraphFoldOverrides,
+    overrideCount: textFoldOverrideCount,
+    setParagraphFoldLevel,
+    expandParagraphToFull,
+    resetParagraphOverrides,
+    studyGuide: textFoldGuide,
+    generatingMap: generatingTextFoldMap,
+    generatingFolds: generatingTextFoldFolds,
+    foldError: textFoldError,
+    mergedFolds: mergedTextFolds,
+    triggerStudyMapGenerate,
+    triggerAiFoldAnalysis,
+  } = useReaderTextFold({
+    docId: currentReadingDocumentId,
+    blocks: readingBlocks,
+    allowPassiveFetch: allowTextFoldPassiveFetch,
+    allowManualFetch: allowTextFoldManualFetch,
+    shortcutsEnabled: Boolean(!readerReadBlockReason && currentReadingDocument),
+  });
+  const isTranslationFoldActive = textFoldLevel !== 'l1_map';
   const readingParagraphIds = useMemo(
     () => readingBlocks.map((block) => block.id),
     [readingBlocks],
@@ -785,9 +817,9 @@ export default function Reader({
   }, [layoutMode, textFoldLevel, readingBlocks, renderedBlockLimit]);
 
   const jumpToOutlineParagraph = (paragraphId: string) => {
-    if (textFoldLevel !== 'l3_full') {
+    if (textFoldLevel === 'l1_map') {
       pendingOutlineParagraphRef.current = paragraphId;
-      setTextFoldLevel('l3_full');
+      setTextFoldLevel('l4_full');
       return;
     }
     scrollToReaderParagraph(paragraphId);
@@ -795,7 +827,7 @@ export default function Reader({
 
   useEffect(() => {
     const paragraphId = pendingOutlineParagraphRef.current;
-    if (!paragraphId || textFoldLevel !== 'l3_full' || readingBlocks.length === 0) return;
+    if (!paragraphId || textFoldLevel === 'l1_map' || readingBlocks.length === 0) return;
     pendingOutlineParagraphRef.current = null;
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
@@ -1210,7 +1242,7 @@ export default function Reader({
     readingBlocks,
     readingTitle,
     activeParagraphIndex,
-    textFoldLevel,
+    isTranslationFoldActive,
     effectiveOpenMode,
   });
 
@@ -2026,6 +2058,12 @@ export default function Reader({
           ? previewTargetIndex
           : fallbackTargetIndex;
     ensureReaderBlockIndexRendered(targetRenderIndex);
+    if (textFoldLevel === 'l1_map') {
+      setTextFoldLevel('l4_full');
+    } else {
+      // Clears any local L2/L3 fold override when global L4 is active, or expands in-place under L2/L3.
+      expandParagraphToFull(targetParagraphId);
+    }
     let attempts = 0;
     const MAX_ATTEMPTS = 24;
     const tryScrollToTarget = () => {
@@ -2082,6 +2120,9 @@ export default function Reader({
     readingBlocks,
     readingParagraphs,
     clearPendingWormholeTarget,
+    textFoldLevel,
+    setTextFoldLevel,
+    expandParagraphToFull,
   ]);
 
   const renderParagraphWithRagWave = (markdownText: string, plainText: string, paragraphId: string) => {
@@ -3133,17 +3174,24 @@ export default function Reader({
                   </div>
                 ) : null}
 
-                {!readerReadBlockReason && textFoldLevel !== 'l3_full' && currentReadingDocument ? (
+                {!readerReadBlockReason && textFoldLevel === 'l1_map' && currentReadingDocument ? (
                   <TextFoldView
-                    docId={currentReadingDocument.id}
                     title={readingTitle}
-                    level={textFoldLevel}
                     blocks={readingBlocks}
                     documentPurpose={currentReadingDocument.document_purpose}
-                    isDarkMode={isDarkMode}
-                    allowRemoteFetch={!isPassiveCloudBlocked() && effectiveOpenMode === 'library'}
+                    guide={textFoldGuide}
+                    generatingMap={generatingTextFoldMap}
+                    generatingFolds={generatingTextFoldFolds}
+                    aiFoldCount={mergedTextFolds.aiCount}
+                    foldableCount={mergedTextFolds.foldableCount}
+                    foldsStale={mergedTextFolds.isStale}
+                    error={textFoldError}
+                    allowRemoteFetch={allowTextFoldManualFetch}
+                    onGenerateMap={triggerStudyMapGenerate}
+                    onGenerateFolds={triggerAiFoldAnalysis}
+                    onSwitchLevel={setTextFoldLevel}
                     onJumpToAnchor={(anchorId) => {
-                      setTextFoldLevel('l3_full');
+                      setTextFoldLevel('l4_full');
                       if (!anchorId) return;
                       const targetIndex = resolveParagraphRenderIndex(anchorId);
                       if (targetIndex >= 0) {
@@ -3159,13 +3207,36 @@ export default function Reader({
                     }}
                   />
                 ) : !readerReadBlockReason ? (
-                  <div
-                    className={`ps-reader-body ${resolveParagraphSpacingClass(readingPreferences.paragraphSpacing)} tracking-[0.015em] transition-colors duration-200 text-[var(--ps-ink)]`}
-                    style={{ lineHeight: readingPreferences.lineHeight }}
-                  >
+                  <div className="space-y-4">
+                    {currentReadingDocument && textFoldLevel !== 'l1_map' ? (
+                      <TextFoldStreamBanner
+                        level={textFoldLevel}
+                        aiCount={mergedTextFolds.aiCount}
+                        foldableCount={mergedTextFolds.foldableCount}
+                        isStale={mergedTextFolds.isStale}
+                        modelName={mergedTextFolds.modelName}
+                        allowRemoteFetch={allowTextFoldManualFetch}
+                        generatingFolds={generatingTextFoldFolds}
+                        overrideCount={textFoldOverrideCount}
+                        error={textFoldError}
+                        onGenerateFolds={triggerAiFoldAnalysis}
+                        onResetOverrides={resetParagraphOverrides}
+                      />
+                    ) : null}
+                    <div
+                      className={`ps-reader-body ${resolveParagraphSpacingClass(readingPreferences.paragraphSpacing)} tracking-[0.015em] transition-colors duration-200 text-[var(--ps-ink)]`}
+                      style={{ lineHeight: readingPreferences.lineHeight }}
+                    >
           {renderedReadingBlocks.map((block, blockIndex) => {
             const isWormholeHit = wormholeParagraphId === block.id;
             const shouldShowRagVisibility = effectiveReadingMode === 'sky' && activeParagraphId === block.id;
+            const paragraphFoldData = mergedTextFolds.byAnchor.get(block.id) ?? null;
+            const paragraphFoldLevel = resolveParagraphFoldLevel(
+              textFoldLevel,
+              block.id,
+              paragraphFoldOverrides,
+            );
+            const isParagraphFoldOverridden = Boolean(paragraphFoldOverrides[block.id]);
             return (
               <Fragment key={block.id}>
               <ReaderBlockView
@@ -3187,6 +3258,11 @@ export default function Reader({
                 translatedText={resolveBlockTranslationText(block, translationsByAnchor, translationTargetLang)}
                 isTranslationPending={translationStatus === 'translating' || translationStatus === 'loading_cache'}
                 isTranslationSkipped={isSkippableForTargetLang(block.markdown || '', translationTargetLang)}
+                globalFoldLevel={textFoldLevel}
+                paragraphFoldLevel={paragraphFoldLevel}
+                paragraphFoldData={paragraphFoldData}
+                isParagraphFoldOverridden={isParagraphFoldOverridden}
+                onChangeParagraphFoldLevel={currentReadingDocument ? setParagraphFoldLevel : undefined}
               />
               {incoming.get(block.id)?.map(item => (
                 <button key={item.id} onClick={() => jumpToRecall(item.docId, item.paragraphPreview)}
@@ -3214,7 +3290,8 @@ export default function Reader({
               正在继续载入正文 {Math.min(renderedBlockLimit, readingBlocks.length)} / {readingBlocks.length}
             </div>
           ) : null}
-          </div>
+                    </div>
+                  </div>
         ) : null}
               </div>
         </main>

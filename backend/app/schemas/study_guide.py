@@ -34,10 +34,35 @@ class L2BriefSegment(BaseModel):
     page_index: int | None = None
 
 
+class ParagraphFoldItem(BaseModel):
+    anchor_id: str
+    heading_path: str = ""
+    takeaway: str = ""
+    brief_text: str = ""
+    brief_indices: list[int] = Field(default_factory=list)
+    sentence_count: int = 0
+    source_mode: Literal["ai", "rule"] = "rule"
+    foldable: bool = True
+    page_index: int | None = None
+
+
+class ParagraphFoldsCoverage(BaseModel):
+    ai_count: int = 0
+    rule_count: int = 0
+    foldable_count: int = 0
+    total_blocks: int = 0
+
+
+class ParagraphFoldsGenerateRequest(BaseModel):
+    guide_version: str = Field(default="v1", min_length=1, max_length=32)
+    force_regenerate: bool = False
+
+
 class StudyGuideGenerateRequest(BaseModel):
     guide_version: str = Field(default="v1", min_length=1, max_length=32)
     force_regenerate: bool = False
     use_ai: bool = False
+    include_paragraph_folds: bool = False
 
 
 class StudyGuideItem(BaseModel):
@@ -51,5 +76,11 @@ class StudyGuideItem(BaseModel):
     prerequisite_concepts: list[PrerequisiteConceptItem]
     status: str
     l2_brief: list[L2BriefSegment] = Field(default_factory=list)
+    paragraph_folds: list[ParagraphFoldItem] = Field(default_factory=list)
+    content_hash: str = ""
+    folds_model_name: str | None = None
+    folds_stale: bool = False
+    folds_coverage: ParagraphFoldsCoverage | None = None
+    folds_updated_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None

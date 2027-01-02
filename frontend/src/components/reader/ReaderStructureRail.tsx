@@ -1,12 +1,6 @@
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
-import type { TextFoldLevel } from '../../lib/textFold';
-
-const FOLD_LEVELS: { id: TextFoldLevel; label: string; desc: string }[] = [
-  { id: 'l1_map', label: 'L1 地图', desc: '难点与骨架' },
-  { id: 'l2_brief', label: 'L2 主干', desc: '核心关键句' },
-  { id: 'l3_full', label: 'L3 原文', desc: '完整内容' },
-];
+import { TEXTFOLD_LEVEL_META, type TextFoldLevel } from '../../lib/textFold';
 
 type ReaderStructureRailProps = {
   open: boolean;
@@ -31,6 +25,8 @@ export function ReaderStructureRail({
 }: ReaderStructureRailProps) {
   if (!open) return null;
 
+  const activeMeta = TEXTFOLD_LEVEL_META.find((l) => l.id === textFoldLevel);
+
   return (
     <>
       {/* Mobile drawer backdrop */}
@@ -51,25 +47,41 @@ export function ReaderStructureRail({
           </button>
         </div>
 
-        {/* Semantic TextFold Selector */}
+        {/* Semantic TextFold Selector (2x2 grid for crisp 4-level access in 248px rail) */}
         {showFoldToggle && (
           <div className="space-y-2">
-            <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">语义折叠层级</p>
-            <div className="ps-tab-bar gap-3">
-              {FOLD_LEVELS.map((lvl) => (
-                <button
-                  key={lvl.id}
-                  type="button"
-                  data-active={textFoldLevel === lvl.id}
-                  onClick={() => onChangeFoldLevel(lvl.id)}
-                  className="ps-tab flex-1 text-[12px]"
-                >
-                  {lvl.label}
-                </button>
-              ))}
+            <div className="flex items-center justify-between">
+              <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">语义缩放层级</p>
+              <span className="text-[10.5px] text-[var(--ps-ink-muted)] tabular-nums">键 1–4</span>
+            </div>
+            <div
+              role="group"
+              aria-label="语义缩放层级"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {TEXTFOLD_LEVEL_META.map((lvl) => {
+                const active = textFoldLevel === lvl.id;
+                return (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-active={active}
+                    onClick={() => onChangeFoldLevel(lvl.id)}
+                    className="rounded-lg border px-2 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap text-center"
+                    style={{
+                      borderColor: active ? 'var(--ps-accent)' : 'var(--ps-border)',
+                      backgroundColor: active ? 'var(--ps-accent-soft)' : 'var(--ps-surface)',
+                      color: active ? 'var(--ps-accent)' : 'var(--ps-ink-secondary)',
+                    }}
+                  >
+                    {lvl.label}
+                  </button>
+                );
+              })}
             </div>
             <p className="text-[11.5px] text-[var(--ps-ink-muted)]">
-              {FOLD_LEVELS.find((l) => l.id === textFoldLevel)?.desc}
+              {activeMeta?.desc}
             </p>
           </div>
         )}

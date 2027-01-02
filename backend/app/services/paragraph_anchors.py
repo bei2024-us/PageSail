@@ -148,11 +148,14 @@ def build_stable_paragraph_ids(paragraphs: list[str]) -> list[str]:
 
 
 def remove_matching_title_segment(segments: list[str], title: str) -> list[str]:
-    """Drop leading segment if it repeats the document title, keeping single-segment docs intact."""
+    """Drop leading heading segment if it repeats the document title, keeping single-segment docs intact."""
     if len(segments) <= 1 or not (title or "").strip():
         return segments
+    first_segment = segments[0].lstrip()
+    if not re.match(r"^#{1,6}\s+", first_segment):
+        return segments
     normalized_title = normalize_title_for_match(strip_markdown_for_paragraph_anchor(title))
-    first_plain = normalize_title_for_match(strip_markdown_for_paragraph_anchor(segments[0]))
+    first_plain = normalize_title_for_match(strip_markdown_for_paragraph_anchor(first_segment))
     if normalized_title and first_plain == normalized_title:
         return segments[1:]
     return segments
