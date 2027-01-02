@@ -352,6 +352,211 @@ export const buildL2BriefBlocks = (blocks: FoldReaderBlock[]): L2BriefSegment[] 
 
 const HARD_TERM_RE = /(定理|引理|证明|推导|公式|算法|假设|边界|反例|theorem|lemma|proof|algorithm|complexity|gradient)/i;
 const ACRONYM_RE = /\b([A-Z]{2,8}(?:-[A-Z0-9]{1,6})?)\b/g;
+const RAW_FORMULA_TITLE_RE =
+  /^(?:\\(?:displaystyle|theta|frac|sum|prod|int|begin|left|nabla|mathcal|text|mathbb|mathbf|overline|underline|vec|hat|tilde|partial|underset|overset|xrightarrow)\b|\{\\color\b)/;
+const MAX_FORMULA_TITLE_LEN = 800;
+
+const isEscapedAt = (text: string, index: number): boolean => {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i -= 1) {
+    slashes += 1;
+  }
+  return slashes % 2 === 1;
+};
+
+const findUnescapedDelim = (text: string, needle: string, start: number): number => {
+  const limit = text.length - needle.length;
+  for (let i = start; i <= limit; i += 1) {
+    if (text.startsWith(needle, i) && !isEscapedAt(text, i)) {
+      return i;
+    }
+  }
+  return -1;
+};
+
+const trimTrailingPunct = (text: string): string => {
+  let end = text.length;
+  while (end > 0) {
+    const ch = text[end - 1];
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === ',' || ch === ';' || ch === ':' || ch === '-') {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return text.slice(0, end);
+};
+
+/**
+ * Extracts the first complete display-math span (`$$...$$` or `\[...\]`)
+ * from a block, even when followed by prose (e.g. `where y is fixed.`).
+ */
+export const extractFirstDisplayMath = (raw: string): string | null => {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  const pairs: Array<[string, string]> = [
+    ['$$', '$$'],
+    ['\\[', '\\]'],
+  ];
+  for (const [opener, closer] of pairs) {
+    if (trimmed.startsWith(opener) && !isEscapedAt(trimmed, 0)) {
+      const close = findUnescapedDelim(trimmed, closer, opener.length);
+      if (close > opener.length - 1) {
+        const span = trimmed.slice(0, close + closer.length).trim();
+        if (span.length > opener.length + closer.length) {
+          return span;
+        }
+      }
+    }
+  }
+  return null;
+};
+
+const hasUnclosedDisplayMath = (raw: string): boolean => {
+  let i = 0;
+  while (i < raw.length) {
+    if (raw.startsWith('$$', i) && !isEscapedAt(raw, i)) {
+      const close = findUnescapedDelim(raw, '$$', i + 2);
+      if (close < 0) return true;
+      i = close + 2;
+      continue;
+    }
+    if (raw.startsWith('\\[', i) && !isEscapedAt(raw, i)) {
+      const close = findUnescapedDelim(raw, '\\]', i + 2);
+      if (close < 0) return true;
+      i = close + 2;
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+};
+
+/**
+ * Strips an unclosed trailing math fragment left by legacy hard-length slicing
+ * (e.g. cached `rule-v1` study guide titles/summaries). Linear O(n) & idempotent.
+ */
+export const stripDanglingTruncatedMath = (raw: string): string => {
+  if (!raw || (!raw.includes('$') && !raw.includes('\\(') && !raw.includes('\\['))) {
+    return raw;
+  }
+  let i = 0;
+  while (i < raw.length) {
+    if (raw[i] === '`' && !isEscapedAt(raw, i)) {
+      const close = findUnescapedDelim(raw, '`', i + 1);
+      if (close >= 0) {
+        i = close + 1;
+        continue;
+      }
+    }
+    if (raw.startsWith('$$', i) && !isEscapedAt(raw, i)) {
+      const close = findUnescapedDelim(raw, '$$', i + 2);
+      if (close < 0) {
+        const prefix = trimTrailingPunct(raw.slice(0, i));
+        return prefix ? `${prefix}…` : '';
+      }
+      i = close + 2;
+      continue;
+    }
+    if (raw.startsWith('\\(', i) && !isEscapedAt(raw, i)) {
+      const close = findUnescapedDelim(raw, '\\)', i + 2);
+      if (close < 0) {
+        const prefix = trimTrailingPunct(raw.slice(0, i));
+        return prefix ? `${prefix}…` : '';
+      }
+      i = close + 2;
+      continue;
+    }
+    if (raw.startsWith('\\[', i) && !isEscapedAt(raw, i)) {
+      const close = findUnescapedDelim(raw, '\\]', i + 2);
+      if (close < 0) {
+        const prefix = trimTrailingPunct(raw.slice(0, i));
+        return prefix ? `${prefix}…` : '';
+      }
+      i = close + 2;
+      continue;
+    }
+    if (raw[i] === '$' && !raw.startsWith('$$', i) && !isEscapedAt(raw, i)) {
+      const close = findUnescapedDelim(raw, '$', i + 1);
+      if (close < 0) {
+        const tail = raw.slice(i + 1);
+        // Never truncate currency (`$100 for foo_bar`) or env vars (`$HOME`).
+        const isCurrency = /^\d/.test(tail);
+        const firstToken = /^[^\s]+/.exec(tail)?.[0] ?? '';
+        const looksLikeMath =
+          !isCurrency &&
+          (/^\\[A-Za-z]+/.test(firstToken) ||
+            /^[A-Za-z][A-Za-z0-9]*[\^_{}]/.test(firstToken) ||
+            /^[A-Za-z](?:$|[,.;:)=+\-*/])/.test(tail));
+        if (looksLikeMath) {
+          const prefix = trimTrailingPunct(raw.slice(0, i));
+          return prefix ? `${prefix}…` : '';
+        }
+        return raw;
+      }
+      i = close + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return raw;
+};
+
+const isRawOrTruncatedFormulaTitle = (item: StudyDifficultyItem): boolean => {
+  const trimmed = item.title.trim();
+  if (trimmed.startsWith('$$') || trimmed.startsWith('\\[')) {
+    return true;
+  }
+  if (item.level !== 'formula') {
+    return false;
+  }
+  return hasUnclosedDisplayMath(trimmed) || RAW_FORMULA_TITLE_RE.test(trimmed);
+};
+
+export type ResolvedStudyDifficultyCard = {
+  title: string;
+  formulaMarkdown: string | null;
+  reason: string;
+};
+
+export const resolveStudyDifficultyCard = (
+  item: StudyDifficultyItem,
+  blocksById: ReadonlyMap<string, FoldReaderBlock>,
+  headingByAnchorId?: ReadonlyMap<string, string>,
+): ResolvedStudyDifficultyCard => {
+  const reason = stripDanglingTruncatedMath(item.reason || '');
+  if (item.level === 'formula' && isRawOrTruncatedFormulaTitle(item)) {
+    const heading = item.anchor_id ? headingByAnchorId?.get(item.anchor_id) : undefined;
+    const defaultTitle = heading ? `公式 · ${heading}` : '核心公式推导';
+    const titleMath = extractFirstDisplayMath(item.title);
+    if (titleMath) {
+      return {
+        title: defaultTitle,
+        formulaMarkdown: titleMath.length <= MAX_FORMULA_TITLE_LEN ? titleMath : null,
+        reason,
+      };
+    }
+    const matched = item.anchor_id ? blocksById.get(item.anchor_id) : undefined;
+    const matchedMath = matched ? extractFirstDisplayMath(matched.markdown) : null;
+    if (matchedMath) {
+      return {
+        title: defaultTitle,
+        formulaMarkdown: matchedMath.length <= MAX_FORMULA_TITLE_LEN ? matchedMath : null,
+        reason,
+      };
+    }
+    return {
+      title: defaultTitle,
+      formulaMarkdown: null,
+      reason,
+    };
+  }
+  return {
+    title: stripDanglingTruncatedMath(item.title || ''),
+    formulaMarkdown: null,
+    reason,
+  };
+};
 
 export const buildLocalFallbackStudyMap = (
   title: string,
@@ -371,7 +576,7 @@ export const buildLocalFallbackStudyMap = (
     const raw = block.markdown.trim();
     if (!raw) continue;
     if ((block.kind === 'heading' || /^#{1,4}\s+/.test(raw)) && skeleton.length < 12) {
-      const heading = raw.replace(/^#{1,4}\s+/, '').trim();
+      const heading = raw.split('\n', 1)[0].replace(/^#{1,4}\s+/, '').trim();
       const next = blocks[i + 1];
       skeleton.push({
         heading,
@@ -381,9 +586,10 @@ export const buildLocalFallbackStudyMap = (
       });
     }
     if (DISPLAY_MATH_RE.test(raw) && difficulty_items.length < 10) {
+      const firstMath = extractFirstDisplayMath(raw);
       difficulty_items.push({
-        title: '核心公式推导',
-        reason: mathAwareExcerpt(raw.replace(/\s+/g, ' '), 90, ''),
+        title: firstMath && firstMath.length <= MAX_FORMULA_TITLE_LEN ? firstMath : '核心公式推导',
+        reason: '核对公式中的变量、条件与推导。',
         anchor_id: block.id,
         page_index: null,
         level: 'formula',

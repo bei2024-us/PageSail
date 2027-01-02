@@ -10,8 +10,10 @@ import {
   isBlockFoldable,
   mergeParagraphFoldsForBlocks,
   resolveParagraphFoldLevel,
+  resolveStudyDifficultyCard,
   splitLocalParagraphSentences,
   stepParagraphFoldLevel,
+  stripDanglingTruncatedMath,
 } from './textFold';
 
 test('extractCoreSentences trims prose to max sentences without rewriting', () => {
@@ -190,4 +192,94 @@ test('buildReaderBlocks aligns leading-title case-insensitive stripping with bac
   assert.equal(blocks.length, 2);
   assert.equal(blocks[0].plainText, 'Paper');
   assert.equal(blocks[1].plainText, 'Body sentence one.');
+});
+
+test('resolveStudyDifficultyCard recovers chopped cached formulas and preserves AI titles', () => {
+  const fullFormula = '$$\n\\theta_{\\text{new}} = \\theta - \\frac{\\partial\\mathcal{L}}{\\partial\\theta}\n$$';
+  const blocks = [
+    { id: 'rvp-f1', kind: 'paragraph' as const, markdown: fullFormula, plainText: fullFormula },
+  ];
+  const blocksById = new Map(blocks.map((b) => [b.id, b]));
+  const headingById = new Map([['rvp-f1', 'Example optimizer.']]);
+
+  // Chopped cached formula recovers complete block markdown.
+  const recovered = resolveStudyDifficultyCard(
+    { title: '$$\n\\theta_{\\text{new}} = \\theta - \\frac{\\', reason: '核对公式。', anchor_id: 'rvp-f1', level: 'formula' },
+    blocksById,
+    headingById,
+  );
+  assert.equal(recovered.title, '公式 · Example optimizer.');
+  assert.equal(recovered.formulaMarkdown, fullFormula);
+
+  // Chopped formula with missing block never leaks raw LaTeX.
+  const missing = resolveStudyDifficultyCard(
+    { title: '$$\n\\displaystyle={\\color[rgb]{0.25,0.1,1}\\textb', reason: '核对公式。', anchor_id: 'rvp-gone', level: 'formula' },
+    blocksById,
+  );
+  assert.equal(missing.title, '核心公式推导');
+  assert.equal(missing.formulaMarkdown, null);
+
+  // Complete display formula title renders directly.
+  const complete = resolveStudyDifficultyCard(
+    { title: fullFormula, reason: '核对公式。', anchor_id: 'rvp-x', level: 'formula' },
+    blocksById,
+  );
+  assert.equal(complete.formulaMarkdown, fullFormula);
+
+  // AI human-readable title stays verbatim without formulaMarkdown.
+  const aiTitle = resolveStudyDifficultyCard(
+    { title: 'Textual Gradient Descent 更新公式', reason: '理解反向文本梯度。', anchor_id: 'rvp-f1', level: 'formula' },
+    blocksById,
+  );
+  assert.equal(aiTitle.title, 'Textual Gradient Descent 更新公式');
+  assert.equal(aiTitle.formulaMarkdown, null);
+
+  // Dangling truncated math cleanup is idempotent and preserves balanced math & currency.
+  const choppedHard = 'We compute update $x_{new} + \\frac{1';
+  assert.equal(stripDanglingTruncatedMath(choppedHard), 'We compute update…');
+  assert.equal(stripDanglingTruncatedMath('We compute update…'), 'We compute update…');
+  assert.equal(stripDanglingTruncatedMath('Balanced $x^2$ stays intact.'), 'Balanced $x^2$ stays intact.');
+  assert.equal(stripDanglingTruncatedMath('Price is $100 today'), 'Price is $100 today');
+
+  // Codex review regressions:
+  // P1: Display formula followed by prose still extracts the complete formula.
+  const mathPlusProse = '$$\nx=y\n$$\nwhere y is fixed.';
+  const proseMap = new Map([['rvp-mp', { id: 'rvp-mp', kind: 'paragraph' as const, markdown: mathPlusProse, plainText: mathPlusProse }]]);
+  const extracted = resolveStudyDifficultyCard(
+    { title: mathPlusProse, reason: '核对公式。', anchor_id: 'rvp-mp', level: 'formula' },
+    proseMap,
+  );
+  assert.equal(extracted.formulaMarkdown, '$$\nx=y\n$$');
+
+  // P2-1: Oversized (> 800 chars) cached formula obeys the exact same cap as fresh/local paths.
+  const oversized = '$$\n' + 'a+'.repeat(400) + 'x\n$$';
+  const oversizedMap = new Map([['rvp-big', { id: 'rvp-big', kind: 'paragraph' as const, markdown: oversized, plainText: oversized }]]);
+  const recoveredBig = resolveStudyDifficultyCard(
+    { title: oversized.slice(0, 90), reason: '核对公式。', anchor_id: 'rvp-big', level: 'formula' },
+    oversizedMap,
+  );
+  assert.equal(recoveredBig.formulaMarkdown, null);
+  assert.equal(recoveredBig.title, '核心公式推导');
+
+  // P2-2: Long punctuation run before dangling math stays linear (no regex backtracking).
+  const t0 = performance.now();
+  assert.equal(stripDanglingTruncatedMath('-'.repeat(16000) + 'a $$x'), '-'.repeat(16000) + 'a…');
+  assert.ok(performance.now() - t0 < 100, 'stripDanglingTruncatedMath must stay linear');
+
+  // P2-3: Inline code & currency followed by identifiers are untouched.
+  assert.equal(stripDanglingTruncatedMath('Algorithm: `echo $x_1` then run.'), 'Algorithm: `echo $x_1` then run.');
+  assert.equal(stripDanglingTruncatedMath('Price $100 for foo_bar'), 'Price $100 for foo_bar');
+
+  // P2-4: Mixed descriptive formula title and balanced \[...\] are preserved.
+  const mixedTitle = resolveStudyDifficultyCard(
+    { title: 'Update $$x=y$$', level: 'formula', reason: '' },
+    blocksById,
+  );
+  assert.equal(mixedTitle.title, 'Update $$x=y$$');
+  assert.equal(mixedTitle.formulaMarkdown, null);
+  const bracketMath = resolveStudyDifficultyCard(
+    { title: '\\[x=y\\]', level: 'formula', reason: '' },
+    blocksById,
+  );
+  assert.equal(bracketMath.formulaMarkdown, '\\[x=y\\]');
 });
