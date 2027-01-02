@@ -60,11 +60,13 @@ class _ArxivParser(HTMLParser):
         self.parts = []
         self.regions = {}
         self.tex = []
+        self._last_was_inline_math = False
 
     def handle_starttag(self, tag, attrs):
         if tag in _VOID:
             if tag == "br" and "skip" not in self.stack and "math" not in self.stack:
                 self.parts.append("\n")
+                self._last_was_inline_math = False
             return
         self.tags.append(tag)
         attr = dict(attrs)
@@ -87,10 +89,13 @@ class _ArxivParser(HTMLParser):
             return
         if tag in _HEADINGS:
             self.parts.append("\n\n" + "#" * int(tag[1]) + " ")
+            self._last_was_inline_math = False
         elif tag == "li":
             self.parts.append("\n- ")
+            self._last_was_inline_math = False
         elif tag == "p" and "li" not in self.stack and "tr" not in self.stack:
             self.parts.append("\n\n")
+            self._last_was_inline_math = False
 
     def handle_data(self, data):
         if "skip" in self.stack:
@@ -99,7 +104,10 @@ class _ArxivParser(HTMLParser):
             if "tex" in self.stack:
                 self.tex.append(data)
         else:
-            self.parts.append(re.sub(r"\s+", " ", data))
+            normalized = re.sub(r"\s+", " ", data)
+            self.parts.append(normalized)
+            if normalized:
+                self._last_was_inline_math = False
 
     def handle_endtag(self, tag):
         # Match original HTML names, not semantic markers such as skip, tex or equation.
@@ -117,19 +125,31 @@ class _ArxivParser(HTMLParser):
         if kind == "math":
             tex = "".join(self.tex).strip() or self.alttext
             if tex:
-                self.parts.append(f"\n\n$$\n{tex}\n$$\n\n" if self.display else f"${tex}$")
+                if self.display:
+                    self.parts.append(f"\n\n$$\n{tex}\n$$\n\n")
+                    self._last_was_inline_math = False
+                else:
+                    # Separate adjacent inline math (e.g. $A$$B$) AND prevent literal `$` (e.g. USD$) from fusing into `$$`.
+                    if self._last_was_inline_math or (self.parts and self.parts[-1].endswith("$")):
+                        self.parts.append(" ")
+                    self.parts.append(f"${tex}$")
+                    self._last_was_inline_math = True
         elif kind in ("article", "main"):
             self.regions[kind][1] = len(self.parts)
         elif kind == "p" and "li" not in self.stack and "tr" not in self.stack:
             self.parts.append("\n\n")
+            self._last_was_inline_math = False
         elif kind in _HEADINGS or kind in ("ul", "ol", "table", "div", "section"):
             self.parts.append("\n\n")
+            self._last_was_inline_math = False
         elif kind in ("td", "th") and "equation" not in self.stack:
             self.parts.append(" | ")
+            self._last_was_inline_math = False
         elif kind == "tr":
             if self.parts and self.parts[-1] == " | ":
                 self.parts.pop()
             self.parts.append("\n")
+            self._last_was_inline_math = False
 
 
 _BROKEN_H1_PREFIX_RE = re.compile(r"^[:—–\-,;.]")

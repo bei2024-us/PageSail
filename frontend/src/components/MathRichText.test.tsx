@@ -71,3 +71,46 @@ test('MathRichText safely renders raw HTML sup/table with colSpan/rowSpan and st
   assert.doesNotMatch(html, /<script/i);
   assert.doesNotMatch(html, /alert\(1\)/);
 });
+
+test('MathRichText renders real-world arXiv/LaTeXML and MinerU formulas without katex-error', () => {
+  const formulas: Array<[string, number]> = [
+    ['$$\n\\theta_{\\text{new}}={\\color[rgb]{0.25,0.1,1}\\text{GradientDescent.step}}(\\theta,\\frac{\\partial\\mathcal{L}}{\\partial\\theta})=\\theta-\\frac{\\partial\\mathcal{L}}{\\partial\\theta}.\n$$', 1],
+    ['Mean dose [Gy] $\\downarrow$ | $\\textbf{D}_{5}$$\\downarrow$ | $\\textbf{D}_{50}$$\\downarrow$', 5],
+    ['$$\nR_{t}=\\text{Top-}k_{m_{i}\\in M_{t}}\\penalty\\ \\phi(x_{t},m_{i}).\n$$', 1],
+    ['$$\nB P = \\left\\{ \\begin{array}{l l} 1 & \\text {if c > r} \\\\ e ^ {1 - r / c} & \\text {if c\\leq r} \\end{array} \\right.\\tag{15}\n$$', 1],
+    ['where $s_{i,t}^{k}=\\frac{\\pi_{\\theta}(o_{i,t}^{k}|q^{k},{\\color[rgb]{1,0,0}\\mathcal{M}_{i}^{k}},o_{i,<t}^{k})}{\\pi_{\\theta_{old}}(o_{i,t}^{k}|q^{k},{\\color[rgb]{1,0,0}\\mathcal{M}_{i}^{k}},o_{i,<t}^{k}))}$', 1],
+    ['$\\text{if c\\leq r and b\\geq 0}$', 1],
+  ];
+  for (const [formula, expectedCount] of formulas) {
+    const html = render(formula);
+    assert.equal((html.match(/class="katex"/g) || []).length, expectedCount, formula);
+    assert.doesNotMatch(html, /katex-error/, formula);
+    assert.doesNotMatch(html, /#cc0000/i, formula);
+  }
+
+  // Ensure stripping \penalty does not turn \in into \int (semantic corruption check).
+  const membership = render('$x\\in\\penalty0t$');
+  assert.doesNotMatch(membership, /katex-error/);
+  assert.doesNotMatch(membership, /\\int/);
+  assert.match(membership, /\\in t/);
+
+  // Ensure empty sanitized math does not swallow the following paragraph.
+  const following = render('$\\penalty0$\n\nFollowing text with $x$.');
+  assert.equal((following.match(/class="katex"/g) || []).length, 1);
+  assert.match(following, /Following text with/);
+
+  // Ensure inline mode also renders cleanly without katex-error.
+  const inlineHtml = render('$\\alpha\\penalty0x$ and $\\color[rgb]{0.25,0.1,1}y$', true);
+  assert.equal((inlineHtml.match(/class="katex"/g) || []).length, 2);
+  assert.doesNotMatch(inlineHtml, /katex-error/);
+
+  // Ensure numeric-starting math after stripped \penalty stays rendered as KaTeX.
+  const numericMath = render('$\\penalty0 1 + \\alpha$ and $\\penalty0 2 \\times 3$');
+  assert.equal((numericMath.match(/class="katex"/g) || []).length, 2);
+  assert.doesNotMatch(numericMath, /katex-error/);
+
+  // Ensure backend-emitted literal dollar before inline math keeps math rendering intact.
+  const usdMath = render('USD$ $x$');
+  assert.equal((usdMath.match(/class="katex"/g) || []).length, 1);
+  assert.match(usdMath, /USD\$/);
+});

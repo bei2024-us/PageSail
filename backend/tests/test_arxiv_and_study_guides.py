@@ -241,6 +241,24 @@ def test_math_alttext_and_malformed_closing_tags():
     assert "visible" in text and all(word not in text for word in ("hidden", "unused", "outside"))
 
 
+def test_adjacent_inline_math_separated_by_space():
+    html = (
+        '<article><p>Metric '
+        '<math><annotation encoding="application/x-tex">\\textbf{D}_{5}</annotation></math>'
+        '<math><annotation encoding="application/x-tex">\\downarrow</annotation></math>'
+        ' and price USD$'
+        '<math><annotation encoding="application/x-tex">x</annotation></math>'
+        ' and display '
+        '<math display="block"><annotation encoding="application/x-tex">y</annotation></math>'
+        '<math><annotation encoding="application/x-tex">z</annotation></math>'
+        '</p></article>'
+    )
+    text = sources.parse_arxiv_html_to_markdown(html)
+    assert "$\\textbf{D}_{5}$ $\\downarrow$" in text
+    assert "USD$ $x$" in text
+    assert "$$\ny\n$$\n\n$z$" in text
+
+
 @pytest.mark.parametrize("change", ["gone", "deleting"])
 def test_document_disappears_during_generation(env, monkeypatch, change):
     def generate(*args, **kwargs):
