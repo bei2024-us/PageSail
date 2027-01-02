@@ -59,6 +59,336 @@ const CODE_KEYWORD_RE =
 const PATH_LIKE_RE = /(?:^\.\/|^\/[A-Za-z]|--|\.[a-z]{2,4}(?:\b|$))/;
 const PROSE_CONNECTOR_RE =
   /\s+(?:to|and|or|from|is|are|with|for|the|in|on|at)\b/i;
+const TEXT_COMMAND_NAMES = new Set(['text', 'textrm', 'textbf', 'textit']);
+const COLOR_COMMAND_NAMES = new Set(['color', 'textcolor', 'colorbox']);
+const MATH_ONLY_IN_TEXT_NAMES = new Set([
+  'leq', 'le', 'geq', 'ge', 'neq', 'ne', 'approx', 'equiv', 'sim', 'simeq',
+  'times', 'cdot', 'pm', 'mp', 'in', 'notin', 'subset', 'subseteq',
+  'supset', 'supseteq', 'rightarrow', 'leftarrow', 'leftrightarrow',
+  'Rightarrow', 'Leftarrow', 'to', 'mapsto', 'infty',
+]);
+
+function clampByte(value: number): number {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  return `#${clampByte(r).toString(16).padStart(2, '0')}${clampByte(g).toString(16).padStart(2, '0')}${clampByte(b).toString(16).padStart(2, '0')}`;
+}
+
+function parseFiniteNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : null;
+}
+
+function resolveXcolorArg(modelRaw: string, specRaw: string): string | null {
+  const model = modelRaw.trim();
+  const spec = specRaw.trim();
+  if (model === 'rgb') {
+    const parts = spec.split(',').map(parseFiniteNumber);
+    if (parts.length === 3 && parts.every((v) => v !== null)) {
+      const [r, g, b] = parts as [number, number, number];
+      return rgbToHex(
+        Math.max(0, Math.min(1, r)) * 255,
+        Math.max(0, Math.min(1, g)) * 255,
+        Math.max(0, Math.min(1, b)) * 255,
+      );
+    }
+    return null;
+  }
+  if (model === 'RGB') {
+    const parts = spec.split(',').map(parseFiniteNumber);
+    if (parts.length === 3 && parts.every((v) => v !== null)) {
+      const [r, g, b] = parts as [number, number, number];
+      return rgbToHex(r, g, b);
+    }
+    return null;
+  }
+  if (model.toLowerCase() === 'html') {
+    const cleaned = spec.replace(/^#/, '');
+    if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+      return `#${cleaned.toLowerCase()}`;
+    }
+    if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+      return `#${cleaned.split('').map((ch) => ch + ch).join('').toLowerCase()}`;
+    }
+    return null;
+  }
+  if (model.toLowerCase() === 'gray') {
+    const g = parseFiniteNumber(spec);
+    if (g !== null) {
+      const clamped = Math.max(0, Math.min(1, g)) * 255;
+      return rgbToHex(clamped, clamped, clamped);
+    }
+    return null;
+  }
+  if (model.toLowerCase() === 'cmyk') {
+    const parts = spec.split(',').map(parseFiniteNumber);
+    if (parts.length === 4 && parts.every((v) => v !== null)) {
+      const [c, m, y, k] = parts.map((v) => Math.max(0, Math.min(1, v as number)));
+      return rgbToHex(
+        (1 - c) * (1 - k) * 255,
+        (1 - m) * (1 - k) * 255,
+        (1 - y) * (1 - k) * 255,
+      );
+    }
+    return null;
+  }
+  if (model.toLowerCase() === 'named') {
+    return /^[A-Za-z]+$/.test(spec) ? spec : null;
+  }
+  return null;
+}
+
+function stripTextCommandInteriors(latex: string): string {
+  if (!latex.includes('\\text')) return latex;
+  let out = '';
+  let i = 0;
+  let depth = 0;
+  const textDepths: number[] = [];
+  while (i < latex.length) {
+    if (latex[i] === '\\' && i + 1 < latex.length) {
+      let j = i + 1;
+      while (j < latex.length && /[A-Za-z]/.test(latex[j])) j += 1;
+      const cmd = latex.slice(i + 1, j);
+      if (TEXT_COMMAND_NAMES.has(cmd)) {
+        let k = j;
+        while (k < latex.length && /[ \t]/.test(latex[k])) k += 1;
+        if (latex[k] === '{') {
+          depth += 1;
+          textDepths.push(depth);
+          i = k + 1;
+          continue;
+        }
+      }
+      if (textDepths.length === 0) out += latex.slice(i, j > i + 1 ? j : i + 2);
+      i = j > i + 1 ? j : i + 2;
+      continue;
+    }
+    if (latex[i] === '{') {
+      depth += 1;
+      if (textDepths.length === 0) out += '{';
+      i += 1;
+      continue;
+    }
+    if (latex[i] === '}') {
+      if (textDepths.length > 0 && textDepths[textDepths.length - 1] === depth) {
+        textDepths.pop();
+        depth = Math.max(0, depth - 1);
+        i += 1;
+        continue;
+      }
+      depth = Math.max(0, depth - 1);
+      if (textDepths.length === 0) out += '}';
+      i += 1;
+      continue;
+    }
+    if (textDepths.length === 0) out += latex[i];
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * Single-pass, iterative (zero recursion, O(n)) KaTeX compatibility pass
+ * applied strictly inside math spans:
+ * 1. Converts xcolor optional color models (\color[rgb]{...}, etc.) to KaTeX-safe colors;
+ *    invalid/empty models drop the directive while preserving TeX control-word boundaries.
+ * 2. Strips LaTeXML \penalty hints while preserving TeX control-word boundaries.
+ * 3. Wraps leaked math-only operator commands inside \text{...} with \(...\) (never $...$).
+ */
+function sanitizeKatexLatex(latex: string): string {
+  if (!latex.includes('\\')) return latex;
+  let out = '';
+  let i = 0;
+  let textDepth = 0;
+  let braceDepth = 0;
+  let lastWasControlWord = false;
+  let parenSearchFailed = false;
+  let dollarSearchFailed = false;
+  const textDepthStack: number[] = [];
+
+  while (i < latex.length) {
+    if (latex[i] === '\\' && i + 1 < latex.length) {
+      const next = latex[i + 1];
+      // Preserve escaped backslash (\\) and escaped braces/delimiters verbatim.
+      if (next === '\\') {
+        out += '\\\\';
+        lastWasControlWord = false;
+        i += 2;
+        continue;
+      }
+      if (next === '(' && textDepth > 0 && !parenSearchFailed) {
+        const close = findUnescaped(latex, '\\)', i + 2);
+        if (close >= 0) {
+          out += latex.slice(i, close + 2);
+          lastWasControlWord = false;
+          i = close + 2;
+          continue;
+        }
+        parenSearchFailed = true;
+      }
+      if (!/[A-Za-z]/.test(next)) {
+        out += latex.slice(i, i + 2);
+        lastWasControlWord = false;
+        i += 2;
+        continue;
+      }
+
+      let j = i + 1;
+      while (j < latex.length && /[A-Za-z]/.test(latex[j])) j += 1;
+      const cmd = latex.slice(i + 1, j);
+
+      // Inside \text{...}: wrap bare math-only operators with \(...\).
+      if (textDepth > 0 && MATH_ONLY_IN_TEXT_NAMES.has(cmd)) {
+        out += `\\(\\${cmd}\\)`;
+        lastWasControlWord = false;
+        i = j;
+        continue;
+      }
+
+      // Track \text / \textrm / \textbf / \textit groups iteratively.
+      if (TEXT_COMMAND_NAMES.has(cmd)) {
+        let k = j;
+        while (k < latex.length && /[ \t]/.test(latex[k])) k += 1;
+        if (latex[k] === '{') {
+          braceDepth += 1;
+          textDepthStack.push(braceDepth);
+          textDepth = textDepthStack.length;
+          out += latex.slice(i, k + 1);
+          lastWasControlWord = false;
+          i = k + 1;
+          continue;
+        }
+      }
+
+      // Strip LaTeXML \penalty hints safely by index (O(1) boundary check, zero slicing).
+      if (cmd === 'penalty') {
+        let k = j;
+        let ws = k;
+        while (ws < latex.length && /\s/.test(latex[ws])) ws += 1;
+        if (ws < latex.length && ((latex[ws] === '-' || latex[ws] === '+') || (latex[ws] >= '0' && latex[ws] <= '9'))) {
+          let d = ws;
+          if (latex[d] === '-' || latex[d] === '+') d += 1;
+          if (d < latex.length && latex[d] >= '0' && latex[d] <= '9') {
+            while (d < latex.length && latex[d] >= '0' && latex[d] <= '9') d += 1;
+            k = d;
+          }
+        } else if (
+          latex.startsWith('\\@M', ws) &&
+          (ws + 3 >= latex.length || !/[A-Za-z]/.test(latex[ws + 3]))
+        ) {
+          k = ws + 3;
+        } else if (
+          latex.startsWith('\\z@', ws) &&
+          (ws + 3 >= latex.length || !/[A-Za-z]/.test(latex[ws + 3]))
+        ) {
+          k = ws + 3;
+        }
+        if (k < latex.length && /[A-Za-z]/.test(latex[k]) && lastWasControlWord) {
+          out += ' ';
+          lastWasControlWord = false;
+        }
+        i = k;
+        continue;
+      }
+
+      // Convert xcolor optional color models (\color[model]{spec}, \textcolor, \colorbox).
+      if (COLOR_COMMAND_NAMES.has(cmd)) {
+        let k = j;
+        while (k < latex.length && /\s/.test(latex[k])) k += 1;
+        if (latex[k] === '[') {
+          const closeBracket = latex.indexOf(']', k + 1);
+          if (closeBracket > k + 1) {
+            const modelRaw = latex.slice(k + 1, closeBracket);
+            if (/^\s*[A-Za-z]+\s*$/.test(modelRaw)) {
+              let m = closeBracket + 1;
+              while (m < latex.length && /\s/.test(latex[m])) m += 1;
+              if (latex[m] === '{') {
+                const closeBrace = latex.indexOf('}', m + 1);
+                if (closeBrace >= m + 1) {
+                  const specRaw = latex.slice(m + 1, closeBrace);
+                  const resolved = resolveXcolorArg(modelRaw, specRaw);
+                  if (resolved) {
+                    out += `\\${cmd}{${resolved}}`;
+                    lastWasControlWord = false;
+                  } else if (
+                    closeBrace + 1 < latex.length &&
+                    /[A-Za-z]/.test(latex[closeBrace + 1]) &&
+                    lastWasControlWord
+                  ) {
+                    out += ' ';
+                    lastWasControlWord = false;
+                  }
+                  i = closeBrace + 1;
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      out += latex.slice(i, j);
+      lastWasControlWord = true;
+      i = j;
+      continue;
+    }
+
+    if (textDepth > 0 && latex[i] === '$' && !isEscaped(latex, i) && !dollarSearchFailed) {
+      const close = findUnescaped(latex, '$', i + 1);
+      if (close >= 0) {
+        out += latex.slice(i, close + 1);
+        lastWasControlWord = false;
+        i = close + 1;
+        continue;
+      }
+      dollarSearchFailed = true;
+    }
+
+    if (latex[i] === '{') {
+      braceDepth += 1;
+      out += '{';
+      lastWasControlWord = false;
+      i += 1;
+      continue;
+    }
+    if (latex[i] === '}') {
+      if (textDepthStack.length > 0 && textDepthStack[textDepthStack.length - 1] === braceDepth) {
+        textDepthStack.pop();
+        textDepth = textDepthStack.length;
+      }
+      braceDepth = Math.max(0, braceDepth - 1);
+      out += '}';
+      lastWasControlWord = false;
+      i += 1;
+      continue;
+    }
+
+    out += latex[i];
+    lastWasControlWord = false;
+    i += 1;
+  }
+
+  return out;
+}
+
+function appendMathToken(result: string, token: string): string {
+  if (!token) return result;
+  if (token.startsWith('$') && result.endsWith('$') && !isEscaped(result, result.length - 1)) {
+    return `${result} ${token}`;
+  }
+  return `${result}${token}`;
+}
+
+function formatSanitizedInlineMath(rawInner: string, ensureGenuine = false): string {
+  const sanitized = sanitizeKatexLatex(rawInner).trim();
+  if (!sanitized) return '';
+  if (ensureGenuine && /^\d[\d,.]*$/.test(sanitized)) return sanitized;
+  return `$${sanitized}$`;
+}
 
 function formatBareLatex(expr: string): string {
   let out = expr.trim();
@@ -109,7 +439,7 @@ function tryUnwrapInlineCodeMath(codeToken: string): string | null {
   if (!inner || inner.includes('\n') || inner.includes('://') || /\bwww\./i.test(inner)) return null;
   if (inner.includes('"') || inner.includes("'") || CODE_KEYWORD_RE.test(inner) || PATH_LIKE_RE.test(inner)) return null;
   if (SNAKE_CASE_RE.test(inner) || !EXPLICIT_LATEX_CMD_RE.test(inner)) return null;
-  return `$${formatBareLatex(inner)}$`;
+  return formatSanitizedInlineMath(formatBareLatex(inner)) || null;
 }
 
 function transformPlainGaps(text: string, transformer: (gap: string) => string): string {
@@ -155,7 +485,7 @@ function isGenuineInlineMath(inner: string): boolean {
     /\s/.test(value) &&
     !/[\\^_=+\-*/(){}]/.test(value)
   ) return false;
-  if (PROSE_CONNECTOR_RE.test(value)) return false;
+  if (PROSE_CONNECTOR_RE.test(stripTextCommandInteriors(value))) return false;
   if (/^[A-Za-z]$/.test(value)) return true;
   return /[\\^_=+\-*/(){}]|[α-ωΑ-ΩΔΣ]|\d/.test(value) || MATH_MARKER_RE.test(value);
 }
@@ -205,7 +535,9 @@ function normalizeScannedText(raw: string, inline: boolean): string {
   let result = '';
   let plainStart = 0;
   const flushPlain = (end: number) => {
-    if (end > plainStart) result += upgradeBareMathInPlainText(raw.slice(plainStart, end));
+    if (end > plainStart) {
+      result = appendMathToken(result, upgradeBareMathInPlainText(raw.slice(plainStart, end)));
+    }
   };
   let i = 0;
   while (i < raw.length) {
@@ -237,11 +569,15 @@ function normalizeScannedText(raw: string, inline: boolean): string {
     if (end > i) {
       flushPlain(i);
       token = raw.slice(i, end);
-      if (token.startsWith('`')) result += tryUnwrapInlineCodeMath(token) ?? token;
-      else if (token.startsWith('$$') || token.startsWith('\\[')) {
-        const inner = token.slice(2, -2);
-        if (inline) {
-          result += `$${inner.replace(/\s*\n\s*/g, ' ').trim()}$`;
+      if (token.startsWith('`')) {
+        const unwrapped = tryUnwrapInlineCodeMath(token);
+        result = unwrapped ? appendMathToken(result, unwrapped) : `${result}${token}`;
+      } else if (token.startsWith('$$') || token.startsWith('\\[')) {
+        const inner = sanitizeKatexLatex(token.slice(2, -2));
+        if (!inner.trim()) {
+          // Skip empty sanitized display math blocks instead of emitting dangling `$$`.
+        } else if (inline) {
+          result = appendMathToken(result, formatSanitizedInlineMath(inner.replace(/\s*\n\s*/g, ' ')));
         } else {
           const lineStart = raw.lastIndexOf('\n', i - 1) + 1;
           const nextNewline = raw.indexOf('\n', end);
@@ -250,15 +586,17 @@ function normalizeScannedText(raw: string, inline: boolean): string {
             /^[ \t]*$/.test(raw.slice(lineStart, i)) &&
             /^[ \t]*$/.test(raw.slice(end, lineEnd));
           if (standalone && !inner.includes('\n')) {
-            result += `$$\n${inner.trim()}\n$$`;
+            result = appendMathToken(result, `$$\n${inner.trim()}\n$$`);
           } else {
-            result += token.startsWith('\\[') ? `$$${inner}$$` : token;
+            result = appendMathToken(result, `$$${inner}$$`);
           }
         }
-      } else if (token.startsWith('\\(')) result += `$${token.slice(2, -2).trim()}$`;
-      else if (token.startsWith('\\begin{')) {
-        const content = token.replace(/\s*\n\s*/g, ' ').trim();
-        result += inline ? `$${content}$` : `$$\n${token}\n$$`;
+      } else if (token.startsWith('\\(')) {
+        result = appendMathToken(result, formatSanitizedInlineMath(token.slice(2, -2)));
+      } else if (token.startsWith('\\begin{')) {
+        const sanitized = sanitizeKatexLatex(token);
+        const content = sanitized.replace(/\s*\n\s*/g, ' ').trim();
+        result = appendMathToken(result, inline ? (content ? `$${content}$` : '') : `$$\n${sanitized}\n$$`);
       } else result += token;
       i = end;
       plainStart = i;
@@ -276,7 +614,7 @@ function normalizeScannedText(raw: string, inline: boolean): string {
         const inner = raw.slice(i + 1, close);
         if (isGenuineInlineMath(inner)) {
           flushPlain(i);
-          result += `$${inner.trim()}$`;
+          result = appendMathToken(result, formatSanitizedInlineMath(inner, true));
           i = close + 1;
           plainStart = i;
           continue;

@@ -138,3 +138,113 @@ test('normalizeMathText avoids double-wrapping set membership and preserves text
     '$$\n\\mathbf{M} = \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\n$$',
   );
 });
+
+test('normalizeMathText converts xcolor optional models for KaTeX inside math spans only', () => {
+  const cases: Array<[string, string]> = [
+    ['${\\color[rgb]{0.25,0.1,1}\\text{LLM}}(x)$', '${\\color{#401aff}\\text{LLM}}(x)$'],
+    ['$\\textcolor[RGB]{255, 0, 128}{y}$', '$\\textcolor{#ff0080}{y}$'],
+    ['$\\colorbox[HTML]{0F8}{z}$', '$\\colorbox{#00ff88}{z}$'],
+    ['$\\color[html]{#1A2B3C}w$', '$\\color{#1a2b3c}w$'],
+    ['$\\color[gray]{0.5}g$', '$\\color{#808080}g$'],
+    ['$\\color[cmyk]{0,1,1,0}r$', '$\\color{#ff0000}r$'],
+    ['$\\color[named]{blue}b$', '$\\color{blue}b$'],
+    ['$\\textcolor[unknown]{foo}{bar}$', '${bar}$'],
+    ['$\\color[rgb]{bad}x$', '$x$'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(normalizeMathText(input), expected, input);
+    assert.equal(normalizeMathText(expected), expected, `idempotent: ${expected}`);
+  }
+
+  // Plain text and code blocks must remain untouched.
+  const untouched = [
+    '说明文字 \\color[rgb]{0.25,0.1,1} 与 \\penalty10000 保持原样。',
+    '```tex\n\\color[rgb]{0.25,0.1,1}\\text{LLM}\n\\penalty\\ \n```',
+    '行内代码 `\\color[rgb]{0.25,0.1,1}` 不改写。',
+  ];
+  for (const input of untouched) {
+    assert.equal(normalizeMathText(input), input);
+  }
+});
+
+test('normalizeMathText strips TeX \\penalty hints, separates adjacent math, and wraps math ops in \\text{}', () => {
+  assert.equal(
+    normalizeMathText('$$\nR_{t}=\\text{Top-}k_{m_{i}\\in M_{t}}\\penalty\\ \\phi(x_{t},m_{i}).\n$$'),
+    '$$\nR_{t}=\\text{Top-}k_{m_{i}\\in M_{t}}\\ \\phi(x_{t},m_{i}).\n$$',
+  );
+  assert.equal(normalizeMathText('$a\\penalty0 + b\\penalty 10000 + c\\penalty\\@M$'), '$a + b + c$');
+  assert.equal(normalizeMathText('$\\textbf{D}_{5}$$\\downarrow$'), '$\\textbf{D}_{5}$ $\\downarrow$');
+  assert.equal(normalizeMathText('$a$$b$'), '$a$ $b$');
+  assert.equal(normalizeMathText('$x$$$y$$'), '$x$ $$y$$');
+
+  const amem = '$$\nB P = \\left\\{ \\begin{array}{l l} 1 & \\text {if c > r} \\\\ e ^ {1 - r / c} & \\text {if c\\leq r} \\end{array} \\right.\\tag{15}\n$$';
+  const amemNorm = normalizeMathText(amem);
+  assert.equal(
+    amemNorm,
+    '$$\nB P = \\left\\{ \\begin{array}{l l} 1 & \\text {if c > r} \\\\ e ^ {1 - r / c} & \\text {if c\\(\\leq\\) r} \\end{array} \\right.\\tag{15}\n$$',
+  );
+  assert.equal(normalizeMathText(amemNorm), amemNorm, 'idempotent math-in-text');
+  assert.equal(normalizeMathText('${\\color[rgb]{0.25,0.1,1}{\\nabla}_{\\text{\\text{LLM}}}}$'), '${\\color{#401aff}{\\nabla}_{\\text{\\text{LLM}}}}$');
+});
+
+test('normalizeMathText handles Codex review edge cases: boundaries, empty math, escapes, deep nesting, and idempotency', () => {
+  // P1-1: preserve TeX control-word boundaries when stripping \penalty or invalid \color.
+  assert.equal(normalizeMathText('$\\alpha\\penalty0x$'), '$\\alpha x$');
+  assert.equal(normalizeMathText('$x\\in\\penalty0t$'), '$x\\in t$');
+  assert.equal(normalizeMathText('$\\alpha\\color[bad]{foo}x$'), '$\\alpha x$');
+  assert.equal(normalizeMathText('$\\alpha\\penalty0\\color[bad]{foo}x$'), '$\\alpha x$');
+
+  // P1-2: empty sanitized expressions must not emit dangling `$$`.
+  assert.equal(normalizeMathText('$\\penalty0$\n\nFollowing text with $x$.'), '\n\nFollowing text with $x$.');
+  assert.equal(normalizeMathText('$\\color[rgb]{bad}$'), '');
+  assert.equal(normalizeMathText('$$\\penalty0$$'), '');
+
+  // P1-3: deeply nested \text{} must stay linear & iterative (no stack overflow).
+  const deep = `$${'\\text{'.repeat(8000)}a${'}'.repeat(8000)}$`;
+  assert.equal(normalizeMathText(deep), deep);
+
+  // P2-1: escaped backslashes (matrix row breaks) must NOT be treated as commands.
+  assert.equal(
+    normalizeMathText('$\\begin{matrix}a\\\\penalty0+b\\end{matrix}$'),
+    '$\\begin{matrix}a\\\\penalty0+b\\end{matrix}$',
+  );
+  assert.equal(
+    normalizeMathText('$\\begin{matrix}a\\\\color[rgb]{1,0,0}x\\end{matrix}$'),
+    '$\\begin{matrix}a\\\\color[rgb]{1,0,0}x\\end{matrix}$',
+  );
+
+  // P2-2: prose connectors inside \text{} must not escape inline math delimiters.
+  assert.equal(
+    normalizeMathText('$\\text{if c\\leq r and b\\geq 0}$'),
+    '$\\text{if c\\(\\leq\\) r and b\\(\\geq\\) 0}$',
+  );
+
+  // P2-3: empty color specs fall back safely across all three color commands.
+  assert.equal(normalizeMathText('$\\color[rgb]{}x$'), '$x$');
+  assert.equal(normalizeMathText('$\\textcolor[rgb]{}{y}$'), '${y}$');
+  assert.equal(normalizeMathText('$\\colorbox[rgb]{}{z}$'), '${z}$');
+
+  // P2-4: trim, fallback-to-plain digits, and adjacent generated bare math are idempotent.
+  const idempotentCases = [
+    '$\\penalty0 x$',
+    '$\\color[rgb]{bad}1$',
+    '$\\penalty0$',
+    '$\\text{if x\\leq y}$sqrt(z)',
+  ];
+  for (const input of idempotentCases) {
+    const once = normalizeMathText(input);
+    const twice = normalizeMathText(once);
+    assert.equal(twice, once, `not idempotent for ${input}: ${once} -> ${twice}`);
+  }
+  assert.equal(normalizeMathText('$\\penalty0 x$'), '$x$');
+  assert.equal(normalizeMathText('$\\color[rgb]{bad}1$'), '1');
+  assert.equal(normalizeMathText('$\\penalty0 1 + \\alpha$'), '$1 + \\alpha$');
+  assert.equal(normalizeMathText('$\\penalty0 2 \\times 3$'), '$2 \\times 3$');
+  assert.equal(normalizeMathText('$\\text{if x\\leq y}$sqrt(z)'), '$\\text{if x\\(\\leq\\) y}$ $\\sqrt{z}$');
+
+  // Linear-time stress checks (previously quadratic).
+  const t0 = performance.now();
+  normalizeMathText(`$${'x\\penalty0'.repeat(8000)}$`);
+  normalizeMathText(`$${'\\text{'.repeat(2000)}${'\\('.repeat(4000)}${'}'.repeat(2000)}$`);
+  assert.ok(performance.now() - t0 < 200, 'sanitizeKatexLatex must stay linear');
+});
