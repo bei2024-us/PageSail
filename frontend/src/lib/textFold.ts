@@ -306,7 +306,10 @@ export const mergeParagraphFoldsForBlocks = (
 export const extractCoreSentences = (rawText: string, maxSentences = 2): string => {
   const trimmed = rawText.trim();
   if (!trimmed) return '';
-  if (DISPLAY_MATH_RE.test(trimmed) && trimmed.startsWith('$$')) {
+  if (
+    (DISPLAY_MATH_RE.test(trimmed) && trimmed.startsWith('$$')) ||
+    extractFirstDisplayMath(trimmed) !== null
+  ) {
     return trimmed;
   }
   if (FENCED_CODE_RE.test(trimmed)) {
@@ -480,11 +483,13 @@ export const stripDanglingTruncatedMath = (raw: string): string => {
       const close = findUnescapedDelim(raw, '$', i + 1);
       if (close < 0) {
         const tail = raw.slice(i + 1);
-        // Never truncate currency (`$100 for foo_bar`) or env vars (`$HOME`).
+        // Never truncate currency (`$100 for foo_bar`) or env vars (`$HOME`, `$API_KEY`).
         const isCurrency = /^\d/.test(tail);
         const firstToken = /^[^\s]+/.exec(tail)?.[0] ?? '';
+        const isEnvVar = /^[A-Z]{2,}[A-Z0-9_]*(?:$|[^A-Za-z0-9_^\\{])/.test(firstToken);
         const looksLikeMath =
           !isCurrency &&
+          !isEnvVar &&
           (/^\\[A-Za-z]+/.test(firstToken) ||
             /^[A-Za-z][A-Za-z0-9]*[\^_{}]/.test(firstToken) ||
             /^[A-Za-z](?:$|[,.;:)=+\-*/])/.test(tail));
@@ -585,10 +590,10 @@ export const buildLocalFallbackStudyMap = (
         page_index: null,
       });
     }
-    if (DISPLAY_MATH_RE.test(raw) && difficulty_items.length < 10) {
-      const firstMath = extractFirstDisplayMath(raw);
+    const firstMath = !FENCED_CODE_RE.test(raw) ? extractFirstDisplayMath(raw) : null;
+    if (firstMath && difficulty_items.length < 10) {
       difficulty_items.push({
-        title: firstMath && firstMath.length <= MAX_FORMULA_TITLE_LEN ? firstMath : '核心公式推导',
+        title: firstMath.length <= MAX_FORMULA_TITLE_LEN ? firstMath : '核心公式推导',
         reason: '核对公式中的变量、条件与推导。',
         anchor_id: block.id,
         page_index: null,

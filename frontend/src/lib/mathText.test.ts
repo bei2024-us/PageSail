@@ -248,3 +248,80 @@ test('normalizeMathText handles Codex review edge cases: boundaries, empty math,
   normalizeMathText(`$${'\\text{'.repeat(2000)}${'\\('.repeat(4000)}${'}'.repeat(2000)}$`);
   assert.ok(performance.now() - t0 < 200, 'sanitizeKatexLatex must stay linear');
 });
+
+test('normalizeMathText lifts low-contrast foreground colors only in dark mode', () => {
+  const srgbToLin = (c: number) => {
+    const n = c / 255;
+    return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = (hex: string) => {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return 0.2126 * srgbToLin(r) + 0.7152 * srgbToLin(g) + 0.0722 * srgbToLin(b);
+  };
+  const contrastAgainstDarkCard = (hex: string) => {
+    const a = lum(hex);
+    const b = lum('#2a2721');
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+
+  // Light mode (default and explicit false) preserves authored colors untouched.
+  assert.equal(normalizeMathText('${\\color[rgb]{0.25,0.1,1}\\text{LLM}}$'), '${\\color{#401aff}\\text{LLM}}$');
+  assert.equal(normalizeMathText('${\\color[rgb]{0.25,0.1,1}\\text{LLM}}$', { darkMode: false }), '${\\color{#401aff}\\text{LLM}}$');
+  assert.equal(normalizeMathText('${\\color{blue}\\text{LLM}}$'), '${\\color{blue}\\text{LLM}}$');
+
+  // Dark mode lifts low-contrast colors to >= 4.8:1 against #2A2721.
+  const darkCases = [
+    '${\\color[rgb]{0.25,0.1,1}\\text{LLM}}$',
+    '${\\color[rgb]{0,0,0.5}\\text{TGD}}$',
+    '${\\color[rgb]{0.132,0.545,0.132}\\text{Prompt}}$',
+    '${\\color{blue}\\text{x}}$',
+    '${\\color{red}\\text{r}}$',
+    '$\\textcolor{navy}{y}$',
+    '${\\color{#000000}z}$',
+  ];
+  for (const input of darkCases) {
+    const out = normalizeMathText(input, { darkMode: true });
+    const hexMatch = /#([0-9a-f]{6})/i.exec(out);
+    assert.ok(hexMatch, `expected lifted hex in ${out}`);
+    const ratio = contrastAgainstDarkCard(`#${hexMatch[1]}`);
+    assert.ok(ratio >= 4.8, `${input} -> ${out} contrast ${ratio.toFixed(2)} < 4.8`);
+    // Strictly idempotent in dark mode.
+    assert.equal(normalizeMathText(out, { darkMode: true }), out, `idempotent dark: ${out}`);
+  }
+
+  // Already-bright colors (both >= 4.8 and between 4.5..4.8) stay untouched.
+  assert.equal(normalizeMathText('$\\color{#7dd3fc}x$', { darkMode: true }), '$\\color{#7dd3fc}x$');
+  assert.equal(normalizeMathText('$\\color{#facc15}x$', { darkMode: true }), '$\\color{#facc15}x$');
+  // #909090 has ~4.6:1 contrast against #2a2721 (between 4.5 and 4.8).
+  const midRatio = contrastAgainstDarkCard('#909090');
+  assert.ok(midRatio >= 4.5 && midRatio < 4.8, `expected midRatio in [4.5, 4.8), got ${midRatio.toFixed(2)}`);
+  assert.equal(normalizeMathText('$\\color{#909090}x$', { darkMode: true }), '$\\color{#909090}x$');
+
+  // \colorbox background fill AND foreground inside explicit \colorbox are NOT lifted.
+  assert.equal(
+    normalizeMathText('$\\colorbox[rgb]{0.25,0.1,1}{x}$', { darkMode: true }),
+    '$\\colorbox{#401aff}{x}$',
+  );
+  assert.equal(
+    normalizeMathText('$\\colorbox{white}{\\textcolor{black}{X}}$', { darkMode: true }),
+    '$\\colorbox{white}{\\textcolor{black}{X}}$',
+  );
+
+  // Nested math inside \text{...} still adapts foreground colors in dark mode.
+  const nestedOut = normalizeMathText('$\\text{a \\(\\color{blue}x\\)}$', { darkMode: true });
+  assert.doesNotMatch(nestedOut, /\\color\{blue\}/);
+  assert.match(nestedOut, /\\color\{#[0-9a-f]{6}\}/i);
+
+  // Inherited Object.prototype keys must NEVER crash lookup (Codex P1 regression).
+  assert.equal(normalizeMathText('$\\color{constructor}x$', { darkMode: true }), '$\\color{constructor}x$');
+  assert.equal(normalizeMathText('$\\color{__proto__}x$', { darkMode: true }), '$\\color{__proto__}x$');
+  assert.equal(normalizeMathText('$\\color[named]{constructor}x$', { darkMode: true }), '$\\color{constructor}x$');
+  assert.equal(normalizeMathText('$\\color{notacolor}x$', { darkMode: true }), '$\\color{notacolor}x$');
+
+  // Malformed repeated plain \color{ stays linear in dark mode.
+  const tMalformed = performance.now();
+  normalizeMathText(`$$${'\\color{'.repeat(16000)}x$$`, { darkMode: true });
+  assert.ok(performance.now() - tMalformed < 150, 'malformed plain \\color{ must stay linear');
+});

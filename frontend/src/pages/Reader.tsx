@@ -2236,7 +2236,7 @@ export default function Reader({
   };
 
   const renderBlockBody = (block: ReaderBlock) => {
-    const normalizedMarkdown = normalizeMathText(block.markdown);
+    const normalizedMarkdown = normalizeMathText(block.markdown, { darkMode: isDarkMode });
     const content = renderParagraphWithRagWave(block.markdown, block.plainText, block.id);
     if (
       block.kind === 'paragraph' &&
