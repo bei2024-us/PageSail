@@ -35,7 +35,7 @@ export function TextFoldToggle({
   return (
     <div
       role="group"
-      aria-label="语义折叠层级"
+      aria-label="阅读层次"
       className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border p-0.5 text-[11px]"
       style={{
         borderColor: 'var(--ps-border)',
@@ -127,22 +127,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
       >
         <div className="flex flex-wrap items-center gap-2">
           <Compass className="h-4 w-4" style={{ color: 'var(--ps-accent)' }} />
-          <h2 className="font-display text-sm font-semibold">L1 骨架与难点地图</h2>
-          {guide?.model_name ? (
-            <span
-              className="ps-tag"
-              style={{ backgroundColor: 'var(--ps-accent-soft)', color: 'var(--ps-accent)' }}
-            >
-              {guide.model_name}
-            </span>
-          ) : (
-            <span
-              className="ps-tag"
-              style={{ backgroundColor: 'var(--ps-surface-tint)', color: 'var(--ps-ink-secondary)' }}
-            >
-              本地即时骨架
-            </span>
-          )}
+          <h2 className="font-display text-sm font-semibold">全文导览</h2>
           {documentPurpose === 'record' ? (
             <span
               className="ps-tag"
@@ -161,7 +146,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
               className="ps-btn-secondary h-7 px-2.5 text-xs"
             >
               {generatingMap ? <Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> : null}
-              规则导读
+              快速刷新
             </button>
             <button
               type="button"
@@ -170,7 +155,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
               className="ps-btn-primary h-7 px-2.5 text-xs inline-flex items-center gap-1"
             >
               <Compass className="h-3 w-3" />
-              AI 深度导读
+              深度导读
             </button>
           </div>
         ) : null}
@@ -189,10 +174,10 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
           <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ps-accent)' }} />
           <span>
             {hasAiFolds
-              ? `段落语义缩放已就绪（AI 已覆盖 ${aiFoldCount}/${foldableCount} 段）`
+              ? `已为全篇 ${aiFoldCount}/${foldableCount} 段梳理要点与关键句`
               : foldsStale
-                ? '原文已更新，建议重新分析段落语义缩放'
-                : '可一键让 AI 为全篇每段生成中文主线并挑选承重原句'}
+                ? '正文已有更新，可重新梳理段落要点'
+                : '可联网为全篇梳理每段中文要点与原文关键句'}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -203,14 +188,14 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
                 onClick={() => onSwitchLevel('l2_takeaway')}
                 className="ps-btn-secondary h-7 px-2.5 text-xs"
               >
-                进入 L2 主线
+                查看要点
               </button>
               <button
                 type="button"
                 onClick={() => onSwitchLevel('l3_brief')}
                 className="ps-btn-secondary h-7 px-2.5 text-xs"
               >
-                进入 L3 承重句
+                查看关键句
               </button>
             </>
           ) : allowRemoteFetch && foldableCount > 0 ? (
@@ -221,7 +206,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
               className="ps-btn-primary h-7 px-2.5 text-xs inline-flex items-center gap-1"
             >
               {generatingFolds ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-              {generatingFolds ? '分析中…' : 'AI 语义缩放分析'}
+              {generatingFolds ? '梳理中…' : '梳理段落要点'}
             </button>
           ) : null}
         </div>

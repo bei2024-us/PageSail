@@ -83,7 +83,7 @@ export type UnifiedSearchHit = {
 export const SOURCE_ORIGIN_LABELS: Record<SourceOrigin, string> = {
   original_doc: '原文',
   user_note: '人工笔记',
-  ai_verified_note: 'AI 核验笔记',
+  ai_verified_note: '已核对笔记',
 };
 
 export type GroupedDocumentSearchResult = {
@@ -480,7 +480,7 @@ const mapRagHitsToUnifiedHits = (
     if (!doc && !(allowedDocIds === null && isStandaloneMemory)) continue;
     const evidenceText = hit.content.trim();
     if (!evidenceText) continue;
-    const defaultProvenance = channel === 'cloud' ? '云端语义检索' : '本机向量检索';
+    const defaultProvenance = channel === 'cloud' ? '联网查找' : '本机查找';
     mapped.push({
       docId: hit.doc_id,
       title: doc?.title || (isStandaloneMemory ? hit.section_title?.trim() || '独立学习记忆' : hit.doc_id),

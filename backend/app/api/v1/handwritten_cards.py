@@ -216,7 +216,7 @@ def draft_card(doc_id: UUID, payload: HandwrittenCardDraftRequest, request: Requ
     if payload.use_ai:
         byok_hint = parse_byok_headers(request)
         if byok_hint is None and not settings.qwen_api_key.strip():
-            raise HTTPException(503, "Platform AI model is not configured; provide BYOK credentials")
+            raise HTTPException(503, "当前未开启默认模型，请先在设置中配置自定义模型")
         access = resolve_generative_llm_access(request, device_uuid)
         config = access.byok or ByokLlmConfig(
             protocol="openai_chat", base_url=settings.qwen_compatible_base_url,

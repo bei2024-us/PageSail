@@ -22,6 +22,7 @@ type ReaderTopBarProps = {
   onToggleStructureRail: () => void;
   hasOutlineOrFold: boolean;
   lowIndexable: boolean;
+  lowIndexableLabel?: string;
   readingMode: ReadingMode;
   lockedImmersive: boolean;
   onChangeReadingMode: (mode: ReadingMode) => void;
@@ -40,6 +41,7 @@ export function ReaderTopBar({
   onToggleStructureRail,
   hasOutlineOrFold,
   lowIndexable,
+  lowIndexableLabel = '暂不参与搜索',
   readingMode,
   lockedImmersive,
   onChangeReadingMode,
@@ -97,7 +99,7 @@ export function ReaderTopBar({
           {lowIndexable && (
             <span className="hidden sm:inline-flex items-center gap-1 ps-tag bg-[var(--ps-warn-soft)] text-[var(--ps-warn)] shrink-0">
               <AlertTriangle className="w-3 h-3" />
-              低可索引
+              {lowIndexableLabel}
             </span>
           )}
         </div>
@@ -124,7 +126,7 @@ export function ReaderTopBar({
           <button
             type="button"
             disabled={lockedImmersive}
-            title={lockedImmersive ? '当前打开方式锁定为沉浸模式' : '开启思跃模式（按需联想相关旧资料）'}
+            title={lockedImmersive ? '当前以沉浸模式打开' : '开启思跃模式，随读随现相关笔记与文章'}
             onClick={() => onChangeReadingMode('sky')}
             aria-pressed={readingMode === 'sky'}
             className={cn(

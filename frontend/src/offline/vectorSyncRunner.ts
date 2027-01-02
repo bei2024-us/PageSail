@@ -80,7 +80,7 @@ export const syncAllVectorDeltaPages = async (options?: {
       activePageVersion = undefined;
       if (previousMeta) previousMeta.isComplete = false;
       if (++versionRestarts > 3) {
-        throw new Error('向量同步期间服务端版本持续变化，请稍后重试');
+        throw new Error('索引同步期间云端内容有更新，请稍后再试');
       }
       continue;
     }
@@ -128,7 +128,7 @@ export const syncAllVectorDeltaPages = async (options?: {
       synced += response.returned_count ?? response.chunks.length;
       cursor = response.next_cursor || undefined;
       if (response.has_more) {
-        if (!cursor) throw new Error('向量同步缺少下一页游标');
+        if (!cursor) throw new Error('索引同步响应不完整，请稍后再试');
         options?.onProgress?.({
           batch,
           synced,

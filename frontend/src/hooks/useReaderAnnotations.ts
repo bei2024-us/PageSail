@@ -169,7 +169,7 @@ export function useReaderAnnotations({
       kind: 'qa_excerpt',
       selectedText,
       question: (import.meta.env.VITE_READER_LAB === 'true'
-        ? '本地对照 · ' : 'AI 探索 · 待查证 · ') + question,
+        ? '本地对照 · ' : '延伸思考 · 待查证 · ') + question,
       note: idea,
     });
     if (saved) refreshAnnotations();

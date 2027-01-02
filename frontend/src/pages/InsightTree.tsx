@@ -457,18 +457,18 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
       void writeGraphSnapshotV2(result.overview);
       if (result.enhanced_by === 'llm_byok') {
         setNotice(
-          `语义增强完成：新增 ${result.added_nodes} 个观点/方法节点、${result.added_edges} 条关系` +
-            (result.dropped_ungrounded > 0 ? `（已过滤 ${result.dropped_ungrounded} 条无证据项）` : ''),
+          `已补充 ${result.added_nodes} 个观点与方法、${result.added_edges} 条关联` +
+            (result.dropped_ungrounded > 0 ? `（已过滤 ${result.dropped_ungrounded} 条依据不足的条目）` : ''),
         );
       } else {
         setNotice(
           result.fallback_reason === 'byok_not_configured'
-            ? '未配置 BYOK 模型密钥，已保持确定性知识图谱。'
-            : 'BYOK 语义增强暂不可用，已自动回退到确定性图谱。',
+            ? '尚未配置自定义模型，当前展示基础脉络。'
+            : '暂时无法补充更多关联，已保留基础脉络。',
         );
       }
     } catch {
-      setNotice('语义增强失败，请稍后重试。');
+      setNotice('补充关联暂未成功，请稍后再试。');
     } finally {
       setIsEnhancing(false);
     }
@@ -513,7 +513,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
       <SectionSubNav
         eyebrow="Explore"
         title="知识探索"
-        description="从文档与学习记忆中沉淀概念关系网，支持局部聚焦与证据回跳。"
+        description="将读过的文章与笔记织成脉络，轻点概念即可回到原文。"
         tabs={EXPLORE_TABS}
         activeView="tree"
         onNavigate={onNavigate ?? (() => onBack?.())}
@@ -546,7 +546,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
               className="ps-btn-ghost min-h-11 px-3 text-sm disabled:opacity-60 sm:min-h-9"
             >
               <Sparkles className={cn('size-4', isEnhancing && 'animate-pulse')} aria-hidden="true" />
-              <span>{isEnhancing ? '增强中…' : 'BYOK 增强'}</span>
+              <span>{isEnhancing ? '补充中…' : '智能补充关联'}</span>
             </button>
             <button
               type="button"
@@ -586,7 +586,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
                   : 'text-[color:var(--ps-ink-muted)] hover:text-[color:var(--ps-ink)]',
               )}
             >
-              L1 知识总览
+              知识总览
             </button>
             <button
               type="button"
@@ -607,7 +607,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
                   : 'text-[color:var(--ps-ink-muted)] hover:text-[color:var(--ps-ink)]',
               )}
             >
-              L2 局部聚焦
+              聚焦此概念
             </button>
           </div>
 
@@ -655,7 +655,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
             ) : (
               <>
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-4 py-2.5 sm:py-0 sm:min-h-11 border-b border-[var(--ps-border)] text-[12.5px] text-[var(--ps-ink-muted)]">
-                  <span>概念、观点与文档关系网（点击节点查看证据与聚焦）</span>
+                  <span>轻点任意概念，查看关联笔记与原文出处</span>
                   <span className="tabular-nums shrink-0">
                     {stats
                       ? `${stats.total_nodes} 节点 · ${stats.total_edges} 关系`
@@ -718,7 +718,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
                   {!isLoading && !loadError && (overview?.nodes.length ?? 0) === 0 && (
                     <div className="absolute inset-0 z-20 grid place-items-center p-6 pointer-events-none">
                       <div className="ps-card p-4 text-sm text-[color:var(--ps-ink-secondary)]">
-                        暂无图谱数据，请先上传并阅读至少 1–2 篇文档后同步图谱
+                        还没有图谱脉络，先读一两篇文章后再来同步试试
                       </div>
                     </div>
                   )}
@@ -755,7 +755,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
             <span>问题 {stats.question_nodes}</span>
             <span>冲突/对照边 {stats.conflict_edges}</span>
             <span>记忆关联边 {stats.memory_edges}</span>
-            {stats.llm_enhanced_edges > 0 && <span>BYOK 增强边 {stats.llm_enhanced_edges}</span>}
+            {stats.llm_enhanced_edges > 0 && <span>智能补充 {stats.llm_enhanced_edges} 条</span>}
           </div>
         )}
       </div>
@@ -773,7 +773,7 @@ const InsightTreeFlow = ({ onBack, onNavigate, onOpenDocument }: InsightTreeProp
             onNavigate={(view) => onNavigate?.(view)}
             onEpisodeStarted={(episode: PodcastEpisodeItem) => {
               setNotice(
-                `已发起「${episode.preset_name || '伴读播客'}」后台生成，完成后可在「伴读与织锦音频」收听。`,
+                `已开始录制「${episode.preset_name || '伴读播客'}」，完成后可在「音频」收听。`,
               );
             }}
             onEpisodeReady={(episode: PodcastEpisodeItem) => {

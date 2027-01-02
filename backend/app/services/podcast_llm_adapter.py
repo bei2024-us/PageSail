@@ -132,7 +132,7 @@ def complete_podcast_llm_text(
         if not api_key:
             raise PodcastLlmError(
                 "llm_unavailable",
-                "服务端模型未配置，请在设置中填写自带模型（BYOK）API Key",
+                "当前未开启默认模型，请在设置中配置自定义模型后再试",
                 status_code=503,
             )
         config = ByokLlmConfig(

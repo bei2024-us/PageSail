@@ -62,21 +62,15 @@ export function AboutDialog({
 
         <div className="mt-5 grid gap-3">
           <div className="ps-card-subtle px-4 py-3">
-            <h3 className="text-sm font-semibold">核心能力</h3>
+            <h3 className="text-sm font-semibold">这里能做什么</h3>
             <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
-              多源导入、Reader 阅读联想、AI 问答、单篇播客、思想织锦、知识图谱，以及本地缓存和向量治理。
+              收进文章、论文、网页与随手记，安心长读，随时记下灵光一现，也能录成伴读播客在路上慢慢听。
             </p>
           </div>
           <div className="ps-card-subtle px-4 py-3">
-            <h3 className="text-sm font-semibold">使用流程</h3>
+            <h3 className="text-sm font-semibold">隐私与本机空间</h3>
             <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
-              导入内容 → 阅读与联想 → 提问或生成播客 → 复盘归档 → 资源治理。
-            </p>
-          </div>
-          <div className="ps-card-subtle px-4 py-3">
-            <h3 className="text-sm font-semibold">隐私说明</h3>
-            <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)]">
-              本机缓存和本地向量用于离线阅读与加速；云端文章可在资源管理中按需清理。
+              已缓存的内容与搜索索引留在当前设备，断网也能阅读和查找；需要释放空间时，随时前往「管理 → 本机存储」。
             </p>
           </div>
         </div>

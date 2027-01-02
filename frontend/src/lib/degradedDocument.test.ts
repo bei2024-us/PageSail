@@ -58,8 +58,8 @@ test('extractDegradedMetaFromContent 对普通正文与 unknown 原因码返回�
 test('resolveDegradedReasonLabel 映射已知原因码并对未知码给默认说明', () => {
   assert.match(resolveDegradedReasonLabel('too_short'), /正文过短/);
   assert.match(resolveDegradedReasonLabel('LOGIN_REQUIRED'), /登录/);
-  assert.match(resolveDegradedReasonLabel('mystery_code'), /降级保存/);
-  assert.match(resolveDegradedReasonLabel(null), /降级保存/);
+  assert.match(resolveDegradedReasonLabel('mystery_code'), /未能完整抓取网页正文/);
+  assert.match(resolveDegradedReasonLabel(null), /未能完整抓取网页正文/);
 });
 
 test('resolveDegradedNotice 只对降级文档给出提示', () => {

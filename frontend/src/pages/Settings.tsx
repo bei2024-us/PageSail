@@ -15,7 +15,7 @@ const SETTINGS_TABS: readonly { id: SettingsTabId; label: string }[] = [
   { id: 'appearance', label: '外观' },
   { id: 'reading', label: '阅读' },
   { id: 'podcast', label: '播客' },
-  { id: 'ai', label: 'AI 与模型' },
+  { id: 'ai', label: '问答与模型' },
 ];
 
 export const tabFromFocusSection = (section: 'podcast' | 'byok' | null): SettingsTabId => {

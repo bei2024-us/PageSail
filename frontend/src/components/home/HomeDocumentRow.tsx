@@ -35,7 +35,7 @@ export function HomeDocumentRow({
   const category = resolveDocumentCategory(doc);
   const isDegraded = isDegradedDocument(doc);
   const readBlockReason = getDocumentReadBlockReason(doc);
-  const parseLabel = isDegraded ? '降级保存' : getParseStatusLabel(doc.parse_status);
+  const parseLabel = isDegraded ? '正文待补充' : getParseStatusLabel(doc.parse_status);
   const rawLen = doc.raw_content_length ?? doc.raw_content.length;
   const estMinutes = Math.max(1, Math.ceil(rawLen / 400));
   const dateLabel = doc.created_at

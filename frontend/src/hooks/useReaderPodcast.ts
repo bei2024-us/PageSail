@@ -194,11 +194,11 @@ export function useReaderPodcast({
         return;
       }
       if (latest?.status === 'planning' || latest?.status === 'synthesizing') {
-        setPodcastModalTitle('播客正在生成中');
+        setPodcastModalTitle('播客正在录制中');
         setPodcastModalMessage(
           latest.status === 'planning'
-            ? 'AI 正在提炼摘要、写稿并审稿润色，请稍后再次点击耳机查看。'
-            : 'AI 定稿完成，正在分段合成语音，请稍后再次点击耳机播放。',
+            ? '正在整理播客内容，稍后可再点耳机查看。'
+            : '正在录制，稍后即可收听。',
         );
         setPodcastModalOpen(true);
         return;

@@ -117,8 +117,8 @@ export function TerminologyManagerModal({
       onChanged();
       setNotice(
         allowRag
-          ? '已添加术语并同步至云端（已启用语义检索反哺）。'
-          : '已添加术语并同步至云端。',
+          ? '已添加词条并同步（联网搜索时也会使用该词条）。'
+          : '已添加词条并同步。',
       );
     } else {
       setNotice('已保存在本机；云端同步暂不可用，稍后可重试。');
@@ -162,7 +162,7 @@ export function TerminologyManagerModal({
       onChanged();
       setNotice('术语已更新并同步。');
     } else if (syncRes.conflict) {
-      setNotice('术语与云端版本冲突（409），请先点「同步到云端」拉取最新状态。');
+      setNotice('词条已有更新，请先点「同步」拉取最新内容。');
     } else {
       setNotice('术语已在本机更新（云端暂未同步）。');
     }
@@ -186,8 +186,8 @@ export function TerminologyManagerModal({
     if (entry.status === 'confirmed') {
       setNotice(
         syncRes.synced
-          ? '已撤销词条，检索缓存已失效并同步关闭云端索引。'
-          : '已在本机撤销词条，检索缓存已失效。',
+          ? '已撤销词条，不再参与搜索与翻译匹配。'
+          : '已在本机撤销词条，不再参与搜索与翻译匹配。',
       );
     } else {
       setNotice(syncRes.synced ? '已恢复词条并同步。' : '已在本机恢复词条。');
@@ -204,9 +204,9 @@ export function TerminologyManagerModal({
     if (syncRes.synced) {
       clearTerminologyTombstone(entry.id, deviceUuid);
       onChanged();
-      setNotice('已删除词条并同步撤销云端索引。');
+      setNotice('已删除词条并同步更新。');
     } else {
-      setNotice('已在本机删除词条并记录待同步撤权，联网同步后会自动撤销云端记录。');
+      setNotice('已在本机删除词条，联网后会自动同步。');
     }
   };
 
@@ -251,7 +251,7 @@ export function TerminologyManagerModal({
         <div>
           <h3 className="font-display text-base font-semibold">术语词典管理</h3>
           <p className="text-[11px] text-[var(--ps-ink-secondary)]">
-            已确认词条会双向扩展检索；撤销后立即递增版本号并失效缓存。
+            确认后的译名会在搜索与翻译时一并生效；撤销后将不再参与匹配。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -304,7 +304,7 @@ export function TerminologyManagerModal({
               checked={newAllowRag}
               onChange={(e) => setNewAllowRag(e.target.checked)}
             />
-            <span>允许参与云端语义检索（默认关闭，仅对已确认词条生效）</span>
+            <span>联网搜索时也会使用该词条（默认关闭，仅对已确认词条生效）</span>
           </label>
           <button
             type="submit"
@@ -396,10 +396,10 @@ export function TerminologyManagerModal({
                             checked={editAllowRag}
                             onChange={(e) => setEditAllowRag(e.target.checked)}
                           />
-                          <span>同步时允许参与云端语义检索</span>
+                          <span>允许在联网搜索时使用</span>
                         </label>
                       ) : (
-                        <span className="text-[var(--ps-ink-secondary)]">撤销状态不会写入云端检索索引</span>
+                        <span className="text-[var(--ps-ink-secondary)]">撤销后不会参与搜索匹配</span>
                       )}
                       <div className="flex items-center gap-2">
                         <button

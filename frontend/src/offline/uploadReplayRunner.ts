@@ -161,7 +161,7 @@ export const getTaskRagMessage = (task: DocumentParseTaskItem): string | null =>
   if (ragStatus === 'failed') {
     return message
       ? `文档可读，但暂未加入知识库：${message}`
-      : '文档可读，但 RAG 入库失败，暂未加入知识库。';
+      : '文档可读，但暂未加入书架搜索。';
   }
   if (ragStatus === 'skipped') {
     return message

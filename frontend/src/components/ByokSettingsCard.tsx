@@ -115,7 +115,7 @@ export default function ByokSettingsCard({
         setSavedSnapshot(reloaded);
         setNotice({
           tone: 'ok',
-          text: '其他标签页已更新 BYOK 配置；当前未保存草稿已保留。',
+          text: '其他标签页已更新自定义模型配置；当前未保存草稿已保留。',
         });
         return;
       }
@@ -123,7 +123,7 @@ export default function ByokSettingsCard({
       setConfig(reloaded);
       if (reloaded.enabled) setExpanded(true);
       setTestResult(null);
-      setNotice({ tone: 'ok', text: '已同步其他标签页的 BYOK 配置变更。' });
+      setNotice({ tone: 'ok', text: '已同步其他标签页的自定义模型配置。' });
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
@@ -154,7 +154,7 @@ export default function ByokSettingsCard({
     ? `已开启 · ${protocolShortLabel}${config.model.trim() ? ` · ${config.model.trim()}` : ''} · ${storageLabel}`
     : config.model.trim() || config.apiKey.trim()
       ? `未启用（已保留本机草稿：${protocolShortLabel}${config.model.trim() ? ` · ${config.model.trim()}` : ''}）`
-      : '当前使用平台默认模型';
+      : '未启用自定义模型';
 
   const handleProtocolChange = (protocol: ByokLlmProtocol) => {
     const prevDefault = BYOK_PROTOCOL_OPTIONS.find((item) => item.value === config.protocol)?.defaultBaseUrl;
@@ -210,8 +210,8 @@ export default function ByokSettingsCard({
       storageMode === 'session'
         ? '已保存（仅本次会话，关闭标签页后清除）'
         : config.enabled
-          ? '已保存并启用自带模型（仅存本机）'
-          : '已保存（当前未启用 BYOK）';
+          ? '已保存并启用自定义模型（仅存本机）'
+          : '已保存（当前未启用自定义模型）';
     setNotice({ tone: 'ok', text });
   };
 
@@ -252,22 +252,22 @@ export default function ByokSettingsCard({
   };
 
   const statusBadgeText = (() => {
-    if (!status) return statusError || '正在读取服务端策略…';
+    if (!status) return statusError || '正在读取模型状态…';
     if (status.platform_fallback_mode === 'disabled') {
-      return '服务端未开启平台兜底：须配置 BYOK 才能调用生成式 AI';
+      return '当前未开启默认模型，请先配置自定义模型以使用问答与播客';
     }
     if (status.platform_fallback_mode === 'unlimited') {
-      return '当前为开发期无限兜底模式（未填 BYOK 时自动走平台默认模型）';
+      return '当前可直接使用默认模型，也可按需切换为自己的模型';
     }
     const remaining = status.free_quota_remaining ?? 0;
     const total = status.free_daily_quota ?? 0;
-    return `今日平台免费兜底剩余 ${remaining} / ${total} 次（用尽后需配置 BYOK）`;
+    return `今日默认额度剩余 ${remaining} / ${total} 次，用尽后可配置自定义模型继续使用`;
   })();
 
   return (
     <SettingsSectionCard
-      eyebrow="BYOK LLM"
-      title="自带模型（BYOK）"
+      eyebrow="Custom Model"
+      title="自定义模型"
       description="支持 OpenAI Chat、OpenAI Responses 与 Anthropic 兼容协议；密钥仅保存在当前设备。"
       saveMode="manual"
       icon={<KeyRound className="h-5 w-5" />}
@@ -288,7 +288,7 @@ export default function ByokSettingsCard({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ps-radius-panel)] border border-[var(--ps-border)] bg-[var(--ps-bg-subtle)]/40 px-4 py-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-[color:var(--ps-ink)]">启用自带模型</span>
+              <span className="text-sm font-medium text-[color:var(--ps-ink)]">使用自定义模型</span>
               {isDirty && (
                 <span className="ps-tag bg-[var(--ps-warn-soft)] text-[color:var(--ps-warn)]">
                   有未保存更改
@@ -300,7 +300,7 @@ export default function ByokSettingsCard({
           <button
             type="button"
             role="switch"
-            aria-label="启用自带模型"
+            aria-label="使用自定义模型"
             aria-checked={config.enabled}
             onClick={() => {
               const nextEnabled = !config.enabled;
@@ -498,7 +498,7 @@ export default function ByokSettingsCard({
                     setTestResult(null);
                     setConfig((prev) => ({ ...prev, apiKey: event.target.value }));
                   }}
-                  placeholder="仅保存在本机浏览器/设备，后端不落库不打日志"
+                  placeholder="仅保存在当前设备，不会存入服务器"
                   className={cn(inputClass, 'pr-12')}
                 />
                 <button
@@ -597,7 +597,7 @@ export default function ByokSettingsCard({
             </div>
 
             <p className="text-[11px] leading-5 text-[color:var(--ps-ink-muted)]">
-              说明：密钥经 HTTPS 请求头透传，后端不落库、不记日志。Embedding 向量仍由平台统一管理以保证检索空间一致。微信/QQ 临时阅读会话不会自动外发您的密钥或文件。
+              说明：密钥仅保存在当前设备并通过加密连接发送，服务器不保存也不记录日志。临时阅览页面不会自动发送你的密钥或文件。
             </p>
           </div>
         </details>

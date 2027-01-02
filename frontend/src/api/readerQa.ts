@@ -34,10 +34,10 @@ export const formatReaderQaErrorMessage = (status: number, body: unknown): strin
       : null;
 
   if (status === 403 && code === 'byok_required') {
-    return message || '请先在「设置 → 自带模型（BYOK）」中配置 API Key 后再使用问答';
+    return message || '请先在「设置 → 问答与模型」中配置自定义模型后再提问';
   }
   if (status === 429 && code === 'free_quota_exceeded') {
-    return message || '今日免费体验额度已用完，请在「设置 → 自带模型（BYOK）」中配置 API Key';
+    return message || '今日默认额度已用完，可在「设置 → 问答与模型」中配置自定义模型继续使用';
   }
   if (status === 429) {
     return message || '请求过于频繁，请稍后再试';
@@ -76,10 +76,10 @@ const createReaderQaTimeoutError = (
 ): Error => {
   const err = new Error(
     kind === 'connect_timeout'
-      ? 'AI 问答连接超时，请稍后重试或切换到「快速解释」'
+      ? '问答连接超时，请稍后再试或切换为「快速解释」'
       : kind === 'idle_timeout'
-        ? 'AI 问答响应超时，请稍后重试或切换到「快速解释」'
-        : 'AI 问答总时限已到，请稍后重试或切换到「快速解释」',
+        ? '问答响应超时，请稍后再试或切换为「快速解释」'
+        : '问答等待超时，请稍后再试或切换为「快速解释」',
   );
   err.name = 'ReaderQaTimeoutError';
   return err;
@@ -339,7 +339,7 @@ export const askReaderQaLocalFirst = async (
 ): Promise<ReaderQaResponse> => {
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (isOffline) {
-    throw new Error('当前已离线，AI 问答需要联网；已缓存的资料仍可阅读和本地检索');
+    throw new Error('当前已离线，问答需要联网；已缓存的资料仍可阅读和本地查找');
   }
   try {
     return await askReaderQaStream(payload, handlers, options);
@@ -354,7 +354,7 @@ export const askReaderQaLocalFirst = async (
       throw error;
     }
     if (isLikelyNetworkFetchError(error)) {
-      throw new Error('AI 问答需要联网；当前无法连接服务，请检查网络或后端。已缓存资料仍可阅读和本地检索');
+      throw new Error('问答需要联网，请检查网络后再试；已缓存资料仍可阅读和本地查找');
     }
     throw error;
   }

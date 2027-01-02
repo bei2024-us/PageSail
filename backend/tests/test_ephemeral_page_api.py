@@ -254,7 +254,7 @@ def test_platform_gates(client, upstream, monkeypatch):
         monkeypatch.setattr(settings, "qwen_api_key", key)
         res = client.post(URL, json=PAYLOAD)
         assert res.status_code == 503
-        assert res.json()["detail"] == "Platform AI model is not configured; provide BYOK credentials"
+        assert res.json()["detail"] == "当前未开启默认模型，请先在设置中配置自定义模型"
     upstream.assert_not_called()
     assert client.app.state.byok_quota_store.peek_remaining(DEVICE, 1) == 1
     monkeypatch.setattr(settings, "qwen_api_key", "platform-test")

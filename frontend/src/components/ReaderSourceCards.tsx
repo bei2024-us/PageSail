@@ -221,16 +221,15 @@ export function DegradedNoticeCard({
         style={{ color: 'var(--ps-warn)' }}
       >
         <AlertTriangle className="h-3.5 w-3.5" />
-        网页导入已降级保存
+        未能抓取完整网页正文
       </div>
       <p className="mt-2 text-[13px] leading-6" style={{ color: 'var(--ps-ink)' }}>
-        {notice.friendlyLabel}。下方内容是降级占位说明，不是原网页正文，不会作为知识库正文参与 AI 联想检索。
+        {notice.friendlyLabel}。这里仅保留了抓取记录，不会参与后续搜索与问答。
       </p>
       <p className="mt-1 text-xs leading-5" style={{ color: 'var(--ps-ink-secondary)' }}>
         {sourceUrl
-          ? '建议打开原网页确认内容后重新导入，或改用文本速记手动保存正文。'
-          : '建议确认原网页内容后重新导入，或改用文本速记手动保存正文。'}
-        {notice.reasonCode ? `（原因码：${notice.reasonCode}）` : null}
+          ? '建议打开原网页确认内容后重新导入，或改用文字笔记手动保存。'
+          : '建议确认原网页内容后重新导入，或改用文字笔记手动保存。'}
       </p>
     </motion.section>
   );

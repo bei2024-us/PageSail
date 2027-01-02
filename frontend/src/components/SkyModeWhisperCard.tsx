@@ -14,13 +14,6 @@ type Props = {
   onDismissHit: (key: string) => void;
 };
 
-const SOURCE_LABELS: Record<string, string> = {
-  on_device_vector: '端侧语义',
-  bm25_local: '本地联想',
-  local: '本地联想',
-  cloud: '云端增强',
-};
-
 export function SkyModeWhisperCard({
   hits,
   titleByDocId,
@@ -92,7 +85,6 @@ export function SkyModeWhisperCard({
       <div className="space-y-2">
         {hits.map((hit) => {
           const key = buildSkyWhisperKey(hit);
-          const sourceLabel = SOURCE_LABELS[hit.rag_hit_source ?? ''] ?? '相关线索';
           const docTitle = titleByDocId.get(hit.doc_id) ?? '关联资料';
           const cleanPreview = extractPlainTextPreview(hit.content, 160);
           return (
@@ -116,15 +108,6 @@ export function SkyModeWhisperCard({
                       style={{ color: 'var(--ps-ink)' }}
                     >
                       <MathRichText text={docTitle} inline compact />
-                    </span>
-                    <span
-                      className="ps-tag shrink-0"
-                      style={{
-                        backgroundColor: 'var(--ps-accent-soft)',
-                        color: 'var(--ps-accent)',
-                      }}
-                    >
-                      {sourceLabel}
                     </span>
                   </div>
                   <div

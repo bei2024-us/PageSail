@@ -17,15 +17,15 @@ export const isLocalRagHitSource = (source: RagHitSourceValue | null | undefined
 export const formatRagHitSourceLabel = (source: RagHitSourceValue | null | undefined): string => {
   const normalized = normalizeRagHitSource(source);
   if (normalized === 'bm25_local') {
-    return '本地联想';
+    return '本机线索';
   }
   if (normalized === 'on_device_vector') {
-    return '端侧语义联想';
+    return '本机线索';
   }
   if (normalized === 'cloud') {
-    return '云端增强';
+    return '更多线索';
   }
-  return '联想文';
+  return '相关线索';
 };
 
 export const formatRagHitSourceBadge = (source: RagHitSourceValue | null | undefined): string => {

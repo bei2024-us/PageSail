@@ -22,7 +22,7 @@ test('Settings renders unified 4-tab bar and omits removed feedback placeholder'
   assert.match(html, /外观/);
   assert.match(html, /阅读/);
   assert.match(html, /播客/);
-  assert.match(html, /AI 与模型/);
+  assert.match(html, /问答与模型/);
   assert.match(html, /偏好设置/);
   assert.match(html, /即时生效/);
   assert.match(html, /前往「阅读」调整字体/);
@@ -66,10 +66,10 @@ test('AiSettingsTab shows QA helper text and expands BYOK when expandByok=true',
     }),
   );
 
-  assert.match(html, /AI 回答偏好/);
+  assert.match(html, /回答偏好/);
   assert.match(html, /说明：默认平衡/);
   assert.match(html, /说明：保留依据/);
-  assert.match(html, /自带模型（BYOK）/);
+  assert.match(html, /自定义模型/);
   assert.match(html, /需点击保存/);
   assert.match(html, /<details[^>]*\bopen(?:\s|=|>)/);
 });

@@ -61,12 +61,35 @@ export function shouldPollPodcastEpisodes(episodes: PodcastEpisodeItem[]): boole
 }
 
 export function isByokOrQuotaError(error: unknown): 'byok_required' | 'free_quota_exceeded' | null {
-  const message = error instanceof Error ? error.message : String(error || '');
-  if (message.includes('byok_required') || message.includes('自带模型（BYOK）')) {
-    return 'byok_required';
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code.trim()
+      : '';
+  if (code) {
+    if (code === 'free_quota_exceeded') {
+      return 'free_quota_exceeded';
+    }
+    if (code === 'byok_required' || code === 'llm_unavailable') {
+      return 'byok_required';
+    }
+    return null;
   }
-  if (message.includes('free_quota_exceeded') || message.includes('免费体验额度已用完')) {
+
+  const message = error instanceof Error ? error.message : String(error || '');
+  if (
+    message.includes('free_quota_exceeded') ||
+    message.includes('默认额度已用完') ||
+    message.includes('免费体验额度已用完')
+  ) {
     return 'free_quota_exceeded';
+  }
+  if (
+    message.includes('byok_required') ||
+    message.includes('请先配置自定义模型') ||
+    message.includes('配置自定义模型后再试') ||
+    message.includes('自带模型（BYOK）')
+  ) {
+    return 'byok_required';
   }
   return null;
 }

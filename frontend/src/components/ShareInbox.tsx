@@ -441,7 +441,7 @@ export function ShareInbox({ onRead }: { onRead: (doc: DocumentItem) => void }) 
                 </button>
               </div>
               <p className="text-[11px] leading-5 text-[var(--ps-ink-secondary)]">
-                「加入书架」将把原件加入本机上传队列，联网后发送至云端解析并建立检索索引。
+                「加入书架」会先把原件暂存在本机，联网后再为你上传整理并加入搜索。
               </p>
             </div>
           ) : (

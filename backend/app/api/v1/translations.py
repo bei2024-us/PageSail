@@ -44,7 +44,7 @@ def _model_version(byok: ByokLlmConfig | None) -> str:
 
 def _config(request: Request, device_uuid: str, byok: ByokLlmConfig | None) -> ByokLlmConfig:
     if byok is None and not settings.qwen_api_key.strip():
-        raise HTTPException(503, "Platform AI model is not configured; provide BYOK credentials")
+        raise HTTPException(503, "当前未开启默认模型，请先在设置中配置自定义模型")
     access = resolve_generative_llm_access(request, device_uuid)
     return access.byok or ByokLlmConfig(
         protocol="openai_chat", base_url=settings.qwen_compatible_base_url,

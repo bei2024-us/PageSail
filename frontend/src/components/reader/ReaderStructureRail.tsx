@@ -37,7 +37,7 @@ export function ReaderStructureRail({
         className="md:hidden fixed inset-0 z-40 bg-black/35"
       />
       <aside
-        aria-label="结构大纲与语义折叠"
+        aria-label="文章目录与阅读层次"
         className="fixed inset-y-0 left-0 z-50 w-[min(82vw,280px)] md:static md:z-auto md:w-[248px] shrink-0 border-r border-[var(--ps-border)] bg-[var(--ps-bg-subtle)] md:h-[calc(100dvh-56px)] md:sticky md:top-14 overflow-y-auto px-4 pt-5 pb-16 flex flex-col gap-6"
       >
         <div className="flex items-center justify-between md:hidden">
@@ -51,12 +51,12 @@ export function ReaderStructureRail({
         {showFoldToggle && (
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">语义缩放层级</p>
+              <p className="text-[12px] font-medium text-[var(--ps-ink-muted)]">阅读层次</p>
               <span className="text-[10.5px] text-[var(--ps-ink-muted)] tabular-nums">键 1–4</span>
             </div>
             <div
               role="group"
-              aria-label="语义缩放层级"
+              aria-label="阅读层次"
               className="grid grid-cols-2 gap-1.5"
             >
               {TEXTFOLD_LEVEL_META.map((lvl) => {

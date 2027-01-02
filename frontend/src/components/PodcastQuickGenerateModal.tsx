@@ -229,8 +229,8 @@ export default function PodcastQuickGenerateModal({
         setNeedsByokConfig(true);
         setErrorMessage(
           byokIssue === 'free_quota_exceeded'
-            ? '今日免费体验额度已用完，请前往设置配置自带模型（BYOK）后继续生成。'
-            : '当前未配置可用的 AI 模型，请前往设置配置自带模型（BYOK）后再生成。',
+            ? '今日默认额度已用完，可在设置中配置自定义模型继续生成。'
+            : '当前未开启默认模型，请先在设置中配置自定义模型后再生成。',
         );
       } else {
         setErrorMessage(
@@ -317,7 +317,7 @@ export default function PodcastQuickGenerateModal({
               }}
             >
               <WifiOff className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>当前处于离线状态，联网后可调用 AI 生成新版播客。已下载音频仍可直接离线收听。</span>
+              <span>当前处于离线状态，联网后即可录制新播客；已缓存的音频仍可随时收听。</span>
             </div>
           )}
 
@@ -341,7 +341,7 @@ export default function PodcastQuickGenerateModal({
                   onClick={() => goToSettings('byok')}
                   className="ps-btn-secondary min-h-11 w-full px-3 text-xs sm:w-auto"
                 >
-                  前往设置配置模型（BYOK）
+                  前往设置配置自定义模型
                 </button>
               )}
             </div>
@@ -358,10 +358,10 @@ export default function PodcastQuickGenerateModal({
             >
               <CheckCircle2 className="h-8 w-8" style={{ color: 'var(--ps-success)' }} />
               <div className="text-sm font-semibold" style={{ color: 'var(--ps-success)' }}>
-                已成功发起生成任务（{startedEpisode.preset_name || selectedPreset.name}）
+                已发起录制（{startedEpisode.preset_name || selectedPreset.name}）
               </div>
               <p className="max-w-sm text-xs leading-6" style={{ color: 'var(--ps-ink-secondary)' }}>
-                AI 正在后台完成摘要、撰稿审稿与语音合成，弹窗即将自动关闭；完成后可点右上角耳机或前往「伴读与织锦音频」收听。
+                正在后台为你整理内容并录制音频，弹窗即将关闭；完成后可点右上角耳机或前往「音频」收听。
               </p>
             </div>
           ) : isRunning ? (
@@ -430,7 +430,7 @@ export default function PodcastQuickGenerateModal({
                   {formatPodcastPresetSummary(selectedPreset)}
                 </p>
                 <p className="mt-1 text-[11px] leading-5" style={{ color: 'var(--ps-ink-muted)' }}>
-                  后台将自动完成：懒摘要缓存 → AI 撰稿 → 独立主编审稿与返修 → 分段语音合成（绝不降级死模板）。
+                  确认后会为你梳理要点并录制成音频，不打断当前阅读。
                 </p>
               </section>
 
@@ -448,7 +448,7 @@ export default function PodcastQuickGenerateModal({
                   maxLength={120}
                   value={focusTopic}
                   onChange={(event) => setFocusTopic(event.target.value)}
-                  placeholder={selectedPreset.defaultFocusTopic || '留空则由 AI 自动梳理核心主线'}
+                  placeholder={selectedPreset.defaultFocusTopic || '留空则自动为你梳理文章主线'}
                   className="min-h-11 w-full rounded-xl border px-3 text-sm outline-none"
                   style={{
                     borderColor: 'var(--ps-border)',

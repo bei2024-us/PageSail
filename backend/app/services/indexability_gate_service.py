@@ -8,7 +8,7 @@ import zlib
 
 IndexabilityLevel = Literal["recommended", "caution", "blocked"]
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".jp2", ".webp", ".gif", ".bmp")
-_LOW_CONFIDENCE = "默认关闭正文向量化；如坚持强制入库，需二次确认（低置信度，可能污染向量库）。"
+_LOW_CONFIDENCE = "默认暂不加入全文搜索；如需强制加入，请二次确认（识别较模糊，可能影响搜索准确度）。"
 _CAUTION = "可能存在少量识别误差，建议先核对再用于精读问答。"
 
 _STREAM_START = re.compile(rb"\bstream[ \t]*(?:\r\n?|\n)")
@@ -82,10 +82,10 @@ def evaluate_indexability(
     kind = (document_type or "").strip().lower()
     if open_mode in {"temp_view", "read_later"}:
         return IndexabilityAssessment("blocked", False, "temp_open_mode", "临时内容",
-                                      "临时查看或稍后处理的内容不会进入长期向量库。")
+                                      "临时查看或稍后处理的内容不会加入长期书架搜索。")
     if "degraded" in (parse_status, quality_status):
         return IndexabilityAssessment("blocked", False, "degraded_web", "网页正文质量不足",
-                                      "网页解析已降级，不能加入知识库。")
+                                      "未能抓取到完整网页正文，暂不加入书架搜索。")
     if is_handwritten or kind == "image" or (source_file_name or "").lower().endswith(_IMAGE_SUFFIXES):
         return IndexabilityAssessment("blocked", False, "image_or_handwritten", "图片或手写内容", _LOW_CONFIDENCE)
     if (ocr_confidence is not None and ocr_confidence < 0.45) or (
@@ -98,7 +98,7 @@ def evaluate_indexability(
         kind == "pdf" and parser_provider == "paddleocr"
     ):
         return IndexabilityAssessment("caution", True, "scanned_pdf", "扫描或识别文本", _CAUTION)
-    return IndexabilityAssessment("recommended", True, "readable_text", "正文可直接索引")
+    return IndexabilityAssessment("recommended", True, "readable_text", "正文可参与搜索")
 
 
 def should_skip_vectorization(assessment: IndexabilityAssessment, *, indexability_override: bool = False) -> bool:

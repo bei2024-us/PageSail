@@ -22,7 +22,7 @@ const DEGRADED_REASON_LABELS: Record<string, string> = {
   duplicate_lines: '页面重复内容占比过高，疑似导航页或异常抓取',
 };
 
-const DEFAULT_DEGRADED_LABEL = '网页正文识别异常，已降级保存';
+const DEFAULT_DEGRADED_LABEL = '未能完整抓取网页正文';
 
 export const isDegradedDocument = (
   document: DegradedStatusFields | null | undefined,

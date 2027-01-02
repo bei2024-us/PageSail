@@ -731,7 +731,7 @@ test('runShelfSemanticSearch 透传 sourceOrigin 并保留全库下的独立 mem
   const docGroup = result.groups.find((g) => g.docId === 'doc-peft-no-punct');
   assert.ok(docGroup);
   assert.equal(docGroup.primaryHit.sourceOrigin, 'ai_verified_note');
-  assert.equal(SOURCE_ORIGIN_LABELS[docGroup.primaryHit.sourceOrigin!], 'AI 核验笔记');
+  assert.equal(SOURCE_ORIGIN_LABELS[docGroup.primaryHit.sourceOrigin!], '已核对笔记');
 
   const memGroup = result.groups.find((g) => g.docId === 'memory:mem-123');
   assert.ok(memGroup);

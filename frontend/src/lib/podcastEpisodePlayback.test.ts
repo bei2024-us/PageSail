@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { episodeToTranscriptItems } from './podcastEpisodePlayback';
+import { apiFetch } from '../api/client';
+import { episodeToTranscriptItems, isByokOrQuotaError } from './podcastEpisodePlayback';
 import type { PodcastEpisodeItem } from '../types/podcastStudio';
 
 const makeEpisode = (overrides: Partial<PodcastEpisodeItem> = {}): PodcastEpisodeItem => ({
@@ -147,4 +148,92 @@ test('episodeToTranscriptItems maps episode.segments fallback anchors to camelCa
   assert.equal(items[0].sourceDocId, 'doc-seg');
   assert.equal(items[0].sourceParagraphId, 'p-7');
   assert.equal(items[0].sourceParagraphIndex, 7);
+});
+
+test('apiFetch preserves structured error code so isByokOrQuotaError classifies 403/429', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+    clear: () => { store.clear(); },
+  };
+  (globalThis as { window?: unknown }).window = {
+    localStorage: storage,
+    location: { origin: 'http://localhost' },
+    setTimeout,
+    clearTimeout,
+  };
+
+  let fetchCalls = 0;
+  try {
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response(JSON.stringify({ detail: { code: 'byok_required', message: 'neutral error text' } }), {
+        status: 403,
+        statusText: 'Forbidden',
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    await assert.rejects(
+      () => apiFetch('/api/v1/podcasts/episodes/generate', { method: 'POST' }),
+      (error: unknown) => {
+        const apiErr = error as { code?: string; status?: number };
+        assert.equal(apiErr.code, 'byok_required');
+        assert.equal(apiErr.status, 403);
+        assert.equal(isByokOrQuotaError(error), 'byok_required');
+        return true;
+      },
+    );
+
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response(JSON.stringify({ detail: { code: 'free_quota_exceeded', message: 'neutral quota text' } }), {
+        status: 429,
+        statusText: 'Too Many Requests',
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    await assert.rejects(
+      () => apiFetch('/api/v1/podcasts/episodes/generate', { method: 'POST' }),
+      (error: unknown) => {
+        const apiErr = error as { code?: string; status?: number };
+        assert.equal(apiErr.code, 'free_quota_exceeded');
+        assert.equal(apiErr.status, 429);
+        assert.equal(isByokOrQuotaError(error), 'free_quota_exceeded');
+        return true;
+      },
+    );
+
+    // Invalid custom model config codes must NOT be misclassified as missing default model.
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response(JSON.stringify({ detail: { code: 'invalid_byok_api_key', message: '自定义模型的 API Key 无效' } }), {
+        status: 400,
+        statusText: 'Bad Request',
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    await assert.rejects(
+      () => apiFetch('/api/v1/podcasts/episodes/generate', { method: 'POST' }),
+      (error: unknown) => {
+        const apiErr = error as { code?: string; status?: number };
+        assert.equal(apiErr.code, 'invalid_byok_api_key');
+        assert.equal(apiErr.status, 400);
+        assert.equal(isByokOrQuotaError(error), null);
+        return true;
+      },
+    );
+
+    assert.equal(fetchCalls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  }
 });

@@ -47,10 +47,10 @@ export function KnowledgeEvidenceInspector({
     return (
       <div className="py-10 text-center space-y-2">
         <h2 className="font-display text-[17px] font-semibold text-[var(--ps-ink)]">
-          原文证据面板
+          原文出处
         </h2>
         <p className="text-[13px] leading-[1.6] text-[var(--ps-ink-muted)]">
-          点击左侧任意节点查看类型、关系邻居与可回跳的原文或记忆证据；切换到 L2 局部聚焦可围绕单一概念展开 1 跳关系网。
+          轻点左侧任意概念，查看相关笔记与原文出处；也可聚焦单个概念，细看它的周边脉络。
         </p>
       </div>
     );
@@ -82,7 +82,7 @@ export function KnowledgeEvidenceInspector({
             )}
             {selectedNode.source_origin === 'llm_byok' && (
               <span className="ps-tag bg-[var(--ps-bg-subtle)] text-[color:var(--ps-ink-secondary)]">
-                BYOK 增强
+                智能补充
               </span>
             )}
           </div>
@@ -155,7 +155,7 @@ export function KnowledgeEvidenceInspector({
       <div className="pt-3 border-t border-[var(--ps-border)] space-y-2.5">
         <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ps-ink-muted)]">
           <BookOpen className="size-3.5" aria-hidden="true" />
-          <span>L3 证据锚点（{evidenceRefs.length}）</span>
+          <span>原文出处（{evidenceRefs.length}）</span>
         </div>
 
         {evidenceLoading && (
@@ -166,7 +166,7 @@ export function KnowledgeEvidenceInspector({
 
         {!evidenceLoading && evidenceRefs.length === 0 && (
           <div className="ps-card-subtle p-3 text-xs text-[color:var(--ps-ink-muted)]">
-            当前节点暂无可回跳的段落锚点，可点击“同步图谱”刷新。
+            暂时没有对应的原文位置，可点击「同步图谱」刷新。
           </div>
         )}
 

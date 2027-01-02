@@ -240,7 +240,7 @@ export function useReaderTextFold({
         }
       } catch (err) {
         if (docGenRef.current === docGen && foldsSeqRef.current === seq) {
-          setFoldError(err instanceof Error ? err.message : 'AI 语义缩放分析失败，已保留规则预览');
+          setFoldError(err instanceof Error ? err.message : '段落要点梳理暂未成功，已保留快速预览');
         }
       } finally {
         if (docGenRef.current === docGen && foldsSeqRef.current === seq) {

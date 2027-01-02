@@ -240,7 +240,7 @@ export default function InboxPage({ onOpenSession }: InboxPageProps) {
                 零上传临时阅览
               </h2>
               <p className="text-[13px] text-[var(--ps-ink-secondary)] leading-[1.55]">
-                将本地 PDF 或图片拖入此处，或点击右侧选择文件。退出临时阅览后自动清理本机缓存，不写入永久书架。
+                将本地 PDF 或图片拖入此处，或点击右侧选择文件。仅在本次打开时查看，关闭后自动清除，不存入书架。
               </p>
             </div>
           </div>

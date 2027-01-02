@@ -56,9 +56,9 @@ export const resolveDocumentIndexability = (
   if (openMode !== 'library') {
     return {
       level: 'blocked',
-      label: '仅限临时阅读（不入库）',
+      label: '临时阅览（不存入书架）',
       tone: 'red',
-      description: '仅本次查看或稍后处理的内容不会进入长期向量库，保护主库干净。',
+      description: '仅本次查看或稍后处理的内容不会加入长期书架搜索。',
       canForceIndex: false,
       isOverridden: false,
     };
@@ -67,9 +67,9 @@ export const resolveDocumentIndexability = (
   if (!doc) {
     return {
       level: 'recommended',
-      label: '推荐入库',
+      label: '正文可参与搜索',
       tone: 'green',
-      description: '内容结构清晰，默认可加入向量检索。',
+      description: '内容结构清晰，默认可加入书架搜索。',
       canForceIndex: false,
       isOverridden: false,
     };
@@ -84,9 +84,9 @@ export const resolveDocumentIndexability = (
   if (parseStatus === 'degraded' || qualityStatus === 'degraded') {
     return {
       level: 'blocked',
-      label: '默认拦截（降级网页）',
+      label: '正文不完整，未加入搜索',
       tone: 'red',
-      description: doc.indexability_reason || '网页抓取质量不足或为受限页面，禁止进入长期向量库。',
+      description: doc.indexability_reason || '未能抓取到完整网页正文，暂不加入书架搜索。',
       canForceIndex: false,
       isOverridden: false,
     };
@@ -111,13 +111,13 @@ export const resolveDocumentIndexability = (
   if (level === 'blocked') {
     return {
       level: 'blocked',
-      label: isOverridden ? '已强制入库（低置信度）' : '默认拦截（防污染）',
+      label: isOverridden ? '已手动加入搜索' : '暂不参与搜索',
       tone: 'red',
       description:
         doc.indexability_reason ||
         (isOverridden
-          ? '你已二次确认强制入库；该文档置信度较低，检索时请核对原文。'
-          : '手写照片或低置信度内容默认关闭正文向量化；建议附「手写索引卡」检索原图。'),
+          ? '你已手动将这篇资料加入搜索；识别可能存在误差，查阅时请对照原图。'
+          : '手写照片或识别模糊的内容默认不加入全文搜索；推荐添加「手写索引卡」以便找回原图。'),
       canForceIndex: parseStatus === 'ready' && !isOverridden,
       isOverridden,
     };
@@ -137,9 +137,9 @@ export const resolveDocumentIndexability = (
 
   return {
     level: 'recommended',
-    label: '推荐入库',
+    label: '正文可参与搜索',
     tone: 'green',
-    description: doc.indexability_reason || '原生文字或结构化文本，适合进入个人知识库检索。',
+    description: doc.indexability_reason || '文字清晰，适合加入书架搜索与问答。',
     canForceIndex: false,
     isOverridden: false,
   };
@@ -212,7 +212,7 @@ export const validateHandwrittenCardInput = (input: {
     return '请填写索引卡标题';
   }
   if (input.allowRagIndex && !input.confirmed) {
-    return '请先勾选「我已人工核对」，再允许加入个人库搜索（RAG）';
+    return '请先勾选「我已人工核对」，再允许搜回原图';
   }
   return null;
 };

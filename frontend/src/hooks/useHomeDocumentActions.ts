@@ -99,7 +99,7 @@ export function useHomeDocumentActions({
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setRenameTitleMessage('当前离线，修改标题需要联网同步云端与本地向量。');
+      setRenameTitleMessage('当前离线，修改标题需要联网同步。');
       return;
     }
 
@@ -126,15 +126,15 @@ export function useHomeDocumentActions({
           const queuedBackfill = titleSync.syncedCount > 0 && startBackgroundEmbeddingBackfillIfReady();
           vectorNote =
             titleSync.syncedCount > 0
-              ? `，并已刷新 ${titleSync.syncedCount} 个本地向量块的标题${
-                  queuedBackfill ? '，端侧语义向量将在后台增量回填' : ''
+              ? `，并已同步 ${titleSync.syncedCount} 段离线索引${
+                  queuedBackfill ? '，语义索引将在后台自动更新' : ''
                 }`
               : '';
         } catch {
-          vectorNote = '；本地向量标题刷新失败，可稍后在资源管理重试';
+          vectorNote = '；离线索引标题刷新失败，可稍后在「管理 → 离线索引 → 同步索引」重试';
         }
       } else if (result.vector_followup === 'failed') {
-        vectorNote = '；云端向量重建失败，可稍后重试向量化';
+        vectorNote = '；搜索索引暂未更新，可稍后重试';
       }
       setManagedDocument({ ...managedDocument, title: result.title });
       if (currentReadingDocument?.id === docId) {

@@ -47,7 +47,7 @@ def test_connection(request: Request, device_uuid: str = Depends(get_device_uuid
 def ephemeral_page_process(
     payload: EphemeralPageRequest, request: Request, device_uuid: str = Depends(get_device_uuid),
 ) -> EphemeralPageResponse:
-    unavailable = "Platform AI model is not configured; provide BYOK credentials"
+    unavailable = "当前未开启默认模型，请先在设置中配置自定义模型"
     byok = parse_byok_headers(request)
     if byok is None and settings.byok_platform_free_daily_quota > 0 and not settings.qwen_api_key.strip():
         raise HTTPException(status_code=503, detail=unavailable)

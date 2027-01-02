@@ -9,14 +9,13 @@ test('the native About dialog preserves its accessible name, content and dismiss
     assert.match(html, /^<dialog [^>]*aria-label="关于页航"[^>]*>.*<\/dialog>$/s);
     assert.match(html, /<h2[^>]*>关于页航<\/h2>/);
     assert.deepEqual([...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1]), [
-      '核心能力', '使用流程', '隐私说明',
+      '这里能做什么', '隐私与本机空间',
     ]);
     for (const copy of [
       'About PageSail',
       '页航 PageSail 是面向长文阅读、知识沉淀和音频伴读的个人阅读空间。',
-      '多源导入、Reader 阅读联想、AI 问答、单篇播客、思想织锦、知识图谱，以及本地缓存和向量治理。',
-      '导入内容 → 阅读与联想 → 提问或生成播客 → 复盘归档 → 资源治理。',
-      '本机缓存和本地向量用于离线阅读与加速；云端文章可在资源管理中按需清理。',
+      '收进文章、论文、网页与随手记，安心长读，随时记下灵光一现，也能录成伴读播客在路上慢慢听。',
+      '已缓存的内容与搜索索引留在当前设备，断网也能阅读和查找；需要释放空间时，随时前往「管理 → 本机存储」。',
     ]) {
       assert.ok(html.includes(copy), copy);
     }

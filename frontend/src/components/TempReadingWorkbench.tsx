@@ -188,7 +188,7 @@ export default function TempReadingWorkbench({
       }
       return `自定义模型（${byokConfig.model} @ ${host}）`;
     }
-    return '平台默认模型（如未配置则需先在设置中填写 BYOK）';
+    return '默认模型（未开启时可在设置中配置自定义模型）';
   }, [byokConfig]);
 
   useEffect(
@@ -636,7 +636,7 @@ export default function TempReadingWorkbench({
         <div className="shrink-0 border-b border-[var(--ps-warn)] bg-[var(--ps-warn-soft)] px-4 py-2 text-xs text-[var(--ps-warm-ink)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              确认将「{session.fileName}」加入书架上传队列？联网后原件将发送至云端解析并建立检索索引。
+              确认将「{session.fileName}」加入书架？联网后原件会上传整理并加入搜索。
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -942,7 +942,7 @@ export default function TempReadingWorkbench({
                       )}
                       <p className="opacity-90">目标服务：{ephemeralDestinationLabel}</p>
                       <p className="opacity-80">
-                        仅发送所选页纯文本 · 不上传整份 PDF · 不写库 · 不建向量索引。
+                        仅发送所选页文字，不上传整份 PDF，也不会存入书架。
                       </p>
                       <details className="rounded bg-[var(--ps-surface-tint)] px-2 py-1">
                         <summary className="cursor-pointer font-medium opacity-85">
@@ -1118,7 +1118,7 @@ export default function TempReadingWorkbench({
               {questionPanelOpen && (
                 <div className="space-y-2 border-t border-[var(--ps-border)] px-3 pb-3 pt-2.5">
                   <p className="text-[11px] text-[var(--ps-ink-secondary)]">
-                    仅在内存中扫描前 {MAX_TEMP_QUESTION_SCAN_PAGES} 页本机文字层（零外发），关闭工作台自动销毁临时索引。
+                    仅在本机查看前 {MAX_TEMP_QUESTION_SCAN_PAGES} 页文字，不联网发送，关闭后自动清除。
                   </p>
                   <div className="flex items-center gap-2">
                     <input
@@ -1137,7 +1137,7 @@ export default function TempReadingWorkbench({
                     className="ps-btn-secondary w-full px-3 py-1.5 text-xs disabled:opacity-45"
                   >
                     <CheckSquare size={13} />
-                    {questionScanBusy ? '本机扫描中…' : '扫描本机文字找线索'}
+                    {questionScanBusy ? '查找中…' : '在本机文字中找线索'}
                   </button>
                   {questionError && (
                     <p role="alert" className="text-[11px] text-[var(--ps-danger)]">
@@ -1146,7 +1146,7 @@ export default function TempReadingWorkbench({
                   )}
                   {questionCorpusMeta && (
                     <div className="rounded-lg bg-[var(--ps-success-soft)] px-2.5 py-1.5 text-[11px] text-[var(--ps-success)]">
-                      已在本机扫描 {questionCorpusMeta.scannedTextPages.length} 页文字层
+                      已在本机翻阅 {questionCorpusMeta.scannedTextPages.length} 页文字
                       {questionCorpusMeta.truncatedByPageLimit
                         ? `（文档共 ${questionCorpusMeta.totalPages} 页，仅扫描前 ${MAX_TEMP_QUESTION_SCAN_PAGES} 页）`
                         : ''}
@@ -1347,7 +1347,7 @@ export default function TempReadingWorkbench({
                         将仅发送选区原文：{activeSelection.selectedText.slice(0, 3000)}
                       </p>
                       <p className="opacity-80">
-                        译文仅在本次会话内存中展示，不入书架、不写数据库、不建向量索引。
+                        译文仅在本次打开时显示，不存入书架，也不会加入搜索。
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
                         <select

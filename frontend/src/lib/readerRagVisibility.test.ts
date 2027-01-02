@@ -41,10 +41,10 @@ test('buildReaderRagVisibilityStatus explains visible local highlight', () => {
     cloudStatus: 'pending',
   }));
 
-  assert.equal(status?.title, '本地联想');
+  assert.equal(status?.title, '本机线索');
   assert.equal(status?.badge, 'bm25');
   assert.equal(status?.tone, 'hit');
-  assert.match(status?.detail || '', /云端仍在增强中/);
+  assert.match(status?.detail || '', /正在补充更多相关线索/);
 });
 
 test('buildReaderRagVisibilityStatus explains visible on-device vector highlight', () => {
@@ -56,10 +56,10 @@ test('buildReaderRagVisibilityStatus explains visible on-device vector highlight
     cloudStatus: 'pending',
   }));
 
-  assert.equal(status?.title, '端侧语义联想');
+  assert.equal(status?.title, '本机线索');
   assert.equal(status?.badge, 'device');
   assert.equal(status?.tone, 'hit');
-  assert.match(status?.detail || '', /云端仍在增强中/);
+  assert.match(status?.detail || '', /正在补充更多相关线索/);
 });
 
 test('buildReaderRagVisibilityStatus explains hits without wavy underline', () => {
@@ -72,7 +72,7 @@ test('buildReaderRagVisibilityStatus explains hits without wavy underline', () =
     cloudStatus: 'responded',
   }));
 
-  assert.equal(status?.title, '云端增强已命中');
+  assert.equal(status?.title, '更多线索已找到');
   assert.equal(status?.badge, 'cloud');
   assert.equal(status?.tone, 'muted');
   assert.match(status?.detail || '', /没有形成可高亮/);
@@ -90,7 +90,7 @@ test('buildReaderRagVisibilityStatus prioritizes local preservation reason', () 
     preserveReason: '云端命中无法形成可高亮短语，已保留本地可见结果',
   }));
 
-  assert.equal(status?.title, '保留端侧语义联想');
+  assert.equal(status?.title, '保留本机线索');
   assert.equal(status?.badge, 'device');
   assert.equal(status?.tone, 'warning');
   assert.match(status?.detail || '', /已保留本地/);
@@ -105,7 +105,7 @@ test('buildReaderRagVisibilityStatus keeps legacy local source compatible', () =
     cloudStatus: 'skipped',
   }));
 
-  assert.equal(status?.title, '本地联想');
+  assert.equal(status?.title, '本机线索');
   assert.equal(status?.badge, 'bm25');
   assert.equal(status?.tone, 'hit');
 });
@@ -116,10 +116,10 @@ test('buildReaderRagVisibilityStatus prompts when local vectors are empty', () =
     cloudStatus: 'skipped',
   }));
 
-  assert.equal(status?.title, '暂无本地向量');
+  assert.equal(status?.title, '尚未建立离线索引');
   assert.equal(status?.badge, 'local');
   assert.equal(status?.tone, 'warning');
-  assert.match(status?.detail || '', /同步本地向量/);
+  assert.match(status?.detail || '', /同步离线索引/);
 });
 
 test('buildReaderRagVisibilityStatus shows cloud wait after local miss', () => {
@@ -129,21 +129,21 @@ test('buildReaderRagVisibilityStatus shows cloud wait after local miss', () => {
     cloudStatus: 'pending',
   }));
 
-  assert.equal(status?.title, '正在检索 RAG 联想');
+  assert.equal(status?.title, '正在寻找相关线索');
   assert.equal(status?.badge, 'cloud');
   assert.equal(status?.tone, 'loading');
-  assert.match(status?.detail || '', /等待云端增强/);
+  assert.match(status?.detail || '', /联网补充线索/);
 });
 
 test('buildReaderRagVisibilityStatus surfaces blocking error when nothing is displayed', () => {
   const status = buildReaderRagVisibilityStatus(baseInput({
     stage: 'cloud-done',
     cloudStatus: 'error',
-    error: 'RAG请求失败',
+    error: '暂时无法获取关联线索，请稍后再试',
   }));
 
-  assert.equal(status?.title, 'RAG 暂不可用');
+  assert.equal(status?.title, '暂时无法获取线索');
   assert.equal(status?.badge, 'error');
   assert.equal(status?.tone, 'error');
-  assert.equal(status?.detail, 'RAG请求失败');
+  assert.equal(status?.detail, '暂时无法获取关联线索，请稍后再试');
 });

@@ -353,7 +353,7 @@ def plan_podcast_episode(
     if resolved_llm is None and byok_config is not None:
         resolved_llm = ResolvedPodcastLlm(byok=byok_config, provider_kind="byok", model_label=byok_config.model)
     if not use_llm or resolved_llm is None:
-        raise PodcastLlmError("byok_required", "请配置自带模型（BYOK）或开启平台模型额度", status_code=403)
+        raise PodcastLlmError("byok_required", "请先配置自定义模型或开启默认额度", status_code=403)
     candidates = _extract_candidates(docs, focus_topic)
     if not candidates:
         raise PodcastLlmError("no_candidates", "没有可供生成播客的原文段落", status_code=400)

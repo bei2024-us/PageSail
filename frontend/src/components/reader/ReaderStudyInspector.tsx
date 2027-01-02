@@ -99,7 +99,7 @@ export function ReaderStudyInspector({
             {(
               [
                 ['clues', '思跃联想'],
-                ['qa', 'AI 问答'],
+                ['qa', '问答'],
                 ['tools', '译文与工具'],
               ] as [InspectorTab, string][]
             ).map(([id, label]) => (
@@ -124,7 +124,7 @@ export function ReaderStudyInspector({
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-[10px] bg-[var(--ps-bg-subtle)] text-[12.5px]">
                 <span className="text-[var(--ps-ink-secondary)]">
-                  {readingMode === 'sky' ? '思跃模式已开启 · 按需联想' : '沉浸模式 · 零被动云端外发'}
+                  {readingMode === 'sky' ? '思跃模式 · 随读随现相关笔记与文章' : '沉浸模式 · 专注阅读，不主动打扰'}
                 </span>
                 {!lockedImmersive && (
                   <button

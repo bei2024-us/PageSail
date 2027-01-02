@@ -163,7 +163,7 @@ const normalizeStoredState = (
       status: 'stale',
       runtimeMode: 'bm25_only',
       errorCode: 'version_mismatch',
-      errorMessage: '本地 embedding 模型版本已变更，需要重新下载并重建本地向量。',
+      errorMessage: '离线语义搜索包已更新，请重新下载并补充索引。',
     };
   }
 
@@ -173,7 +173,7 @@ const normalizeStoredState = (
       status: 'error',
       runtimeMode: 'bm25_only',
       errorCode: 'cache_limit_exceeded',
-      errorMessage: '本地 embedding 模型缓存超过上限，已回退到 BM25-only。',
+      errorMessage: '离线语义搜索包超出空间上限，当前仅使用关键词搜索。',
     };
   }
 
@@ -183,7 +183,7 @@ const normalizeStoredState = (
       status: 'error',
       runtimeMode: 'bm25_only',
       errorCode: 'download_failed',
-      errorMessage: '上次端侧语义模型下载已中断，请删除模型后重新下载。',
+      errorMessage: '上次下载中断，请删除离线包后重新下载。',
     };
   }
 
@@ -232,7 +232,7 @@ export const markLocalEmbeddingModelReady = (
       cacheLimitBytes,
       cacheBytes,
       errorCode: 'cache_limit_exceeded',
-      errorMessage: '本地 embedding 模型缓存超过上限，已回退到 BM25-only。',
+      errorMessage: '离线语义搜索包超出空间上限，当前仅使用关键词搜索。',
     });
   }
 
@@ -254,7 +254,7 @@ export const markLocalEmbeddingModelError = (
     cacheLimitBytes: input?.cacheLimitBytes,
     cacheBytes: input?.cacheBytes || 0,
     errorCode: input?.errorCode || 'download_failed',
-    errorMessage: input?.errorMessage || '端侧 embedding 模型加载失败，已回退到 BM25-only。',
+    errorMessage: input?.errorMessage || '离线语义搜索包加载失败，当前仅使用关键词搜索。',
   });
   writeLocalEmbeddingModelState(state);
   return state;

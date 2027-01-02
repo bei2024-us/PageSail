@@ -97,7 +97,7 @@ export const EXPLORE_TABS: SectionTabItem[] = [
 ];
 
 export const RESOURCE_TABS: SectionTabItem[] = [
-  { view: 'resources', label: '存储与本地模型' },
-  { view: 'restore', label: '向量恢复中心' },
+  { view: 'resources', label: '本机存储' },
+  { view: 'restore', label: '离线索引' },
   { view: 'audio-resources', label: '音频缓存' },
 ];

@@ -199,7 +199,7 @@ test('global staging stops after three restarts without replacing the previous s
     pullPage: async ({ cursor }) => cursor
       ? response('changed', [])
       : response(`version-${++starts}`, [], { has_more: true, next_cursor: '1' }),
-  }), /版本持续变化/);
+  }), /云端内容有更新/);
   assert.equal(starts, 4);
   assert.equal(readLocalVectorStore()?.version, 'stable');
 });
