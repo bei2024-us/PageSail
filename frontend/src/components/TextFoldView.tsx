@@ -1,31 +1,30 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Compass, Layers, Loader2 } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Compass, Loader2, Sparkles } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { MathRichText } from './MathRichText';
+import type { StudyGuideItem } from '../api/studyGuides';
 import {
-  fetchStudyGuide,
-  generateStudyGuide,
-  type StudyGuideItem,
-} from '../api/studyGuides';
-import {
-  buildL2BriefBlocks,
   buildLocalFallbackStudyMap,
+  TEXTFOLD_LEVEL_META,
   type FoldReaderBlock,
   type TextFoldLevel,
 } from '../lib/textFold';
 
+const AI_TEXT_SAFE_COMPONENTS = {
+  img: () => null,
+};
+
 export function TextFoldToggle({
   level,
   onChange,
-  isDarkMode,
 }: {
   level: TextFoldLevel;
   onChange: (next: TextFoldLevel) => void;
-  isDarkMode: boolean;
+  isDarkMode?: boolean;
 }) {
   const btn = (active: boolean) =>
     cn(
-      'rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap',
+      'rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap min-h-[30px]',
       active
         ? 'bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]'
         : 'text-[var(--ps-ink-muted)] hover:text-[var(--ps-ink)] hover:bg-[var(--ps-surface-tint)]',
@@ -35,163 +34,67 @@ export function TextFoldToggle({
     <div
       role="group"
       aria-label="语义折叠层级"
-      className="inline-flex items-center gap-0.5 rounded-lg border p-0.5 text-[11px]"
+      className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border p-0.5 text-[11px]"
       style={{
         borderColor: 'var(--ps-border)',
         backgroundColor: 'var(--ps-bg-subtle)',
       }}
     >
-      <button type="button" aria-pressed={level === 'l1_map'} onClick={() => onChange('l1_map')} className={btn(level === 'l1_map')}>
-        L1 地图
-      </button>
-      <button type="button" aria-pressed={level === 'l2_brief'} onClick={() => onChange('l2_brief')} className={btn(level === 'l2_brief')}>
-        L2 主干
-      </button>
-      <button type="button" aria-pressed={level === 'l3_full'} onClick={() => onChange('l3_full')} className={btn(level === 'l3_full')}>
-        L3 原文
-      </button>
+      {TEXTFOLD_LEVEL_META.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          aria-pressed={level === item.id}
+          onClick={() => onChange(item.id)}
+          className={btn(level === item.id)}
+        >
+          {item.label}
+        </button>
+      ))}
     </div>
   );
 }
 
 type TextFoldViewProps = {
-  docId: string;
   title: string;
-  level: Exclude<TextFoldLevel, 'l3_full'>;
   blocks: FoldReaderBlock[];
   documentPurpose?: 'study' | 'record' | null;
-  isDarkMode: boolean;
-  onJumpToAnchor: (anchorId: string | null | undefined) => void;
+  guide: StudyGuideItem | null;
+  generatingMap: boolean;
+  generatingFolds: boolean;
+  aiFoldCount: number;
+  foldableCount: number;
+  foldsStale: boolean;
+  error: string | null;
   allowRemoteFetch?: boolean;
+  onGenerateMap: (useAi: boolean) => void;
+  onGenerateFolds: (forceRegenerate: boolean) => void;
+  onJumpToAnchor: (anchorId: string | null | undefined) => void;
+  onSwitchLevel: (level: TextFoldLevel) => void;
 };
 
 export const TextFoldView: React.FC<TextFoldViewProps> = ({
-  docId,
   title,
-  level,
   blocks,
   documentPurpose,
-  isDarkMode,
-  onJumpToAnchor,
+  guide,
+  generatingMap,
+  generatingFolds,
+  aiFoldCount,
+  foldableCount,
+  foldsStale,
+  error,
   allowRemoteFetch = true,
+  onGenerateMap,
+  onGenerateFolds,
+  onJumpToAnchor,
+  onSwitchLevel,
 }) => {
-  const [guide, setGuide] = useState<StudyGuideItem | null>(null);
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const requestSeqRef = useRef(0);
-  const loadedDocIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    // P2-09: preserve fetched guide across L1 <-> L2 switches; only reset when docId changes.
-    if (loadedDocIdRef.current !== docId) {
-      loadedDocIdRef.current = docId;
-      setGuide(null);
-      setError(null);
-      setGenerating(false);
-      requestSeqRef.current += 1;
-    }
-    if (!allowRemoteFetch || !docId || guide?.doc_id === docId) {
-      return;
-    }
-    const seq = ++requestSeqRef.current;
-    const controller = new AbortController();
-    fetchStudyGuide(docId, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted && requestSeqRef.current === seq) {
-          setGuide(res);
-        }
-      })
-      .catch(() => {
-        // 404 simply means no persisted guide yet — fall back smoothly to local map.
-      });
-    return () => controller.abort();
-  }, [docId, guide?.doc_id, allowRemoteFetch]);
-
   const localMap = useMemo(() => buildLocalFallbackStudyMap(title, blocks), [title, blocks]);
-  const l2Blocks = useMemo(
-    () => (guide?.l2_brief && guide.l2_brief.length > 0 ? guide.l2_brief : buildL2BriefBlocks(blocks)),
-    [guide, blocks],
-  );
-
-  const handleGenerate = async (useAi: boolean) => {
-    const seq = ++requestSeqRef.current;
-    const requestedDocId = docId;
-    setGenerating(true);
-    setError(null);
-    try {
-      const created = await generateStudyGuide(requestedDocId, { useAi, forceRegenerate: true });
-      if (requestSeqRef.current === seq && loadedDocIdRef.current === requestedDocId) {
-        setGuide(created);
-      }
-    } catch (err) {
-      if (requestSeqRef.current === seq && loadedDocIdRef.current === requestedDocId) {
-        setError(err instanceof Error ? err.message : '生成导读失败，已保留本地骨架');
-      }
-    } finally {
-      if (requestSeqRef.current === seq) {
-        setGenerating(false);
-      }
-    }
-  };
-
-  const surface = isDarkMode
-    ? 'border-white/10 bg-white/[0.04] text-gray-100'
-    : 'border-black/10 bg-white/90 text-gray-900';
-
-  if (level === 'l2_brief') {
-    return (
-      <section
-        className="ps-card space-y-4 p-5 font-sans"
-        style={{ backgroundColor: 'var(--ps-surface)', color: 'var(--ps-ink)' }}
-        data-testid="textfold-l2-view"
-      >
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
-          style={{ borderColor: 'var(--ps-border)' }}
-        >
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4" style={{ color: 'var(--ps-accent)' }} />
-            <h2 className="font-display text-sm font-semibold">L2 核心主干（零改写原文抽取）</h2>
-          </div>
-          <span className="text-xs tabular-nums" style={{ color: 'var(--ps-ink-muted)' }}>
-            共 {l2Blocks.length} 节关键句 · 点击跳转到原文
-          </span>
-        </div>
-        <div className="space-y-3">
-          {l2Blocks.map((seg) => (
-            <div
-              key={seg.anchor_id}
-              className="rounded-xl border p-3.5 text-sm leading-7"
-              style={{
-                borderColor: 'var(--ps-border)',
-                backgroundColor: 'var(--ps-bg-subtle)',
-              }}
-            >
-              {seg.heading_path ? (
-                <div className="mb-1 text-[11px] font-medium" style={{ color: 'var(--ps-accent)' }}>
-                  <MathRichText text={seg.heading_path} inline compact />
-                </div>
-              ) : null}
-              <MathRichText text={seg.brief_text} compact />
-              <button
-                type="button"
-                onClick={() => onJumpToAnchor(seg.anchor_id)}
-                className="mt-2 inline-flex items-center gap-1 text-xs font-medium hover:underline"
-                style={{ color: 'var(--ps-accent)' }}
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                展开到原文
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-    );
-  }
-
   const skeleton = guide?.skeleton ?? localMap.skeleton;
   const difficulties = guide?.difficulty_items ?? localMap.difficulty_items;
   const concepts = guide?.prerequisite_concepts ?? localMap.prerequisite_concepts;
+  const hasAiFolds = aiFoldCount > 0 && !foldsStale;
 
   return (
     <section
@@ -230,25 +133,78 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => handleGenerate(false)}
-            className="ps-btn-secondary h-7 px-2.5 text-xs"
-          >
-            {generating ? <Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> : null}
-            生成规则导读
-          </button>
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => handleGenerate(true)}
-            className="ps-btn-primary h-7 px-2.5 text-xs"
-          >
-            <Compass className="h-3 w-3" />
-            AI 深度导读
-          </button>
+        {allowRemoteFetch ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={generatingMap}
+              onClick={() => onGenerateMap(false)}
+              className="ps-btn-secondary h-7 px-2.5 text-xs"
+            >
+              {generatingMap ? <Loader2 className="mr-1 inline h-3 w-3 animate-spin" /> : null}
+              规则导读
+            </button>
+            <button
+              type="button"
+              disabled={generatingMap}
+              onClick={() => onGenerateMap(true)}
+              className="ps-btn-primary h-7 px-2.5 text-xs inline-flex items-center gap-1"
+            >
+              <Compass className="h-3 w-3" />
+              AI 深度导读
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Quick bridge to per-paragraph semantic zoom (L2 / L3) */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
+        style={{
+          borderColor: 'var(--ps-border)',
+          backgroundColor: 'var(--ps-bg-subtle)',
+          color: 'var(--ps-ink-secondary)',
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ps-accent)' }} />
+          <span>
+            {hasAiFolds
+              ? `段落语义缩放已就绪（AI 已覆盖 ${aiFoldCount}/${foldableCount} 段）`
+              : foldsStale
+                ? '原文已更新，建议重新分析段落语义缩放'
+                : '可一键让 AI 为全篇每段生成中文主线并挑选承重原句'}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hasAiFolds ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onSwitchLevel('l2_takeaway')}
+                className="ps-btn-secondary h-7 px-2.5 text-xs"
+              >
+                进入 L2 主线
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchLevel('l3_brief')}
+                className="ps-btn-secondary h-7 px-2.5 text-xs"
+              >
+                进入 L3 承重句
+              </button>
+            </>
+          ) : allowRemoteFetch && foldableCount > 0 ? (
+            <button
+              type="button"
+              disabled={generatingFolds}
+              onClick={() => onGenerateFolds(foldsStale)}
+              className="ps-btn-primary h-7 px-2.5 text-xs inline-flex items-center gap-1"
+            >
+              {generatingFolds ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+              {generatingFolds ? '分析中…' : 'AI 语义缩放分析'}
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -273,7 +229,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
                   color: 'var(--ps-accent)',
                 }}
               >
-                <MathRichText text={c.concept} inline compact />
+                <MathRichText text={c.concept} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
               </span>
             ))}
           </div>
@@ -295,11 +251,11 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
               }}
             >
               <div className="font-semibold" style={{ color: 'var(--ps-ink)' }}>
-                <MathRichText text={item.heading} inline compact />
+                <MathRichText text={item.heading} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
               </div>
               {item.summary ? (
                 <span className="mt-1 block" style={{ color: 'var(--ps-ink-secondary)' }}>
-                  <MathRichText text={item.summary} inline compact />
+                  <MathRichText text={item.summary} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
                 </span>
               ) : null}
             </button>
@@ -328,7 +284,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold" style={{ color: 'var(--ps-ink)' }}>
-                    <MathRichText text={item.title} inline compact />
+                    <MathRichText text={item.title} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
                   </span>
                   <span
                     className="ps-tag"
@@ -338,7 +294,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
                   </span>
                 </div>
                 <span className="mt-1 block line-clamp-2" style={{ color: 'var(--ps-ink-secondary)' }}>
-                  <MathRichText text={item.reason} inline compact />
+                  <MathRichText text={item.reason} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
                 </span>
               </button>
             ))}

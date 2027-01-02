@@ -90,11 +90,12 @@ export const buildReaderBlocks = (
     };
   });
 
-  const normalizedTitle = normalizeForMatch(readingTitle);
+  const normalizedTitle = normalizeForMatch(stripMarkdownSyntax(readingTitle)).toLowerCase();
   const blocksWithoutTitle =
     parsedBlocks.length > 1 &&
     parsedBlocks[0].kind === 'heading' &&
-    normalizeForMatch(parsedBlocks[0].plainText) === normalizedTitle
+    normalizedTitle.length > 0 &&
+    normalizeForMatch(parsedBlocks[0].plainText).toLowerCase() === normalizedTitle
       ? parsedBlocks.slice(1)
       : parsedBlocks;
   const stableIds = buildStableParagraphIds(
