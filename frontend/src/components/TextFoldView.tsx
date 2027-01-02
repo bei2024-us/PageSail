@@ -5,6 +5,8 @@ import { MathRichText } from './MathRichText';
 import type { StudyGuideItem } from '../api/studyGuides';
 import {
   buildLocalFallbackStudyMap,
+  resolveStudyDifficultyCard,
+  stripDanglingTruncatedMath,
   TEXTFOLD_LEVEL_META,
   type FoldReaderBlock,
   type TextFoldLevel,
@@ -91,6 +93,23 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
   onSwitchLevel,
 }) => {
   const localMap = useMemo(() => buildLocalFallbackStudyMap(title, blocks), [title, blocks]);
+  const { blocksById, headingByAnchorId } = useMemo(() => {
+    const byId = new Map<string, FoldReaderBlock>();
+    const headingById = new Map<string, string>();
+    let currentHeading = '';
+    for (const block of blocks) {
+      byId.set(block.id, block);
+      const raw = block.markdown.trim();
+      if (block.kind === 'heading' || /^#{1,6}\s+/.test(raw)) {
+        const firstLine = raw.split('\n', 1)[0];
+        currentHeading = firstLine.replace(/^#{1,6}\s+/, '').trim();
+      }
+      if (currentHeading) {
+        headingById.set(block.id, currentHeading);
+      }
+    }
+    return { blocksById: byId, headingByAnchorId: headingById };
+  }, [blocks]);
   const skeleton = guide?.skeleton ?? localMap.skeleton;
   const difficulties = guide?.difficulty_items ?? localMap.difficulty_items;
   const concepts = guide?.prerequisite_concepts ?? localMap.prerequisite_concepts;
@@ -222,7 +241,7 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
               <span
                 key={c.concept}
                 title={c.brief}
-                className="ps-tag border"
+                className="ps-tag max-w-full break-words border"
                 style={{
                   borderColor: 'var(--ps-border)',
                   backgroundColor: 'var(--ps-accent-soft)',
@@ -244,18 +263,18 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
               key={`${item.anchor_id || idx}-${item.heading}`}
               type="button"
               onClick={() => onJumpToAnchor(item.anchor_id)}
-              className="block w-full rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors hover:border-[var(--ps-accent)]"
+              className="block w-full min-w-0 overflow-hidden rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors hover:border-[var(--ps-accent)]"
               style={{
                 borderColor: 'var(--ps-border)',
                 backgroundColor: 'var(--ps-bg-subtle)',
               }}
             >
-              <div className="font-semibold" style={{ color: 'var(--ps-ink)' }}>
+              <div className="min-w-0 break-words font-semibold" style={{ color: 'var(--ps-ink)' }}>
                 <MathRichText text={item.heading} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
               </div>
               {item.summary ? (
-                <span className="mt-1 block" style={{ color: 'var(--ps-ink-secondary)' }}>
-                  <MathRichText text={item.summary} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
+                <span className="mt-1 block min-w-0 break-words" style={{ color: 'var(--ps-ink-secondary)' }}>
+                  <MathRichText text={stripDanglingTruncatedMath(item.summary)} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
                 </span>
               ) : null}
             </button>
@@ -267,37 +286,63 @@ export const TextFoldView: React.FC<TextFoldViewProps> = ({
         <div className="space-y-2">
           <h3 className="text-xs font-medium" style={{ color: 'var(--ps-ink-muted)' }}>难点与公式提示</h3>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {difficulties.map((item, idx) => (
-              <button
-                key={`${item.anchor_id || idx}-${item.title}`}
-                type="button"
-                onClick={() => onJumpToAnchor(item.anchor_id)}
-                className="rounded-xl border px-3 py-2.5 text-left text-xs transition-colors"
-                style={{
-                  borderColor:
-                    item.level === 'formula'
-                      ? 'color-mix(in srgb, var(--ps-warn) 28%, transparent)'
-                      : 'color-mix(in srgb, var(--ps-danger) 28%, transparent)',
-                  backgroundColor:
-                    item.level === 'formula' ? 'var(--ps-warn-soft)' : 'var(--ps-danger-soft)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold" style={{ color: 'var(--ps-ink)' }}>
-                    <MathRichText text={item.title} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
-                  </span>
-                  <span
-                    className="ps-tag"
-                    style={{ backgroundColor: 'var(--ps-surface)', color: 'var(--ps-ink-secondary)' }}
+            {difficulties.map((item, idx) => {
+              const resolved = resolveStudyDifficultyCard(item, blocksById, headingByAnchorId);
+              return (
+                <div
+                  key={`${item.anchor_id || idx}-${idx}`}
+                  data-testid="l1-difficulty-card"
+                  className="flex w-full min-w-0 flex-col overflow-hidden rounded-xl border px-3 py-2.5 text-left text-xs transition-colors"
+                  style={{
+                    borderColor:
+                      item.level === 'formula'
+                        ? 'color-mix(in srgb, var(--ps-warn) 28%, transparent)'
+                        : 'color-mix(in srgb, var(--ps-danger) 28%, transparent)',
+                    backgroundColor:
+                      item.level === 'formula' ? 'var(--ps-warn-soft)' : 'var(--ps-danger-soft)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onJumpToAnchor(item.anchor_id)}
+                    className="block w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded"
                   >
-                    {item.level === 'formula' ? '公式' : item.level === 'core' ? '核心' : '难点'}
-                  </span>
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <span className="min-w-0 flex-1 break-words font-semibold" style={{ color: 'var(--ps-ink)' }}>
+                        <MathRichText text={resolved.title} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
+                      </span>
+                      <span
+                        className="ps-tag shrink-0"
+                        style={{ backgroundColor: 'var(--ps-surface)', color: 'var(--ps-ink-secondary)' }}
+                      >
+                        {item.level === 'formula' ? '公式' : item.level === 'core' ? '核心' : '难点'}
+                      </span>
+                    </div>
+                  </button>
+                  {resolved.formulaMarkdown ? (
+                    <div
+                      data-testid="l1-formula-preview"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="公式预览"
+                      className="mt-1.5 min-w-0 max-w-full max-h-36 overflow-y-auto py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded [&_.katex-display]:my-0 [&_.katex-display]:text-left [&_.katex]:text-[0.88em]"
+                    >
+                      <MathRichText text={resolved.formulaMarkdown} compact components={AI_TEXT_SAFE_COMPONENTS} />
+                    </div>
+                  ) : null}
+                  {resolved.reason ? (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToAnchor(item.anchor_id)}
+                      className="mt-1 block w-full line-clamp-2 min-w-0 break-words text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ps-accent)] rounded"
+                      style={{ color: 'var(--ps-ink-secondary)' }}
+                    >
+                      <MathRichText text={resolved.reason} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
+                    </button>
+                  ) : null}
                 </div>
-                <span className="mt-1 block line-clamp-2" style={{ color: 'var(--ps-ink-secondary)' }}>
-                  <MathRichText text={item.reason} inline compact components={AI_TEXT_SAFE_COMPONENTS} />
-                </span>
-              </button>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : null}

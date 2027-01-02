@@ -229,3 +229,86 @@ test('ReaderBlockView blocks remote images inside AI-generated takeaway', () => 
   assert.doesNotMatch(html, /<img/i);
   assert.doesNotMatch(html, /evil\.invalid/i);
 });
+
+test('TextFoldView recovers cached chopped rule-v1 formulas into KaTeX cards without leaking raw LaTeX', () => {
+  const f1 =
+    '$$\n\\displaystyle={\\color[rgb]{0.25,0.1,1}\\text{LLM}}({\\color[rgb]{0.132,0.545,0.132}\\textbf{\\text{Prompt}}}+\\text{Question}),\n$$';
+  const f2 =
+    '$$\n\\theta_{\\text{new}}={\\color[rgb]{0.25,0.1,1}\\text{GradientDescent.step}}(\\theta,\\frac{\\partial\\mathcal{L}}{\\partial\\theta})=\\theta-\\frac{\\partial\\mathcal{L}}{\\partial\\theta}.\n$$';
+  const f3 =
+    '$$\nv={\\color[rgb]{0.25,0.1,1}f_{v}}(\\text{PredecessorsOf}(v))\\ \\ \\forall v\\in\\mathcal{V}\n$$';
+  const blocks: ReaderBlock[] = [
+    { id: 'rvp-h1', legacyId: 'p1', kind: 'heading', markdown: '#### Example optimizer.', plainText: 'Example optimizer.' },
+    { id: 'rvp-f1', legacyId: 'p2', kind: 'paragraph', markdown: f1, plainText: f1 },
+    { id: 'rvp-f2', legacyId: 'p3', kind: 'paragraph', markdown: f2, plainText: f2 },
+    { id: 'rvp-f3', legacyId: 'p4', kind: 'paragraph', markdown: f3, plainText: f3 },
+  ];
+  const html = renderToStaticMarkup(
+    React.createElement(TextFoldView, {
+      title: 'TextGrad',
+      blocks,
+      documentPurpose: 'study',
+      guide: {
+        id: 'g1',
+        device_uuid: 'd1',
+        doc_id: 'doc1',
+        guide_version: 'v1',
+        model_name: 'rule-v1',
+        skeleton: [
+          {
+            heading: 'Intro',
+            summary: 'Summary ending with chopped math $x_{new} + \\frac{1',
+            anchor_id: 'rvp-h1',
+            page_index: null,
+          },
+        ],
+        difficulty_items: [
+          {
+            title: '$$\n\\displaystyle={\\color[rgb]{0.25,0.1,1}\\text{LLM}}({\\color[rgb]{0.132,0.545,0.132}\\textb',
+            reason: '核对公式中的变量、条件与推导。',
+            anchor_id: 'rvp-f1',
+            page_index: null,
+            level: 'formula',
+          },
+          {
+            title: '$$\n\\theta_{\\text{new}}={\\color[rgb]{0.25,0.1,1}\\text{GradientDescent.step}}(\\theta,\\frac{\\',
+            reason: '核对公式中的变量、条件与推导。',
+            anchor_id: 'rvp-f2',
+            page_index: null,
+            level: 'formula',
+          },
+          {
+            title: '$$\nv={\\color[rgb]{0.25,0.1,1}f_{v}}(\\text{PredecessorsOf}(v))\\ \\ \\forall v\\in\\mathcal{V}\n$',
+            reason: '核对公式中的变量、条件与推导。',
+            anchor_id: 'rvp-f3',
+            page_index: null,
+            level: 'formula',
+          },
+        ],
+        prerequisite_concepts: [],
+        status: 'ready',
+        l2_brief: [],
+      },
+      generatingMap: false,
+      generatingFolds: false,
+      aiFoldCount: 0,
+      foldableCount: 3,
+      foldsStale: false,
+      error: null,
+      allowRemoteFetch: true,
+      onGenerateMap: () => {},
+      onGenerateFolds: () => {},
+      onJumpToAnchor: () => {},
+      onSwitchLevel: () => {},
+    }),
+  );
+  assert.equal((html.match(/class="katex"/g) || []).length, 3);
+  assert.doesNotMatch(html, /katex-error/);
+  assert.doesNotMatch(html, /#cc0000/i);
+  const visibleHtml = html.replace(/<span class="katex-mathml">[\s\S]*?<\/span>/g, '');
+  assert.doesNotMatch(visibleHtml, /\\displaystyle=/);
+  assert.doesNotMatch(visibleHtml, /\\color\[rgb\]/);
+  assert.doesNotMatch(visibleHtml, /\\textb/);
+  assert.doesNotMatch(visibleHtml, /x_\{new\}/);
+  assert.match(visibleHtml, /公式 · Example optimizer\./);
+});

@@ -259,6 +259,46 @@ def test_adjacent_inline_math_separated_by_space():
     assert "$$\ny\n$$\n\n$z$" in text
 
 
+def test_study_guide_preserves_long_formula_and_word_boundaries():
+    long_formula = (
+        "$$\n"
+        r"\theta_{\text{new}}={\color[rgb]{0.25,0.1,1}\text{GradientDescent.step}}"
+        r"(\theta,\frac{\partial\mathcal{L}}{\partial\theta})"
+        r"=\theta-\frac{\partial\mathcal{L}}{\partial\theta}."
+        "\n$$"
+    )
+    huge_formula = "$$\n" + ("a + b + c + " * 80) + "z\n$$"
+    long_hard = (
+        "- 1. Algorithm definition: we analyze orchestration behavior across "
+        "multiple interdependent components with formula $W_0 + \\frac{\\alpha}{r}BA$ "
+        "and additional reasoning steps for convergence."
+    )
+    md = (
+        "# Paper\n\n"
+        "## Example optimizer\n\n"
+        f"{long_hard}\n\n"
+        f"{long_formula}\n\n"
+        f"{huge_formula}"
+    )
+    skeleton, items, _ = guides.build_rule_study_guide("Paper", md)
+    formula_items = [item for item in items if item["level"] == "formula"]
+    assert len(formula_items) == 2
+    assert formula_items[0]["title"] == long_formula
+    assert formula_items[0]["title"].endswith("$$")
+    assert formula_items[1]["title"] == "公式 · Example optimizer"
+    hard_item = next(item for item in items if item["level"] == "hard")
+    assert not hard_item["title"].startswith("- ")
+    assert "$W_0 + \\frac{\\alpha}{r}BA$" in hard_item["title"] or "$" not in hard_item["title"]
+    assert skeleton[1]["summary"] and not skeleton[1]["summary"].endswith("orchestratin")
+    assert "$" not in skeleton[1]["summary"] or skeleton[1]["summary"].count("$") % 2 == 0
+
+    # Display formula followed by prose extracts only the balanced formula span.
+    mixed_md = "# Doc\n\n## Sec\n\n$$\nx=y\n$$\nwhere y is fixed."
+    _, mixed_items, _ = guides.build_rule_study_guide("Doc", mixed_md)
+    f_item = next(item for item in mixed_items if item["level"] == "formula")
+    assert f_item["title"] == "$$\nx=y\n$$"
+
+
 @pytest.mark.parametrize("change", ["gone", "deleting"])
 def test_document_disappears_during_generation(env, monkeypatch, change):
     def generate(*args, **kwargs):
