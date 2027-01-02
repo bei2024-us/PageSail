@@ -344,7 +344,7 @@ def generate_digest_from_prepared(
     if resolved_llm is None:
         raise PodcastLlmError(
             "byok_required",
-            "请先配置自带模型（BYOK）或开启平台模型额度后再生成摘要",
+            "请先配置自定义模型或开启默认额度后再生成摘要",
             status_code=403,
         )
 
@@ -454,7 +454,7 @@ def get_or_create_document_digest(
     if resolved_llm is None:
         raise PodcastLlmError(
             "byok_required",
-            "请先配置自带模型（BYOK）或开启平台模型额度后再生成摘要",
+            "请先配置自定义模型或开启默认额度后再生成摘要",
             status_code=403,
         )
 

@@ -230,7 +230,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
             <span
               aria-hidden="true"
               className="mt-2 flex flex-col gap-1 shrink-0"
-              title="L2 一句话主线"
+              title="段落要点"
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--ps-accent)' }} />
               <span className="h-1.5 w-1.5 rounded-full opacity-25" style={{ backgroundColor: 'var(--ps-ink-muted)' }} />
@@ -255,22 +255,13 @@ export const ReaderBlockView = memo(function ReaderBlockView({
                 <MathRichText text={paragraphFoldData.takeaway} inline compact components={AI_SUMMARY_SAFE_COMPONENTS} />
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--ps-ink-muted)' }}>
-                <span
-                  className="rounded px-1.5 py-0.5 font-medium"
-                  style={{
-                    backgroundColor: paragraphFoldData.source_mode === 'ai' ? 'var(--ps-accent-soft)' : 'var(--ps-surface-tint)',
-                    color: paragraphFoldData.source_mode === 'ai' ? 'var(--ps-accent)' : 'var(--ps-ink-muted)',
-                  }}
-                >
-                  {paragraphFoldData.source_mode === 'ai' ? 'AI' : '规则'}
-                </span>
                 <button
                   type="button"
                   onClick={() => onChangeParagraphFoldLevel?.(block.id, 'l3_brief')}
                   className="font-medium hover:underline"
                   style={{ color: 'var(--ps-accent)' }}
                 >
-                  承重句
+                  关键句
                 </button>
                 <span aria-hidden="true">·</span>
                 <button
@@ -297,7 +288,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
             <span
               aria-hidden="true"
               className="mt-2.5 flex flex-col gap-1 shrink-0"
-              title="L3 承重原句"
+              title="关键句"
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--ps-accent)' }} />
               <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--ps-accent)' }} />
@@ -314,15 +305,6 @@ export const ReaderBlockView = memo(function ReaderBlockView({
                 <MathRichText text={paragraphFoldData.brief_text} components={markdownImageComponents} />
               </div>
               <div className="flex flex-wrap items-center gap-2 font-sans text-[11px]" style={{ color: 'var(--ps-ink-muted)' }}>
-                <span
-                  className="rounded px-1.5 py-0.5 font-medium"
-                  style={{
-                    backgroundColor: paragraphFoldData.source_mode === 'ai' ? 'var(--ps-accent-soft)' : 'var(--ps-surface-tint)',
-                    color: paragraphFoldData.source_mode === 'ai' ? 'var(--ps-accent)' : 'var(--ps-ink-muted)',
-                  }}
-                >
-                  {paragraphFoldData.source_mode === 'ai' ? 'AI 挑句' : '规则摘句'}
-                </span>
                 <button
                   type="button"
                   onClick={() => onChangeParagraphFoldLevel?.(block.id, 'l4_full')}
@@ -337,7 +319,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
                   onClick={() => onChangeParagraphFoldLevel?.(block.id, 'l2_takeaway')}
                   className="hover:underline"
                 >
-                  收为主线
+                  收为要点
                 </button>
               </div>
             </div>
@@ -409,7 +391,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
                 onClick={() => onChangeParagraphFoldLevel?.(block.id, 'l3_brief')}
                 className="hover:text-[var(--ps-accent)] hover:underline"
               >
-                收为承重句
+                收为关键句
               </button>
               <span aria-hidden="true">·</span>
               <button
@@ -417,7 +399,7 @@ export const ReaderBlockView = memo(function ReaderBlockView({
                 onClick={() => onChangeParagraphFoldLevel?.(block.id, 'l2_takeaway')}
                 className="hover:text-[var(--ps-accent)] hover:underline"
               >
-                收为主线
+                收为要点
               </button>
             </div>
           ) : null}

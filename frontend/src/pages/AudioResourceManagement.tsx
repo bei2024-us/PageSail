@@ -90,13 +90,13 @@ export default function AudioResourceManagement({ onBack, onNavigate }: {
     >
       <SectionSubNav
         eyebrow="Resources"
-        title="资源与模型"
-        description="查看伴读播客与思想织锦的本机缓存。"
+        title="本机与存储"
+        description="管理已缓存在本机的伴读播客与思想织锦音频。"
         tabs={RESOURCE_TABS}
         activeView="audio-resources"
         onNavigate={onNavigate ?? (() => onBack())}
         actions={
-          <button type="button" aria-label="返回资源管理" onClick={onBack} className="ps-btn-ghost px-3 py-2 text-sm md:hidden">
+          <button type="button" aria-label="返回本机存储" onClick={onBack} className="ps-btn-ghost px-3 py-2 text-sm md:hidden">
             <ArrowLeft size={16} />返回
           </button>
         }

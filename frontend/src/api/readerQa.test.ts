@@ -108,7 +108,7 @@ test('Android WebView fetch failure explains the online requirement even when na
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
   globalThis.fetch = (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch;
   try {
-    await assert.rejects(askReaderQaLocalFirst(createPayload()), /AI 问答需要联网；当前无法连接服务/);
+    await assert.rejects(askReaderQaLocalFirst(createPayload()), /问答需要联网，请检查网络后再试/);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
@@ -183,12 +183,12 @@ test('formatReaderQaErrorMessage formats byok_required (403) and free_quota_exce
     formatReaderQaErrorMessage(403, { detail: { code: 'byok_required', message: '请先配置 BYOK' } }),
     '请先配置 BYOK',
   );
-  assert.ok(formatReaderQaErrorMessage(403, { detail: { code: 'byok_required' } })?.includes('BYOK'));
+    assert.ok(formatReaderQaErrorMessage(403, { detail: { code: 'byok_required' } })?.includes('自定义模型'));
   assert.equal(
     formatReaderQaErrorMessage(429, { detail: { code: 'free_quota_exceeded', message: '额度已用完' } }),
     '额度已用完',
   );
-  assert.ok(formatReaderQaErrorMessage(429, { detail: { code: 'free_quota_exceeded' } })?.includes('BYOK'));
+  assert.ok(formatReaderQaErrorMessage(429, { detail: { code: 'free_quota_exceeded' } })?.includes('自定义模型'));
   assert.equal(formatReaderQaErrorMessage(429, { detail: {} }), '请求过于频繁，请稍后再试');
   assert.equal(formatReaderQaErrorMessage(403, { detail: { code: 'other' } }), null);
   assert.equal(formatReaderQaErrorMessage(500, { detail: { code: 'internal_error' } }), null);
@@ -344,7 +344,7 @@ test('continuous keepalives cannot extend the total Reader QA deadline', async (
         { connectTimeoutMs: 100, idleTimeoutMs: 100, totalTimeoutMs: 35 },
       ),
       (error: unknown) => error instanceof Error &&
-        error.name === 'ReaderQaTimeoutError' && /总时限/.test(error.message),
+        error.name === 'ReaderQaTimeoutError' && /等待超时/.test(error.message),
     );
   } finally {
     globalThis.fetch = originalFetch;

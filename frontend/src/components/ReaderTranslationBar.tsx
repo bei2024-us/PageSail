@@ -287,7 +287,7 @@ export function ReaderTranslationBar({
             <p role="alert" className="break-words text-xs" style={{ color: 'var(--ps-warn)' }}>{error}</p>
           )}
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ps-ink-muted)' }}>
-            仅作展示与译文字面检索，向量库仍只保留单份权威原文；纯公式与代码块自动跳过。
+            译文可用于对照阅读和搜索，原文会完整保留；公式与代码块会自动跳过。
           </p>
         </motion.div>
         )}

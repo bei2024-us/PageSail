@@ -100,7 +100,7 @@ export function Exploration({ docId, context, question, onSave, nearby, onConnec
           onClick={() => void run()}
           className="ps-btn-primary h-8 px-3 text-xs"
         >
-          {busy ? '正在寻找方向…' : lab ? '找可对照的资料' : options ? '开始探索' : cards.length ? '换一组' : question === undefined ? '探索文章盲点' : '让 AI 发散'}
+          {busy ? '正在寻找方向…' : lab ? '找可对照的资料' : options ? '开始探索' : cards.length ? '换一组' : question === undefined ? '探索文章盲点' : '换个角度想想'}
         </button>
         {cards.length > 0 && (
           <button onClick={() => setCollapsed(!collapsed)} className="ps-btn-ghost h-8 px-2 text-xs">
@@ -113,7 +113,7 @@ export function Exploration({ docId, context, question, onSave, nearby, onConnec
           </span>
         ) : (
           <span className="w-full text-[11px]" style={{ color: 'var(--ps-ink-muted)' }}>
-            {question === undefined ? '文章摘录与问题' : '选文与问题'}将发送至云端 · AI 推测，未联网查证
+            {question === undefined ? '文章摘录与问题' : '选文与问题'}将发送至云端 · 仅供启发，尚未联网查证
           </span>
         )}
       </div>
@@ -191,7 +191,7 @@ export function Exploration({ docId, context, question, onSave, nearby, onConnec
                 style={{ color: 'var(--ps-accent)' }}
                 disabled={saved.includes(idea)}
                 onClick={() => {
-                  if (onConnect((lab ? '本地对照' : 'AI 待查证') + ' · ' + intent + ' · ' + idea, hit)) setSaved(prev => [...prev, idea]);
+                  if (onConnect((lab ? '本地对照' : '延伸思考 · 待查证') + ' · ' + intent + ' · ' + idea, hit)) setSaved(prev => [...prev, idea]);
                   else setError('保存失败，请检查本机空间');
                 }}
               >

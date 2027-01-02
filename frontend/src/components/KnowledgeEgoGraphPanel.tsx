@@ -182,7 +182,7 @@ function EgoGraphInner({
                 onClick={onReturnOverview}
                 className="min-h-11 px-1.5 text-[color:var(--ps-accent)] hover:underline sm:min-h-8"
               >
-                L1 总览
+                返回总览
               </button>
             </li>
             {trail.slice(-3).map((item, idx, arr) => {
@@ -243,7 +243,7 @@ function EgoGraphInner({
         {loading && (
           <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
             <div className="ps-card px-4 py-2.5 text-sm text-[color:var(--ps-ink-secondary)]">
-              正在加载 1 跳关系网...
+              正在展开相关概念…
             </div>
           </div>
         )}

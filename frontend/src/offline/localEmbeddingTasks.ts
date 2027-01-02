@@ -183,12 +183,12 @@ const applyRuntimeTaskState = (snapshot: LocalEmbeddingTaskSnapshot): LocalEmbed
           ? {
               ...snapshot.download,
               status: 'error' as const,
-              errorMessage: modelState.errorMessage || '端侧语义模型下载失败。',
+              errorMessage: modelState.errorMessage || '离线语义搜索包下载失败。',
             }
           : {
               ...snapshot.download,
               status: 'interrupted' as const,
-              errorMessage: '上次端侧语义模型下载被进程中断，请重新下载。',
+              errorMessage: '上次下载中断，请重新下载离线语义搜索包。',
             }
       : snapshot.download;
   const backfill =
@@ -196,7 +196,7 @@ const applyRuntimeTaskState = (snapshot: LocalEmbeddingTaskSnapshot): LocalEmbed
       ? {
           ...snapshot.backfill,
           status: 'interrupted' as const,
-          errorMessage: '上次本地语义向量回填被进程中断，可继续回填剩余块。',
+          errorMessage: '上次索引更新中断，可继续补充剩余部分。',
         }
       : snapshot.backfill;
   return { download, backfill };
@@ -339,7 +339,7 @@ export const startLocalEmbeddingModelDownload = (): Promise<LocalEmbeddingTaskSn
     } catch (error) {
       const modelState = markLocalEmbeddingModelError({
         errorCode: 'download_failed',
-        errorMessage: error instanceof Error ? error.message : '端侧 embedding 模型加载失败，已回退 BM25-only。',
+        errorMessage: error instanceof Error ? error.message : '离线语义搜索包加载失败，当前仅使用关键词搜索。',
       });
       return updateTaskSnapshot((snapshot) => ({
         ...snapshot,
@@ -347,7 +347,7 @@ export const startLocalEmbeddingModelDownload = (): Promise<LocalEmbeddingTaskSn
           ...snapshot.download,
           status: 'error',
           updatedAt: nowIso(),
-          errorMessage: modelState.errorMessage || '端侧 embedding 模型加载失败，已回退 BM25-only。',
+          errorMessage: modelState.errorMessage || '离线语义搜索包加载失败，当前仅使用关键词搜索。',
         },
       }));
     } finally {
@@ -413,7 +413,7 @@ export const startLocalEmbeddingBackfill = (options?: {
           updatedAt: nowIso(),
           errorMessage:
             result.skipped === 'model_not_ready'
-              ? '端侧语义模型尚未就绪，请先下载模型。'
+              ? '请先下载离线语义搜索包。'
               : null,
         },
       }));
@@ -428,8 +428,8 @@ export const startLocalEmbeddingBackfill = (options?: {
           updatedAt: nowIso(),
           errorMessage:
             error instanceof Error
-              ? `本地语义向量回填失败：${error.message}`
-              : '本地语义向量回填失败，可稍后重试。',
+              ? `离线索引更新失败：${error.message}`
+              : '离线索引更新失败，请稍后重试。',
         },
       }));
     } finally {

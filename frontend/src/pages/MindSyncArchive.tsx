@@ -1,6 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { motion } from 'motion/react';
-import { AlertCircle, ArrowLeft, CheckCircle2, Headphones, Layers, Play, RotateCw, Sparkles, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Headphones, Layers, Play, RotateCw, Trash2 } from 'lucide-react';
 import { EXPLORE_TABS, SectionSubNav } from '../components/SectionSubNav';
 import { getArtworkPath } from '../lib/aestheticPreferences';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -118,19 +118,19 @@ const getStatusLabel = (item: PodcastEpisodeItem, cached: boolean): { text: stri
   }
   if (item.status === 'planning') {
     return {
-      text: 'AI 写稿审稿中',
+      text: '正在整理本期内容',
       toneClass: 'bg-[var(--ps-warn-soft)] text-[color:var(--ps-warn)]',
     };
   }
   if (item.status === 'synthesizing') {
     return {
-      text: '语音合成中',
+      text: '正在录制',
       toneClass: 'bg-[var(--ps-warn-soft)] text-[color:var(--ps-warn)]',
     };
   }
   if (item.status === 'draft') {
     return {
-      text: '脚本已就绪 · 待合成',
+      text: '内容已备好，等待录制',
       toneClass: 'bg-[var(--ps-surface-tint)] text-[color:var(--ps-ink-secondary)]',
     };
   }
@@ -446,7 +446,7 @@ export default function MindSyncArchive({
       <SectionSubNav
         eyebrow="Explore"
         title="知识探索"
-        description="基于懒摘要缓存、图谱跨文关联与多 AI 审稿的周期复盘。"
+        description="把近来读过的文章连点成线，录成一期温和的回顾。"
         tabs={EXPLORE_TABS}
         activeView="archive"
         onNavigate={onNavigate}
@@ -460,7 +460,7 @@ export default function MindSyncArchive({
         <div className="ps-card relative isolate overflow-hidden p-5 sm:p-7">
           <img className="ps-artwork-adaptive absolute inset-0 -z-20 size-full object-cover" src={getArtworkPath(aesthetic, 'exploreHeader')} alt="" />
           <div className="ps-hero-scrim absolute inset-0 -z-10" />
-          <p className="text-[11px] font-medium tracking-[0.18em] text-[color:var(--ps-ink-secondary)]">MIND SYNC V2</p>
+          <p className="text-[11px] font-medium tracking-[0.18em] text-[color:var(--ps-ink-secondary)]">MIND SYNC</p>
           <h2 className="font-display mt-1 text-2xl font-semibold">思想织锦</h2>
         </div>
 
@@ -481,7 +481,7 @@ export default function MindSyncArchive({
 
         {isLoading && (
           <div className="ps-card-subtle p-5 text-sm text-[color:var(--ps-ink-secondary)]">
-            正在加载新版思想织锦归档...
+            正在读取往期思想织锦…
           </div>
         )}
 
@@ -490,9 +490,9 @@ export default function MindSyncArchive({
             isDarkMode={isDarkMode}
             tone="accent"
             icon={<Headphones className="size-4 text-[color:var(--ps-accent)]" />}
-            title="暂无新版思想织锦"
-            description="使用你的预设方案，AI 会先提炼文章摘要，再结合知识图谱与阅读记忆生成并审稿。"
-            actionLabel="生成新一期思想织锦"
+            title="还没有思想织锦"
+            description="选好喜欢的播客方案，就能把近期读过的文章串成一期音频回顾。"
+            actionLabel="录制新一期思想织锦"
             onAction={openQuickModal}
           />
         )}
@@ -521,7 +521,6 @@ export default function MindSyncArchive({
               {group.items.map((item) => {
                 const badge = getStatusLabel(item, Boolean(cachedIds[item.episode_id]));
                 const busy = item.status === 'planning' || item.status === 'synthesizing';
-                const reviewed = Boolean(item.review_meta && item.review_meta.reviewed);
                 return (
                   <motion.div
                     key={item.episode_id}
@@ -552,7 +551,7 @@ export default function MindSyncArchive({
                       </div>
 
                       <h3 className="font-display line-clamp-2 text-[17px] font-semibold leading-[1.35] [overflow-wrap:anywhere]">
-                        {item.theme || (busy ? 'AI 正在生成本期思想织锦…' : '未命名思想织锦')}
+                        {item.theme || (busy ? '正在录制本期思想织锦…' : '未命名思想织锦')}
                         {item.status === 'ready' && !isMindSyncArchiveRead(item.episode_id) ? (
                           <span className="ps-tag ml-2 bg-[var(--ps-warm-soft)] align-middle text-[color:var(--ps-warm-ink)]">
                             新
@@ -568,12 +567,6 @@ export default function MindSyncArchive({
                         <span className="ps-tag bg-[var(--ps-surface-tint)] text-[color:var(--ps-ink-muted)]">
                           {item.host_mode === 'solo' ? '单人' : '双人'}
                         </span>
-                        {reviewed && (
-                          <span className="ps-tag inline-flex items-center gap-1 bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
-                            <Sparkles className="size-3" />
-                            已审稿
-                          </span>
-                        )}
                         <span className={cn('ps-tag', badge.toneClass)}>{badge.text}</span>
                       </div>
 
@@ -643,7 +636,7 @@ export default function MindSyncArchive({
             onNavigate={onNavigate}
             onEpisodeStarted={(ep) => {
               setEpisodes((prev) => [ep, ...prev.filter((item) => item.episode_id !== ep.episode_id)]);
-              showStartNotice(`已发起「${ep.preset_name || '思想织锦'}」后台生成，列表将自动刷新进度。`);
+              showStartNotice(`已开始录制「${ep.preset_name || '思想织锦'}」，进度会自动刷新。`);
             }}
             onEpisodeReady={(episode) => {
               setEpisodes((prev) => [episode, ...prev.filter((item) => item.episode_id !== episode.episode_id)]);

@@ -141,7 +141,7 @@ def inspect_web_markdown(markdown_text: str, source_url: str) -> WebContentQuali
         return WebContentQualityResult(
             status="degraded",
             reason_code=protected_code,
-            reason="疑似保护页、登录页、验证码页或访问受限页面，已降级保存并跳过 AI 处理。",
+            reason="疑似需要登录、验证或访问受限的页面，仅保留了抓取记录。",
             text_length=text_length,
             boilerplate_score=boilerplate_score,
             duplicate_line_ratio=duplicate_ratio,
@@ -152,7 +152,7 @@ def inspect_web_markdown(markdown_text: str, source_url: str) -> WebContentQuali
         return WebContentQualityResult(
             status="degraded",
             reason_code="too_short",
-            reason="正文内容过短，可能不是有效文章正文，已降级保存。",
+            reason="抓到的文字过短，可能不是完整正文，仅保留了抓取记录。",
             text_length=text_length,
             boilerplate_score=boilerplate_score,
             duplicate_line_ratio=duplicate_ratio,
@@ -163,7 +163,7 @@ def inspect_web_markdown(markdown_text: str, source_url: str) -> WebContentQuali
         return WebContentQualityResult(
             status="degraded",
             reason_code="boilerplate_heavy",
-            reason="页面交互、导航或推荐信息占比过高，疑似非正文内容，已降级保存。",
+            reason="页面导航或推荐内容较多，疑似非正文，仅保留了抓取记录。",
             text_length=text_length,
             boilerplate_score=boilerplate_score,
             duplicate_line_ratio=duplicate_ratio,
@@ -174,7 +174,7 @@ def inspect_web_markdown(markdown_text: str, source_url: str) -> WebContentQuali
         return WebContentQualityResult(
             status="degraded",
             reason_code="duplicate_lines",
-            reason="页面重复行占比较高，疑似导航页或异常抓取结果，已降级保存。",
+            reason="页面重复内容较多，疑似非正文，仅保留了抓取记录。",
             text_length=text_length,
             boilerplate_score=boilerplate_score,
             duplicate_line_ratio=duplicate_ratio,
@@ -201,7 +201,7 @@ def build_degraded_web_markdown(
         [
             f"# {title or '网页导入需手动处理'}",
             "",
-            "网页导入已降级保存。",
+            "未能抓取完整网页正文，仅保留了抓取记录。",
             "",
             f"- 来源：{source_url}",
             f"- 站点：{host}",

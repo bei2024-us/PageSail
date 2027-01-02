@@ -54,14 +54,14 @@ def parse_byok_headers(request: Request) -> ByokLlmConfig | None:
     if not key:
         return None
     if not 8 <= len(key) <= 512 or _has_control(raw_key):
-        raise _invalid("invalid_byok_api_key", "无效的 BYOK API Key")
+        raise _invalid("invalid_byok_api_key", "自定义模型的 API Key 无效")
     protocol = headers.get("X-LLM-Protocol", "").strip() or "openai_chat"
     if protocol not in SUPPORTED_LLM_PROTOCOLS:
-        raise _invalid("invalid_byok_protocol", "不支持的 BYOK 协议")
+        raise _invalid("invalid_byok_protocol", "暂不支持该自定义模型协议")
     raw_model = headers.get("X-LLM-Model", "")
     model = raw_model.strip()
     if not 1 <= len(model) <= 128 or _has_control(raw_model):
-        raise _invalid("invalid_byok_model", "请提供有效的 BYOK 模型名称")
+        raise _invalid("invalid_byok_model", "请填写有效的自定义模型名称")
     base = (headers.get("X-LLM-Base-Url", "").strip() or DEFAULT_BASE_URLS[protocol]).rstrip("/")
     try:
         # Validate the same canonical authority HTTPX will use. Never put keys in logged URLs.
@@ -80,7 +80,7 @@ def parse_byok_headers(request: Request) -> ByokLlmConfig | None:
 def require_byok_headers(request: Request) -> ByokLlmConfig:
     config = parse_byok_headers(request)
     if config is None:
-        raise _invalid("byok_headers_required", "请提供 BYOK API Key")
+        raise _invalid("byok_headers_required", "请先填写自定义模型的 API Key")
     return config
 
 
@@ -88,7 +88,7 @@ def _check_remaining(remaining: int, daily_limit: int, now: int) -> None:
     if remaining <= 0:
         raise HTTPException(429, detail={
             "code": "free_quota_exceeded",
-            "message": "今日免费体验额度已用完，请在设置中配置自带模型（BYOK）",
+            "message": "今日默认额度已用完，可在设置中配置自定义模型继续使用",
             "daily_limit": daily_limit,
             "remaining": 0,
         }, headers={"Retry-After": str(_DAY - now % _DAY)})
@@ -187,7 +187,7 @@ def resolve_generative_llm_access(request: Request, device_uuid: str) -> Resolve
     quota = settings.byok_platform_free_daily_quota
     if quota == 0:
         raise HTTPException(403, detail={
-            "code": "byok_required", "message": "请先在设置中配置自带模型（BYOK）API Key",
+            "code": "byok_required", "message": "请先在设置中配置自定义模型的 API Key",
         })
     if not settings.qwen_api_key:
         raise HTTPException(503, detail="Reader QA 服务暂不可用，请稍后重试")

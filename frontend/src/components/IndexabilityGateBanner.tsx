@@ -42,8 +42,10 @@ export const IndexabilityGateBanner: React.FC<IndexabilityGateBannerProps> = ({
       setAcknowledged(false);
       setDoneMsg(
         result.rag_status === 'ready'
-          ? '已按你的确认强制加入向量库（低置信度，检索时请核对原文）。'
-          : `已提交强制入库，当前状态：${result.rag_status}`,
+          ? '已手动加入全文搜索（识别可能存在误差，查阅时请对照原图）。'
+          : result.rag_status === 'pending' || result.rag_status === 'processing'
+            ? '已提交，正在加入全文搜索。'
+            : '已提交，当前暂未加入全文搜索。',
       );
       onOverrideSuccess?.({
         indexability_level: result.indexability_level || 'blocked',
@@ -51,7 +53,7 @@ export const IndexabilityGateBanner: React.FC<IndexabilityGateBannerProps> = ({
         rag_status: result.rag_status,
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '强制入库失败，请稍后重试');
+      setErrorMsg(err instanceof Error ? err.message : '加入搜索失败，请稍后重试');
     } finally {
       setSubmitting(false);
     }
@@ -115,7 +117,7 @@ export const IndexabilityGateBanner: React.FC<IndexabilityGateBannerProps> = ({
             className="ps-btn-secondary h-7 px-2.5 text-xs"
             style={{ color: 'var(--ps-danger)', borderColor: 'color-mix(in srgb, var(--ps-danger) 35%, transparent)' }}
           >
-            坚持强制入库
+            仍要加入搜索
           </button>
         ) : null}
       </div>
@@ -130,10 +132,10 @@ export const IndexabilityGateBanner: React.FC<IndexabilityGateBannerProps> = ({
           }}
         >
           <p className="font-semibold" style={{ color: 'var(--ps-danger)' }}>
-            二次确认：低置信度，可能污染向量库
+            确认加入全文搜索？
           </p>
           <p className="mt-1" style={{ color: 'var(--ps-ink-secondary)' }}>
-            手写连笔、草稿或低置信度 OCR 内容进入向量库后，可能干扰后续所有检索与问答。通常更推荐保留原图并添加「手写索引卡」。
+            手写或识别较模糊的页面加入搜索后，可能让以后的查找与问答出现偏差。通常更推荐保留原图，并添加「手写索引卡」。
           </p>
           <label className="mt-2.5 flex cursor-pointer items-center gap-2">
             <input
@@ -142,7 +144,7 @@ export const IndexabilityGateBanner: React.FC<IndexabilityGateBannerProps> = ({
               onChange={(event) => setAcknowledged(event.target.checked)}
               className="h-3.5 w-3.5 accent-[var(--ps-danger)]"
             />
-            <span>我已知晓低置信度内容可能污染向量库，仍确认强制入库</span>
+            <span>我了解识别误差可能影响搜索准确度，仍要加入</span>
           </label>
           <div className="mt-3 flex items-center gap-2">
             <button
@@ -152,7 +154,7 @@ export const IndexabilityGateBanner: React.FC<IndexabilityGateBannerProps> = ({
               className="ps-btn-primary h-7 px-3 text-xs"
               style={{ backgroundColor: 'var(--ps-danger)', color: '#fff' }}
             >
-              {submitting ? '提交中…' : '确认强制入库'}
+              {submitting ? '提交中…' : '确认加入'}
             </button>
             <button
               type="button"

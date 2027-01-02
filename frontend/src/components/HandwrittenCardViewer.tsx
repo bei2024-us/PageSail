@@ -260,7 +260,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-sm font-semibold">高清原图查看</h2>
-            <p className="text-xs text-[var(--ps-ink-secondary)]">保持手写/板书原貌，默认不强行切碎 OCR 污染向量库。</p>
+            <p className="text-xs text-[var(--ps-ink-secondary)]">保留手写与板书原图，避免识别误差影响后续查找。</p>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -372,7 +372,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
             className="ps-btn-secondary px-2.5 py-1.5 text-xs disabled:opacity-50"
           >
             <Compass className="h-3.5 w-3.5" />
-            AI 提词草稿
+            智能草稿
           </button>
         </div>
 
@@ -385,7 +385,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
               {form.editingId ? '编辑手写索引卡' : '新建手写索引卡'}
               {form.sourceOrigin === 'ai_verified_note' ? (
                 <span className="ps-tag ml-2 bg-[var(--ps-warn-soft)] text-[var(--ps-warm-ink)]">
-                  AI 辅助草稿（需核对）
+                  智能草稿（需核对）
                 </span>
               ) : null}
             </div>
@@ -447,7 +447,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
                   checked={form.allowRagIndex}
                   onChange={(e) => setForm((prev) => ({ ...prev, allowRagIndex: e.target.checked }))}
                 />
-                <span>允许这张索引卡加入个人库搜索（RAG）</span>
+                <span>允许通过这张索引卡搜回原图</span>
               </label>
             </div>
             {formError ? (
@@ -505,7 +505,7 @@ export const HandwrittenCardViewer: React.FC<HandwrittenCardViewerProps> = ({
                             : 'bg-[var(--ps-success-soft)] text-[var(--ps-success)]',
                         )}
                       >
-                        {card.source_origin === 'ai_verified_note' ? 'AI 辅助已核对' : '人工手写卡'}
+                        {card.source_origin === 'ai_verified_note' ? '已核对' : '人工手写卡'}
                       </span>
                       {card.confirmed && card.allow_rag_index ? (
                         <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">

@@ -29,7 +29,7 @@ if (!identity.ok) {
   title.textContent = '无法访问本机存储';
   const desc = document.createElement('p');
   desc.style.cssText = 'margin:0 0 16px;font-size:14px;color:#4b5563;';
-  desc.textContent = '当前浏览器或 WebView 禁用了本地存储（localStorage），或存储空间已满，无法安全初始化设备身份。请检查隐私设置或清理空间后重试。';
+  desc.textContent = '当前浏览器关闭了本机存储，或设备空间已满，暂时无法打开书架。请检查隐私设置或清理空间后重试。';
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.textContent = '重新加载';

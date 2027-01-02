@@ -347,7 +347,7 @@ export function HomeCaptureModal({
                           点击选择本地文件
                         </p>
                         <p className="mt-1 text-xs" style={{ color: 'var(--ps-ink-muted)' }}>
-                          支持 PDF、Markdown、Word、TXT 及手写笔记图片（自动 SHA-256 查重）
+                          支持 PDF、Markdown、Word、TXT 及手写笔记图片（自动识别重复文件）
                         </p>
                       </div>
                     </button>
@@ -445,7 +445,7 @@ export function HomeCaptureModal({
                             description={selectedFile.ragWarningMessage}
                             details={[
                               '可以先进入阅读器查看正文。',
-                              'RAG 联想和 AI 问答暂时不会召回这篇文档。',
+                              '这篇文章暂时不会出现在搜索与问答结果里。',
                             ]}
                             actionLabel="进入阅读器"
                             onAction={handleOpenSelectedFileDocument}
@@ -473,7 +473,7 @@ export function HomeCaptureModal({
                           ) : selectedFile.status === 'queued' ? (
                             <>
                               <Inbox className="w-4 h-4" />
-                              已加入待同步队列
+                              已暂存到本机，联网后自动上传
                             </>
                           ) : (
                             <>
@@ -570,7 +570,7 @@ export function HomeCaptureModal({
                       setVoiceDraft(event.target.value);
                       if (voiceErrorMessage) setVoiceErrorMessage(null);
                     }}
-                    placeholder={recordedVoiceByteSize > 0 ? '可选补充一句备注，便于后续识别这段录音…' : '输入语音转写内容（兜底模式）…'}
+                    placeholder={recordedVoiceByteSize > 0 ? '可选补充一句备注，便于后续识别这段录音…' : '也可以直接输入文字记录…'}
                     className="w-full h-24 resize-none rounded-lg border p-3 text-base sm:text-sm outline-none"
                     style={{
                       backgroundColor: 'var(--ps-bg)',

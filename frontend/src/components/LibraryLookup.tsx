@@ -315,9 +315,9 @@ export function LibraryLookup({ docs, dark, historyFirst, initialFolderId, close
 
   const channelLabel = usingSemanticResult
     ? semanticResult.result.cloudQueried
-      ? '已查云端'
+      ? '已联网查找'
       : semanticResult.result.localVectorUsed
-        ? '含本机向量'
+        ? '可离线查找'
         : '仅本机'
     : '仅本机';
 

@@ -171,7 +171,7 @@ export function PodcastSettingsTab({
         className="scroll-mt-[calc(4.25rem+env(safe-area-inset-top))] lg:scroll-mt-6"
         eyebrow="Podcast Presets"
         title="播客生成预设（3 套方案）"
-        description="生成伴读播客和思想织锦时会默认选用当前默认方案，也可在弹窗内 1 秒切换。"
+        description="录制伴读播客和思想织锦时，会优先使用这套方案，也可在录制前更换。"
         saveMode="instant"
         icon={<Headphones className="h-5 w-5" />}
       >

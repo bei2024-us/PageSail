@@ -17,10 +17,10 @@ export const TEXTFOLD_LEVEL_META: {
   desc: string;
   keyHint: string;
 }[] = [
-  { id: 'l1_map', label: 'L1 地图', desc: '骨架与难点雷达', keyHint: '1' },
-  { id: 'l2_takeaway', label: 'L2 主线', desc: '每段中文一句话主线', keyHint: '2' },
-  { id: 'l3_brief', label: 'L3 承重句', desc: '逐字原文承重句', keyHint: '3' },
-  { id: 'l4_full', label: 'L4 原文', desc: '完整正文与译文', keyHint: '4' },
+  { id: 'l1_map', label: '导览', desc: '章节脉络与重点公式', keyHint: '1' },
+  { id: 'l2_takeaway', label: '要点', desc: '每段一句话中文要点', keyHint: '2' },
+  { id: 'l3_brief', label: '关键句', desc: '保留原文核心句', keyHint: '3' },
+  { id: 'l4_full', label: '原文', desc: '完整正文与译文', keyHint: '4' },
 ];
 
 export type FoldReaderBlock = {

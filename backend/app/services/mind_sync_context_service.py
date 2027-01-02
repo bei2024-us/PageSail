@@ -257,7 +257,7 @@ def build_mind_sync_context(
     if misses and resolved_llm is None:
         raise PodcastLlmError(
             "byok_required",
-            "请先配置自带模型（BYOK）或开启平台模型额度后再生成思想织锦",
+            "请先配置自定义模型或开启默认额度后再生成思想织锦",
             status_code=403,
         )
 

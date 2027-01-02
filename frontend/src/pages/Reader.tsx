@@ -391,7 +391,7 @@ export default function Reader({
     error: null,
     cloudStatus: 'idle',
     highlightPhrase: null,
-    noHighlightReason: '尚未触发段落 RAG',
+    noHighlightReason: '暂未查找相关线索',
     preserveReason: null,
     updatedAt: '',
   });
@@ -849,7 +849,7 @@ export default function Reader({
   // F-Q2 来源回跳：当前文按段落锚点回滚；跨文档按本机缓存打开并尽力定位，无正文给说明。
   const handleJumpToCurrentDocParagraph = (paragraphId: string | null | undefined) => {
     if (!paragraphId) {
-      showSourceJumpNotice('该来源未携带段落锚点，无法回跳');
+      showSourceJumpNotice('这条线索暂时没有对应原文位置');
       return;
     }
     setReaderQaOpen(false);
@@ -1445,7 +1445,7 @@ export default function Reader({
       error: null,
       cloudStatus: 'idle',
       highlightPhrase: null,
-      noHighlightReason: '已切换文档，等待新的段落 RAG 触发',
+      noHighlightReason: '已切换文档，等待新的相关线索',
       preserveReason: null,
       updatedAt: new Date().toLocaleTimeString(),
     });
@@ -1810,7 +1810,7 @@ export default function Reader({
           if (cloudResult.kind === 'error') {
             displayState = applyCloudRagError(
               displayState,
-              cloudResult.error instanceof Error ? cloudResult.error.message : 'RAG请求失败',
+              cloudResult.error instanceof Error ? cloudResult.error.message : '暂时无法获取关联线索，请稍后再试',
             );
           } else {
             const currentHighlight = resolveRagDebugHighlight(paragraphText, displayState.hits, {
@@ -1863,7 +1863,7 @@ export default function Reader({
           }
           displayState = applyCloudRagError(
             displayState ?? startLocalFirstRag([], true),
-            error instanceof Error ? error.message : 'RAG请求失败',
+            error instanceof Error ? error.message : '暂时无法获取关联线索，请稍后再试',
           );
           applyReaderRagDisplayState(displayState, {
             setRagHits,
@@ -2162,14 +2162,6 @@ export default function Reader({
     const citationTitle = selectedHit.doc_id
       ? findDocumentById(selectedHit.doc_id)?.title || `关联文档片段 · ${selectedHit.doc_id.slice(0, 8)}`
       : '关联文档片段';
-    const sourceLabel =
-      selectedHit.rag_hit_source === 'cloud'
-        ? '云端增强'
-        : selectedHit.rag_hit_source === 'on_device_vector'
-          ? '端侧语义'
-          : selectedHit.rag_hit_source === 'bm25_local' || selectedHit.rag_hit_source === 'local'
-            ? '本地联想'
-            : '相关线索';
     const relatedCount = selectSkyWhisperHits(
       ragHits,
       dismissedSkyKeys,
@@ -2205,7 +2197,6 @@ export default function Reader({
               docId: currentReadingDocumentId,
               chunkId: selectedHit.chunk_id,
               phrase,
-              sourceLabel,
               relatedCount,
               paragraphId,
               isSameDoc: selectedHit.doc_id === currentReadingDocumentId,
@@ -2216,7 +2207,6 @@ export default function Reader({
                   docId: selectedHit.doc_id,
                   content: selectedHit.content,
                   sectionTitle: selectedHit.section_title ?? null,
-                  sourceLabel,
                 },
               ],
             });
@@ -2688,7 +2678,7 @@ export default function Reader({
         isDarkMode ? "border-white/10 bg-white/[0.03]" : "border-[#D3DBE8]/70 bg-[#F7F9FC]/80",
       )}>
         <p className={cn("text-[10px] font-semibold", isDarkMode ? "text-[#AAB8D9]" : "text-[#5F7397]")}>
-          来源（点击可回跳）
+          相关原文（点击可前往）
         </p>
         <div className="space-y-1">
           {sources.map((source, sourceIndex) => {
@@ -2933,7 +2923,17 @@ export default function Reader({
           setIsOutlineOpen(next);
         }}
         hasOutlineOrFold={Boolean(!readerReadBlockReason && (readingBlocks.length > 0 || currentReadingDocument))}
-        lowIndexable={currentReadingDocument?.indexability_level === 'caution' || currentReadingDocument?.indexability_level === 'blocked'}
+        lowIndexable={
+          (currentReadingDocument?.indexability_level === 'blocked' &&
+            !currentReadingDocument?.indexability_override) ||
+          currentReadingDocument?.indexability_level === 'caution'
+        }
+        lowIndexableLabel={
+          currentReadingDocument?.indexability_level === 'blocked' &&
+          !currentReadingDocument?.indexability_override
+            ? '暂不参与搜索'
+            : '识别内容建议核对'
+        }
         readingMode={effectiveReadingMode}
         lockedImmersive={effectiveOpenMode !== 'library'}
         onChangeReadingMode={(nextMode) => {
@@ -3151,7 +3151,7 @@ export default function Reader({
                   <section className="ps-card px-5 py-4 bg-[var(--ps-surface)]">
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--ps-accent)]">
                       <Compass className="h-3.5 w-3.5" />
-                      AI 总结
+                      内容提要
                     </div>
                     <button
                       onClick={() => setIsVoiceSummaryExpanded((prev) => !prev)}
@@ -3214,7 +3214,6 @@ export default function Reader({
                         aiCount={mergedTextFolds.aiCount}
                         foldableCount={mergedTextFolds.foldableCount}
                         isStale={mergedTextFolds.isStale}
-                        modelName={mergedTextFolds.modelName}
                         allowRemoteFetch={allowTextFoldManualFetch}
                         generatingFolds={generatingTextFoldFolds}
                         overrideCount={textFoldOverrideCount}
@@ -3322,8 +3321,8 @@ export default function Reader({
             return (
               <div className="rounded-[12px] border border-[var(--ps-border)] bg-[var(--ps-bg-subtle)]/50 p-4 text-[12.5px] text-[var(--ps-ink-muted)] leading-relaxed">
                 {effectiveReadingMode === 'sky'
-                  ? '暂无跨文档关联线索。滚动阅读或切换到其他段落后将按需检索个人库。'
-                  : '当前处于沉浸模式，开启思跃模式后可按需联想其他资料中的相关段落。'}
+                  ? '暂无跨文档关联线索。继续阅读或切换到其他段落后，会按需为你寻找相关笔记与文章。'
+                  : '当前处于沉浸模式，开启思跃模式后可随读随现相关笔记与文章。'}
               </div>
             );
           }
@@ -3331,32 +3330,23 @@ export default function Reader({
             <div className="space-y-3">
               {crossHits.map((hit) => {
                 const title = readerTitleByDocId.get(hit.doc_id) ?? '关联资料';
-                const sourceLabel =
-                  hit.rag_hit_source === 'cloud'
-                    ? '云端增强'
-                    : hit.rag_hit_source === 'on_device_vector'
-                      ? '端侧语义'
-                      : '本地联想';
                 return (
                   <article
                     key={hit.chunk_id || hit.doc_id}
                     className="p-3.5 rounded-[12px] border border-[var(--ps-border)] bg-[var(--ps-surface-raised)] space-y-2"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="ps-tag bg-[var(--ps-accent-soft)] text-[var(--ps-accent)]">
-                        {sourceLabel}
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-display text-[14px] font-semibold text-[var(--ps-ink)] line-clamp-1 min-w-0 flex-1">
+                        <MathRichText text={title} inline compact />
+                      </h3>
                       <button
                         type="button"
                         onClick={() => void handleOpenRagSourceDoc(hit.doc_id, hit.content)}
-                        className="text-[12px] font-medium text-[var(--ps-accent)] hover:underline"
+                        className="text-[12px] font-medium text-[var(--ps-accent)] hover:underline shrink-0"
                       >
                         跳转查看 ↗
                       </button>
                     </div>
-                    <h3 className="font-display text-[14px] font-semibold text-[var(--ps-ink)] line-clamp-1">
-                      <MathRichText text={title} inline compact />
-                    </h3>
                     <p className="text-[12.5px] text-[var(--ps-ink-secondary)] leading-[1.5] line-clamp-3 break-words [overflow-wrap:anywhere]">
                       <MathRichText text={extractPlainTextPreview(hit.content, 200)} inline compact />
                     </p>
@@ -3388,7 +3378,7 @@ export default function Reader({
             >
               {currentReaderQaHistory.length === 0 && !qaStreamingItem ? (
                 <p className="text-[12.5px] leading-6 text-[var(--ps-ink-muted)]">
-                  可基于“当前段 + 邻近段 + 联想片段”提问。回答会附来源标记，点击可回跳原文。
+                  可结合当前段落与相关笔记提问，回答会附上原文出处，点击即可回到原处。
                 </p>
               ) : (
                 <div className="space-y-4">

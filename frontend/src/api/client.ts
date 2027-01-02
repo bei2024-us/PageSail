@@ -87,20 +87,28 @@ export const apiFetch = async <T>(path: string, init?: ApiFetchInit): Promise<T>
 
     if (!response.ok) {
       let detail = '';
+      let errorCode: string | undefined;
       try {
         const contentType = response.headers.get('content-type') || '';
         if (contentType.includes('application/json')) {
           const payload = (await raceWithAbort(response.json())) as {
             detail?: unknown;
+            code?: unknown;
             message?: unknown;
             trace_id?: unknown;
           };
+          if (typeof payload.code === 'string' && payload.code.trim()) {
+            errorCode = payload.code.trim();
+          }
           const rawDetail = payload.detail;
           if (typeof rawDetail === 'string') {
             detail = rawDetail;
           } else if (rawDetail && typeof rawDetail === 'object') {
             // 后端统一错误格式 { code, trace_id, message }：优先展示 message，附 trace 便于排查。
-            const obj = rawDetail as { message?: unknown; trace_id?: unknown };
+            const obj = rawDetail as { code?: unknown; message?: unknown; trace_id?: unknown };
+            if (typeof obj.code === 'string' && obj.code.trim()) {
+              errorCode = obj.code.trim();
+            }
             const message = typeof obj.message === 'string' ? obj.message : JSON.stringify(rawDetail);
             detail = typeof obj.trace_id === 'string' ? `${message}（trace ${obj.trace_id}）` : message;
           } else if (typeof payload.message === 'string') {
@@ -124,7 +132,14 @@ export const apiFetch = async <T>(path: string, init?: ApiFetchInit): Promise<T>
         detail = '';
       }
       const suffix = detail ? ` - ${detail}` : '';
-      throw new Error(`API request failed: ${response.status} ${response.statusText}${suffix}`);
+      const error = new Error(
+        `API request failed: ${response.status} ${response.statusText}${suffix}`,
+      ) as Error & { status?: number; code?: string };
+      error.status = response.status;
+      if (errorCode) {
+        error.code = errorCode;
+      }
+      throw error;
     }
 
     if (response.status === 204) {

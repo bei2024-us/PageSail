@@ -174,19 +174,19 @@ export const resolveRagDebugHighlight = (
   if (options?.loading) {
     return {
       highlightPhrase: null,
-      noHighlightReason: 'RAG 请求仍在等待中，暂不渲染波浪线',
+      noHighlightReason: '正在寻找相关线索，暂不标出词句',
     };
   }
   if (options?.error) {
     return {
       highlightPhrase: null,
-      noHighlightReason: `RAG 状态为错误：${options.error}`,
+      noHighlightReason: `暂时无法获取相关线索：${options.error}`,
     };
   }
   if (hits.length === 0) {
     return {
       highlightPhrase: null,
-      noHighlightReason: '当前没有可展示的 RAG 命中',
+      noHighlightReason: '当前没有找到相关线索',
     };
   }
 

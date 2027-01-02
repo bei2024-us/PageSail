@@ -78,7 +78,7 @@ const formatEmbeddingModelStatus = (status: LocalEmbeddingModelStatus): string =
 };
 
 const formatEmbeddingRuntimeMode = (mode: LocalEmbeddingRuntimeMode): string =>
-  mode === 'hybrid_available' ? 'hybrid 可用' : 'BM25-only';
+  mode === 'hybrid_available' ? '语义与关键词可用' : '仅关键词搜索';
 
 const formatDownloadProgress = (progress: LocalEmbeddingLoadProgress): string => {
   const rawFile = progress.file || progress.name || '';
@@ -91,25 +91,25 @@ const formatDownloadProgress = (progress: LocalEmbeddingLoadProgress): string =>
         : null;
   const target = fileName ? `：${fileName}` : '';
   return percent === null
-    ? `阶段 1/1：正在获取模型文件${target}…`
-    : `阶段 1/1：正在获取模型文件${target}（${percent}%）…`;
+    ? `正在下载离线搜索包${target}…`
+    : `正在下载离线搜索包${target}（${percent}%）…`;
 };
 
 const formatBackfillProgressSummary = (task: LocalEmbeddingTaskSnapshot['backfill']): string =>
-  `已就绪 ${task.readyChunks}/${task.totalChunks}，待回填 ${task.rebuildChunks}`;
+  `已就绪 ${task.readyChunks}/${task.totalChunks} 段，待补充 ${task.rebuildChunks} 段`;
 
 const formatEmbeddingTaskMessage = (snapshot: LocalEmbeddingTaskSnapshot): string | null => {
   const { download, backfill } = snapshot;
   if (download.status === 'running') {
     return download.progress
       ? formatDownloadProgress(download.progress)
-      : '阶段 1/1：正在下载端侧语义模型（首次约数百 MB，请保持联网与电量）…';
+      : '正在下载离线语义搜索包（首次体积较大，建议在 Wi-Fi 下进行）…';
   }
   if (backfill.status === 'running') {
-    return `后台回填本地语义向量中：${formatBackfillProgressSummary(backfill)}，本轮已回填 ${backfill.rebuiltThisRun} 个。`;
+    return `正在后台补充离线索引：${formatBackfillProgressSummary(backfill)}，本次已更新 ${backfill.rebuiltThisRun} 段。`;
   }
   if (backfill.status === 'interrupted') {
-    return `上次回填被进程中断：${formatBackfillProgressSummary(backfill)}；再次点击“回填向量”会从剩余块继续。`;
+    return `上次索引更新中断：${formatBackfillProgressSummary(backfill)}；点击「补充索引」会从剩余部分继续。`;
   }
   if (backfill.status === 'error' && backfill.errorMessage) {
     return backfill.errorMessage;
@@ -119,16 +119,16 @@ const formatEmbeddingTaskMessage = (snapshot: LocalEmbeddingTaskSnapshot): strin
   }
   if (backfill.status === 'completed' && backfill.totalChunks > 0) {
     return backfill.rebuildChunks === 0
-      ? `本地语义向量全部就绪：${backfill.readyChunks}/${backfill.totalChunks}${
-          backfill.rebuiltThisRun > 0 ? `，本轮回填 ${backfill.rebuiltThisRun} 个` : '，无需新增回填'
+      ? `离线索引已全部就绪：${backfill.readyChunks}/${backfill.totalChunks} 段${
+          backfill.rebuiltThisRun > 0 ? `，本次更新 ${backfill.rebuiltThisRun} 段` : ''
         }。`
-      : `本地语义向量部分就绪：${formatBackfillProgressSummary(backfill)}；可继续回填剩余块。`;
+      : `离线索引部分就绪：${formatBackfillProgressSummary(backfill)}；可继续补充剩余部分。`;
   }
   if (backfill.status === 'idle' && backfill.totalChunks > 0 && backfill.rebuildChunks > 0) {
-    return `本地语义向量待回填：${formatBackfillProgressSummary(backfill)}；点击“回填向量”会只处理待回填块。`;
+    return `尚有未建立的离线索引：${formatBackfillProgressSummary(backfill)}；点击「补充索引」仅处理新增部分。`;
   }
   if (download.status === 'completed' && download.cacheBytes > 0) {
-    return `端侧语义模型已就绪，真实占用 ${formatBytes(download.cacheBytes)}；可按需回填本地向量。`;
+    return `离线语义搜索包已就绪，占用 ${formatBytes(download.cacheBytes)}；可按需补充离线索引。`;
   }
   return null;
 };
@@ -203,7 +203,7 @@ export default function ResourceManagement({
 
   const handleRestoreHiddenDocument = async (record: HiddenDocumentRecord) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setHiddenActionMessage('当前离线，恢复到本机需要联网同步该文章向量。');
+      setHiddenActionMessage('当前离线，恢复文章需要联网同步本机内容。');
       return;
     }
 
@@ -219,11 +219,11 @@ export default function ResourceManagement({
       await refreshOverview();
       setHiddenActionMessage(
         upsertedCount > 0
-          ? `已恢复《${title}》到本机列表，并同步 ${upsertedCount} 个本地向量块。音频将在联网播放时按需重新下载。`
-          : `已恢复《${title}》到本机列表；服务端暂未返回该文章向量，后续重新向量化后可再同步。`,
+          ? `已恢复《${title}》，并同步 ${upsertedCount} 段离线索引。音频将在联网播放时按需下载。`
+          : `已恢复《${title}》到书架；离线索引暂未生成，稍后可再次同步。`,
       );
     } catch {
-      setHiddenActionMessage(`《${title}》恢复失败，请检查网络或服务端向量状态后重试。`);
+      setHiddenActionMessage(`《${title}》暂时未能恢复，请检查网络后重试。`);
     } finally {
       setRestoringHiddenDocId(null);
     }
@@ -234,7 +234,7 @@ export default function ResourceManagement({
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setEmbeddingModelActionMessage('当前离线，下载端侧语义模型需要联网。');
+      setEmbeddingModelActionMessage('当前离线，下载离线搜索包需要联网。');
       return;
     }
     setEmbeddingModelActionMessage(null);
@@ -246,16 +246,16 @@ export default function ResourceManagement({
       return;
     }
     if (embeddingModelState.runtimeMode !== 'hybrid_available') {
-      setEmbeddingModelActionMessage('端侧语义模型尚未就绪，请先下载模型。');
+      setEmbeddingModelActionMessage('请先下载离线语义搜索包。');
       return;
     }
     if (vectorChunkCount === 0) {
-      setEmbeddingModelActionMessage('当前没有可回填的本地向量块。');
+      setEmbeddingModelActionMessage('当前没有需要更新的离线索引。');
       return;
     }
     if (embeddingBackfillPendingCount === 0) {
       setEmbeddingTaskSnapshot(refreshLocalEmbeddingBackfillTaskStatus());
-      setEmbeddingModelActionMessage('本地语义向量已全部就绪，无需新增回填。');
+      setEmbeddingModelActionMessage('离线索引已全部就绪，无需更新。');
       return;
     }
     setEmbeddingModelActionMessage(null);
@@ -263,7 +263,7 @@ export default function ResourceManagement({
   };
 
   const handleClearEmbeddingModelCache = async () => {
-    setEmbeddingModelActionMessage('正在删除端侧语义模型缓存…');
+    setEmbeddingModelActionMessage('正在删除离线语义搜索包…');
     const deleted = await deleteLocalEmbeddingRuntimeCache().catch(() => false);
     const nextState = clearLocalEmbeddingModelCache();
     setEmbeddingModelState(nextState);
@@ -275,8 +275,8 @@ export default function ResourceManagement({
     }
     setEmbeddingModelActionMessage(
       deleted
-        ? '已删除端侧语义模型与 WASM 缓存，当前回退到 BM25-only；重启 App 可立即释放当前进程内存。'
-        : '已清理端侧语义模型状态并回退到 BM25-only；如缓存仍占用空间，请重启 App 后再试。',
+        ? '已删除离线语义搜索包，当前仅使用关键词搜索；重启应用可立即释放内存。'
+        : '已清理离线搜索包状态，当前仅使用关键词搜索；若空间未释放，请重启应用后再试。',
     );
   };
 
@@ -289,8 +289,8 @@ export default function ResourceManagement({
     >
       <SectionSubNav
         eyebrow="Resources"
-        title="资源与模型"
-        description="管理本机缓存、MiniLM 端侧语义模型与已移除文档。"
+        title="本机与存储"
+        description="管理本机离线缓存、离线搜索能力与已移除的文章。"
         tabs={RESOURCE_TABS}
         activeView="resources"
         onNavigate={onNavigate}
@@ -318,13 +318,13 @@ export default function ResourceManagement({
           <div className="ps-card p-5 space-y-2">
             <div className="flex items-center gap-2 text-[13px] text-[color:var(--ps-ink-muted)]">
               <Cpu className="w-4 h-4 text-[color:var(--ps-success)]" />
-              MiniLM 本地向量
+              离线搜索索引
             </div>
             <p className="text-[28px] font-semibold tabular-nums text-[color:var(--ps-ink)]">
-              {vectorChunkCount} 块
+              {vectorChunkCount} 段
             </p>
             <p className="text-[12.5px] text-[color:var(--ps-ink-muted)] tabular-nums">
-              {formatBytes(embeddingModelState.cacheBytes)} 模型缓存
+              {formatBytes(embeddingModelState.cacheBytes)} 离线包占用
             </p>
           </div>
           <div className="ps-card p-5 space-y-2">
@@ -349,13 +349,13 @@ export default function ResourceManagement({
               </div>
               <div>
                 <div className="ps-tag bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
-                  MiniLM
+                  离线搜索
                 </div>
                 <h2 className="mt-1 font-display text-lg font-semibold">
-                  端侧语义模型
+                  离线语义搜索包
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
-                  下载 MiniLM 并回填语义向量，供本机离线检索使用。
+                  下载并补充索引后，断网也能找到意思相近的段落。
                 </p>
               </div>
             </div>
@@ -371,7 +371,7 @@ export default function ResourceManagement({
                   ? '下载中…'
                   : embeddingModelState.status === 'ready'
                     ? '重新下载'
-                    : '下载模型'}
+                    : '下载离线包'}
               </button>
               <button
                 type="button"
@@ -381,9 +381,9 @@ export default function ResourceManagement({
               >
                 <RefreshCw className={cn('h-4 w-4', isEmbeddingBackfillLoading && 'animate-spin')} />
                 {isEmbeddingBackfillLoading
-                  ? '回填中…'
+                  ? '更新中…'
                   : embeddingBackfillPendingCount > 0
-                    ? '继续回填'
+                    ? '补充索引'
                     : '已全部就绪'}
               </button>
               <button
@@ -393,21 +393,21 @@ export default function ResourceManagement({
                 className="ps-btn-ghost shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Trash2 className="text-[color:var(--ps-danger)] h-4 w-4" />
-                删除模型
+                删除离线包
               </button>
             </div>
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              ['模型状态', formatEmbeddingModelStatus(embeddingModelState.status)],
-              ['运行模式', formatEmbeddingRuntimeMode(embeddingModelState.runtimeMode)],
-              ['缓存占用', `${formatBytes(embeddingModelState.cacheBytes)} / ${formatBytes(embeddingModelState.cacheLimitBytes)}`],
+              ['状态', formatEmbeddingModelStatus(embeddingModelState.status)],
+              ['搜索模式', formatEmbeddingRuntimeMode(embeddingModelState.runtimeMode)],
+              ['空间占用', `${formatBytes(embeddingModelState.cacheBytes)} / ${formatBytes(embeddingModelState.cacheLimitBytes)}`],
               [
-                '语义向量',
+                '索引进度',
                 embeddingTaskSnapshot.backfill.totalChunks > 0
-                  ? `${embeddingTaskSnapshot.backfill.readyChunks}/${embeddingTaskSnapshot.backfill.totalChunks} 已就绪`
-                  : `${vectorChunkCount} 个本地块`,
+                  ? `${embeddingTaskSnapshot.backfill.readyChunks}/${embeddingTaskSnapshot.backfill.totalChunks} 段已就绪`
+                  : `${vectorChunkCount} 段`,
               ],
             ].map(([label, value]) => (
               <div
@@ -425,7 +425,7 @@ export default function ResourceManagement({
           </div>
 
           <div className="mt-4 ps-card-subtle px-4 py-3 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
-            模型版本 {embeddingModelState.profile.embeddingVersion} · 待回填 {embeddingBackfillPendingCount} 个
+            版本 {embeddingModelState.profile.embeddingVersion} · 待补充 {embeddingBackfillPendingCount} 段
             {embeddingModelState.errorMessage ? (
               <p className="mt-2 break-words text-[color:var(--ps-danger)]">
                 {embeddingModelState.errorMessage}
@@ -469,13 +469,13 @@ export default function ResourceManagement({
             <div className="flex items-start justify-between gap-4">
               <div>
                 <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--ps-ink-muted)]">
-                  Vector Control
+                  Offline Index
                 </div>
                 <h2 className="mt-1 font-display text-lg font-semibold">
-                  向量缓存治理
+                  离线索引管理
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
-                  进入独立页面，处理向量同步、清理、恢复与细粒度治理。
+                  同步、清理或恢复文章的本机离线搜索索引。
                 </p>
               </div>
               <ChevronRight className="mt-1 h-5 w-5 flex-shrink-0 text-[color:var(--ps-ink-muted)]" />
@@ -493,7 +493,7 @@ export default function ResourceManagement({
                 本机已移除文章
               </h2>
               <p className="mt-1 text-sm leading-6 text-[color:var(--ps-ink-secondary)] [overflow-wrap:anywhere]">
-                这些文章只在当前设备隐藏，云端原文与云端播客仍保留。恢复需要联网同步该文章向量；音频不会自动恢复，播放时按需重新下载。
+                这些文章只在当前设备隐藏，云端原文与播客仍会保留。恢复需要联网同步本机内容；音频在播放时按需重新下载。
               </p>
             </div>
             <div className="grid size-10 shrink-0 place-items-center rounded-[var(--ps-radius-control)] bg-[var(--ps-accent-soft)] text-[color:var(--ps-accent)]">
@@ -535,7 +535,7 @@ export default function ResourceManagement({
                       className="ps-btn-secondary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <ArchiveRestore className="h-4 w-4" />
-                      {isRestoring ? '同步中...' : '恢复并同步向量'}
+                      {isRestoring ? '恢复中…' : '恢复到本机'}
                     </button>
                   </div>
                 );

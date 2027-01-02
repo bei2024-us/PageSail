@@ -40,7 +40,7 @@ export function HomeHeroCard({
               留下想再读的内容
             </h2>
             <p className="max-w-[46ch] text-[14px] text-[var(--ps-ink-secondary)] leading-[1.55]">
-              导入 PDF、网页链接、文字笔记或语音速记。所有内容支持离线缓存、原文定位与端侧 MiniLM 混合检索。
+              把想读的文章、论文或随手记收进书架，离线可看，随时翻回原处。
             </p>
             <div className="pt-2 flex flex-wrap items-center gap-2.5">
               <button

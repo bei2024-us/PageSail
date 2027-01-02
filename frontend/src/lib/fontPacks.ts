@@ -439,7 +439,7 @@ export async function importLocalFontFile(file: File): Promise<FontPackStatus> {
     englishName: `Local · .${ext.toUpperCase()}`,
     familyName: `PageSail Local ${id}`,
     fallbackStack: DEFAULT_SERIF_FALLBACK,
-    description: '用户从本机导入，仅存储在当前设备浏览器/WebView 缓存中，零外发。',
+    description: '由你从本机导入，仅保存在当前设备，不会上传。',
     license: '本机导入',
     source: 'local',
     approxBytes: buffer.byteLength,

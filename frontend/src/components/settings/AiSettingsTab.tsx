@@ -39,7 +39,7 @@ export function AiSettingsTab({
     <div className="space-y-6">
       <SettingsSectionCard
         eyebrow="Reader QA"
-        title="AI 回答偏好"
+        title="回答偏好"
         description="控制阅读页问答的回答长度和证据展开程度，来源行始终保留。"
         saveMode="instant"
         icon={<SlidersHorizontal className="h-5 w-5" />}

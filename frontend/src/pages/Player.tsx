@@ -454,7 +454,7 @@ export default function Player({
 
     if (!targetDocument) {
       console.warn('[Wormhole] Target document not found in store', targetDocId);
-      showJumpNotice('该来源文档已删除或不在本机，无法回跳');
+      showJumpNotice('原文已删除或尚未同步到本机');
       return;
     }
 
@@ -676,7 +676,7 @@ export default function Player({
           </div>
           <div className="flex items-center gap-3">
             <span className="ps-tag bg-[var(--ps-warm-soft)] text-[color:var(--ps-warm-ink)]">
-              {currentAudioKind === 'mind_sync' ? '思想织锦双人回顾' : '单篇 AI 伴读'}
+              {currentAudioKind === 'mind_sync' ? '思想织锦双人回顾' : '单篇伴读'}
             </span>
             <div className="relative flex items-center" ref={menuContainerRef}>
               <button
@@ -827,7 +827,7 @@ export default function Player({
             <h2 className="font-display font-semibold">同步文稿</h2>
             {transcript.some((item) => Boolean(resolveTranscriptJumpTarget(item))) && (
               <span className="text-[11.5px] text-[color:var(--ps-ink-muted)]">
-                单击定位 · 双击或点右侧回跳原文
+                单击跳到此处 · 双击或点右侧回到原文
               </span>
             )}
           </div>
@@ -866,7 +866,7 @@ export default function Player({
                       {jumpTarget && (
                         <button
                           type="button"
-                          aria-label="回跳原文段落"
+                          aria-label="回到原文段落"
                           onClick={(e) => {
                             e.stopPropagation();
                             void jumpToTranscriptSource(item);
@@ -878,7 +878,7 @@ export default function Player({
                               : "border-[var(--ps-border)] text-[color:var(--ps-ink-muted)] hover:border-[var(--ps-accent)]/40 hover:text-[color:var(--ps-accent)]",
                           )}
                         >
-                          <span>回跳原文</span>
+                          <span>回到原文</span>
                           <ArrowUpRight className="size-3" />
                         </button>
                       )}

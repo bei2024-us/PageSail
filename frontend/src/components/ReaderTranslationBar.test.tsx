@@ -52,7 +52,7 @@ test('translation errors reveal the language and recovery controls in an anchore
   assert.match(panel, /role="alert"[^>]*>翻译失败/);
   assert.match(panel, /重试/);
   assert.match(panel, /aria-label="清除当前语言译文"/);
-  assert.match(panel, /单份权威原文/);
+  assert.match(panel, /原文会完整保留/);
   assert.doesNotMatch(render('original', 'error'), /<select|role="alert"/);
 });
 
@@ -82,5 +82,5 @@ test('same-language confirmation auto-opens details with switch and force action
   assert.match(html, /检测到本文主体已是简体中文/);
   assert.match(html, /改译为 English/);
   assert.match(html, /仍要翻译（仅译其他语种段落）/);
-  assert.match(html, /单份权威原文/);
+  assert.match(html, /原文会完整保留/);
 });

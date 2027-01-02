@@ -41,7 +41,7 @@ export type ReaderRagVisibilityStatus = {
 };
 
 const sourceTitle = (source: ReaderRagHitSource): string => {
-  return normalizeRagHitSource(source) ? formatRagHitSourceLabel(source) : 'RAG 联想';
+  return normalizeRagHitSource(source) ? formatRagHitSourceLabel(source) : '相关线索';
 };
 
 const sourceBadge = (source: ReaderRagHitSource): string => {
@@ -59,9 +59,8 @@ export const buildReaderRagVisibilityStatus = (
   const badge = sourceBadge(input.hitSource);
 
   if (input.preserveReason) {
-    const normalizedSource = normalizeRagHitSource(input.hitSource);
     return {
-      title: normalizedSource === 'on_device_vector' ? '保留端侧语义联想' : '保留本地联想',
+      title: '保留本机线索',
       detail: input.preserveReason,
       badge,
       tone: 'warning',
@@ -70,7 +69,7 @@ export const buildReaderRagVisibilityStatus = (
 
   if (input.error && input.displayedHits === 0) {
     return {
-      title: 'RAG 暂不可用',
+      title: '暂时无法获取线索',
       detail: input.error,
       badge: 'error',
       tone: 'error',
@@ -80,10 +79,10 @@ export const buildReaderRagVisibilityStatus = (
   if (input.displayedHits > 0 && input.highlightPhrase) {
     const cloudDetail =
       input.cloudStatus === 'pending'
-        ? '云端仍在增强中，当前先展示可见命中。'
+        ? '正在补充更多相关线索，先为你展示已有结果。'
         : input.cloudStatus === 'hard-timeout'
-          ? '云端仍较慢，当前先展示可见命中。'
-          : '已在当前段落标出关联短语。';
+          ? '联网响应较慢，先为你展示已有结果。'
+          : '已在当前段落标出关联词句。';
     return {
       title,
       detail: cloudDetail,
@@ -95,12 +94,12 @@ export const buildReaderRagVisibilityStatus = (
   if (input.displayedHits > 0) {
     const detail =
       input.cloudStatus === 'hard-timeout'
-        ? '云端仍较慢；已有命中暂时无法匹配出可画线短语。'
+        ? '联网响应较慢；已有线索暂时无法定位到高亮词句。'
         : input.cloudStatus === 'error'
-          ? '云端异常；已有命中暂时无法匹配出可画线短语。'
-          : input.noHighlightReason || 'RAG 已命中，但当前段落没有可画线短语。';
+          ? '联网查找暂不可用；已有线索暂时无法定位到高亮词句。'
+          : input.noHighlightReason || '已找到相关线索，但当前段落没有可直接标出的词句。';
     return {
-      title: `${title}已命中`,
+      title: `${title}已找到`,
       detail,
       badge,
       tone: 'muted',
@@ -109,11 +108,11 @@ export const buildReaderRagVisibilityStatus = (
 
   if (input.loading) {
     return {
-      title: '正在检索 RAG 联想',
+      title: '正在寻找相关线索',
       detail:
         input.localVectorChunks === 0
-          ? '本机暂无本地向量，正在等待云端结果。'
-          : '本地未命中，正在等待云端增强。',
+          ? '本机尚未建立索引，正在联网查找。'
+          : '本机暂无命中，正在联网补充线索。',
       badge: input.cloudStatus === 'pending' ? 'cloud' : 'rag',
       tone: 'loading',
     };
@@ -121,8 +120,8 @@ export const buildReaderRagVisibilityStatus = (
 
   if (input.localVectorChunks === 0) {
     return {
-      title: '暂无本地向量',
-      detail: '同步本地向量后，可获得离线联想和更快的本地优先命中。',
+      title: '尚未建立离线索引',
+      detail: '同步离线索引后，断网也能快速翻出相关旧笔记。',
       badge: 'local',
       tone: 'warning',
     };
@@ -130,8 +129,8 @@ export const buildReaderRagVisibilityStatus = (
 
   if (input.cloudStatus === 'skipped') {
     return {
-      title: '暂无本地联想',
-      detail: '当前离线或未请求云端，本地向量没有命中这个段落。',
+      title: '暂无本机线索',
+      detail: '当前处于离线状态或未联网，本机索引没有找到与这一段相关的内容。',
       badge: 'local',
       tone: 'muted',
     };
@@ -139,8 +138,8 @@ export const buildReaderRagVisibilityStatus = (
 
   if (input.cloudStatus === 'responded' && input.cloudHits === 0 && input.localHits === 0) {
     return {
-      title: '暂无 RAG 命中',
-      detail: '本地和云端都没有返回适合当前段落的联想片段。',
+      title: '当前段落暂无相关线索',
+      detail: '暂时没有找到与这一段相近的旧笔记或文章。',
       badge: 'rag',
       tone: 'muted',
     };

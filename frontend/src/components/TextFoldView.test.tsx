@@ -37,10 +37,8 @@ test('TextFoldToggle and ReaderStructureRail render all 4 semantic zoom levels',
       onChange: () => {},
     }),
   );
-  assert.match(toggleHtml, /L1 地图/);
-  assert.match(toggleHtml, /L2 主线/);
-  assert.match(toggleHtml, /L3 承重句/);
-  assert.match(toggleHtml, /L4 原文/);
+  const toggleLabels = [...toggleHtml.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+  assert.deepEqual(toggleLabels, ['导览', '要点', '关键句', '原文']);
 
   const railHtml = renderToStaticMarkup(
     React.createElement(ReaderStructureRail, {
@@ -54,11 +52,11 @@ test('TextFoldToggle and ReaderStructureRail render all 4 semantic zoom levels',
       estMinutes: 4,
     }),
   );
-  assert.match(railHtml, /语义缩放层级/);
-  assert.match(railHtml, /L1 地图/);
-  assert.match(railHtml, /L2 主线/);
-  assert.match(railHtml, /L3 承重句/);
-  assert.match(railHtml, /L4 原文/);
+  assert.match(railHtml, /阅读层次/);
+  const railButtons = [...railHtml.matchAll(/<button[^>]*>([^<]+)<\/button>/g)]
+    .map((m) => m[1])
+    .filter((label) => ['导览', '要点', '关键句', '原文'].includes(label));
+  assert.deepEqual(railButtons, ['导览', '要点', '关键句', '原文']);
   assert.match(railHtml, /键 1–4/);
 });
 
@@ -69,7 +67,6 @@ test('TextFoldStreamBanner renders rule preview, AI cache, stale, override, and 
       aiCount: 0,
       foldableCount: 12,
       isStale: false,
-      modelName: null,
       allowRemoteFetch: true,
       generatingFolds: false,
       overrideCount: 0,
@@ -78,8 +75,9 @@ test('TextFoldStreamBanner renders rule preview, AI cache, stale, override, and 
       onResetOverrides: () => {},
     }),
   );
-  assert.match(ruleHtml, /规则预览（未调用 AI）/);
-  assert.match(ruleHtml, /AI 语义分析/);
+  assert.match(ruleHtml, /快速预览/);
+  assert.match(ruleHtml, /联网梳理要点/);
+  assert.doesNotMatch(ruleHtml, /rule-v1/);
 
   const cachedHtml = renderToStaticMarkup(
     React.createElement(TextFoldStreamBanner, {
@@ -87,7 +85,6 @@ test('TextFoldStreamBanner renders rule preview, AI cache, stale, override, and 
       aiCount: 12,
       foldableCount: 12,
       isStale: false,
-      modelName: 'qwen-flash',
       allowRemoteFetch: true,
       generatingFolds: false,
       overrideCount: 2,
@@ -96,9 +93,10 @@ test('TextFoldStreamBanner renders rule preview, AI cache, stale, override, and 
       onResetOverrides: () => {},
     }),
   );
-  assert.match(cachedHtml, /AI 已缓存 · qwen-flash · 12\/12 段/);
+  assert.match(cachedHtml, /已梳理 12\/12 段/);
+  assert.doesNotMatch(cachedHtml, /qwen-flash|rule-v1/);
   assert.match(cachedHtml, /恢复统一 \(2\)/);
-  assert.match(cachedHtml, /重新分析/);
+  assert.match(cachedHtml, /重新梳理/);
 
   const offlineHtml = renderToStaticMarkup(
     React.createElement(TextFoldStreamBanner, {
@@ -106,7 +104,6 @@ test('TextFoldStreamBanner renders rule preview, AI cache, stale, override, and 
       aiCount: 0,
       foldableCount: 5,
       isStale: false,
-      modelName: null,
       allowRemoteFetch: false,
       generatingFolds: false,
       overrideCount: 0,
@@ -115,8 +112,8 @@ test('TextFoldStreamBanner renders rule preview, AI cache, stale, override, and 
       onResetOverrides: () => {},
     }),
   );
-  assert.match(offlineHtml, /离线本地规则/);
-  assert.doesNotMatch(offlineHtml, /AI 语义分析/);
+  assert.match(offlineHtml, /离线预览/);
+  assert.doesNotMatch(offlineHtml, /联网梳理要点/);
 });
 
 test('ReaderBlockView renders L2 takeaway, L3 verbatim brief, and L4 translated in-place expansion', () => {
@@ -147,7 +144,8 @@ test('ReaderBlockView renders L2 takeaway, L3 verbatim brief, and L4 translated 
   );
   assert.match(l2Html, /data-testid="reader-fold-takeaway"/);
   assert.match(l2Html, /本段阐述核心观点及其实验意义。/);
-  assert.match(l2Html, /承重句/);
+  assert.match(l2Html, /关键句/);
+  assert.doesNotMatch(l2Html, /AI 挑句|规则摘句|rule-v1/);
 
   const l3Html = renderToStaticMarkup(
     React.createElement(ReaderBlockView, {
@@ -159,6 +157,7 @@ test('ReaderBlockView renders L2 takeaway, L3 verbatim brief, and L4 translated 
   assert.match(l3Html, /data-testid="reader-fold-brief"/);
   assert.match(l3Html, /Core claim sentence two\./);
   assert.match(l3Html, /展开原文（共 3 句）/);
+  assert.doesNotMatch(l3Html, /AI 挑句|规则摘句|rule-v1/);
 
   const l4ExpandedHtml = renderToStaticMarkup(
     React.createElement(ReaderBlockView, {
@@ -173,7 +172,7 @@ test('ReaderBlockView renders L2 takeaway, L3 verbatim brief, and L4 translated 
   assert.match(l4ExpandedHtml, /Background sentence one/);
   assert.match(l4ExpandedHtml, /这是译文内容。/);
   assert.match(l4ExpandedHtml, /已就地展开原文/);
-  assert.match(l4ExpandedHtml, /收为承重句/);
+  assert.match(l4ExpandedHtml, /收为关键句/);
 });
 
 test('TextFoldView renders L1 map with bridge to semantic zoom L2/L3', () => {
@@ -196,9 +195,9 @@ test('TextFoldView renders L1 map with bridge to semantic zoom L2/L3', () => {
       onSwitchLevel: () => {},
     }),
   );
-  assert.match(html, /L1 骨架与难点地图/);
-  assert.match(html, /进入 L2 主线/);
-  assert.match(html, /进入 L3 承重句/);
+  assert.match(html, /全文导览/);
+  assert.match(html, /查看要点/);
+  assert.match(html, /查看关键句/);
 });
 
 test('ReaderBlockView blocks remote images inside AI-generated takeaway', () => {

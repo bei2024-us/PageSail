@@ -64,7 +64,7 @@ export function RecallPicker({ documents, docId, text, onSave, onQuestion, onIde
         onSave={(idea,intent) => onIdea(intent, idea)} />
       <div className="mt-2 max-h-[32vh] overflow-y-auto overscroll-contain space-y-1">
         {question !== searched ? <p style={{ color: 'var(--ps-ink-muted)' }}>点击查找以更新结果</p> : hits.length === 0 ?
-          <p style={{ color: 'var(--ps-ink-muted)' }}>没有匹配的原句。试试其他关键词，或先打开相关资料缓存正文。</p> :
+          <p style={{ color: 'var(--ps-ink-muted)' }}>没有找到相近的原句。试试别的词，或先打开相关文章缓存正文。</p> :
           hits.map((hit, i) => (
             <button
               key={i}

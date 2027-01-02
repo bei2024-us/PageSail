@@ -65,8 +65,8 @@ export function DuplicateDocumentDialog({
 
         <p className="text-xs leading-5" style={{ color: 'var(--ps-ink-secondary)' }}>
           {hasExact
-            ? '书架中已存在 SHA-256 内容完全一致的文件。您可以直接继续阅读已有资料，避免重复导入。'
-            : '书架中存在同名文件，但内容指纹不同（可能是修订版）。系统不会静默覆盖原有资料或批注。'}
+            ? '书架里已经有内容完全相同的文件了。你可以直接继续阅读，不必重复导入。'
+            : '书架里有同名文件，但内容有所不同（可能是新版本）。为保护已有批注，不会自动覆盖原文件。'}
         </p>
 
         <div className="max-h-44 space-y-2 overflow-y-auto">

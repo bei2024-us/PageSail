@@ -531,7 +531,7 @@ export default function Home({
         try {
           await enqueuePendingFileUpload(file, importPurpose);
           refreshPendingUploadCount();
-          setQueueNoticeMessage('当前离线，文件已加入待同步队列。');
+          setQueueNoticeMessage('当前离线，文件已先暂存到本机，联网后自动上传。');
           setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'queued', errorMessage: null });
         } catch (queueError) {
           setSelectedFile({ file, name: file.name, sizeLabel: formatFileSize(file.size), status: 'failed', errorMessage: queueError instanceof Error ? queueError.message : '本机保存失败，请重新选择文件' });
@@ -573,7 +573,7 @@ export default function Home({
   const handleSaveText = async () => {
     const normalized = textDraft.trim();
     if (!normalized) {
-      setTextErrorMessage('请先输入内容，再保存到大脑。');
+      setTextErrorMessage('请先写点什么，再收进书架。');
       return;
     }
     setIsSavingText(true);
@@ -595,7 +595,7 @@ export default function Home({
         try {
           await enqueuePendingTextDraft({ documentPurpose: importPurpose, title: deriveTextDocumentTitle(normalized), raw_content: normalized });
           refreshPendingUploadCount();
-          setQueueNoticeMessage('当前离线，文本速记已加入待同步队列。');
+          setQueueNoticeMessage('当前离线，文字记录已先暂存到本机，联网后自动同步。');
           setFabPanel(null);
           setTextDraft('');
         } catch (queueError) {
@@ -644,7 +644,7 @@ export default function Home({
         try {
           await enqueuePendingLinkImport({ documentPurpose: importPurpose, url: normalized });
           refreshPendingUploadCount();
-          setQueueNoticeMessage('当前离线，网页导入已加入待同步队列。');
+          setQueueNoticeMessage('当前离线，网页链接已先暂存到本机，联网后自动抓取。');
           setFabPanel(null);
           setLinkUrl('');
         } catch (queueError) {
@@ -748,7 +748,7 @@ export default function Home({
           onChange={(e) => setAutoExplore(e.target.checked)}
           className="accent-[var(--ps-accent)]"
         />
-        保存后让 AI 提供探索方向（摘录发至云端）
+        保存后提供延伸阅读建议（摘录将发送至云端）
       </label>
     </div>
   );
@@ -855,7 +855,7 @@ export default function Home({
               isDarkMode={isDarkMode}
               tone="danger"
               icon={<RotateCcw className="w-4 h-4" />}
-              title="最近一次离线队列回放"
+              title="离线内容同步结果"
               description={formatReplaySummaryDescription(latestReplaySummary)}
               details={formatReplaySummaryDetails(latestReplaySummary)}
               actionLabel="收起"
@@ -871,7 +871,7 @@ export default function Home({
               isDarkMode={isDarkMode}
               tone="accent"
               icon={<RotateCcw className="w-4 h-4" />}
-              title="离线任务已入队"
+              title="已暂存到本机"
               description={queueNoticeMessage}
               actionLabel="我知道了"
               onAction={() => setQueueNoticeMessage(null)}
@@ -886,8 +886,8 @@ export default function Home({
               title={docActions.localRemoveNotice.remoteDeleted ? '文章已删除' : '已从本机移除'}
               description={
                 docActions.localRemoveNotice.remoteDeleted
-                  ? `《${docActions.localRemoveNotice.title}》已从云端删除，并清理云端向量、单篇播客记录、云端音频和本机缓存。`
-                  : `《${docActions.localRemoveNotice.title}》已从当前设备隐藏，并清理本机正文、向量、问答历史和音频缓存；云端原文与云端播客仍保留，也可稍后在「资源管理 → 本机已移除文章」恢复。`
+                  ? `《${docActions.localRemoveNotice.title}》已永久删除，对应的播客与本机缓存也已一并清理。`
+                  : `《${docActions.localRemoveNotice.title}》已从本机移除，并清理本机正文、索引、问答记录和音频缓存；云端原文与播客仍会保留，需要时可在「管理 → 本机存储」恢复。`
               }
               actionLabel={docActions.localRemoveNotice.remoteDeleted ? '我知道了' : '撤销'}
               onAction={() => {
@@ -905,8 +905,8 @@ export default function Home({
               isDarkMode={isDarkMode}
               tone="accent"
               icon={<Layers className="w-4 h-4" />}
-              title={`待同步队列：${pendingUploadCount} 条`}
-              description="你在离线状态下提交的文本、链接或文件会先暂存本地，恢复网络后自动回放并继续跟踪解析结果。"
+              title={`待上传：${pendingUploadCount} 项`}
+              description="离线时提交的内容会先留在本机，恢复网络后自动为你上传整理。"
             />
           )}
 
@@ -915,9 +915,9 @@ export default function Home({
               isDarkMode={isDarkMode}
               tone="accent"
               icon={<HardDrive className="w-4 h-4" />}
-              title="当前为离线缓存"
-              description="网络不可用，正在展示本地已同步文档。恢复网络后可点击重新拉取。"
-              actionLabel="重新拉取"
+              title="当前处于离线状态"
+              description="暂时连不上网络，先为你展示本机已缓存的文章。恢复网络后再刷新即可。"
+              actionLabel="刷新"
               onAction={() => void handleRefreshAndReplay()}
             />
           )}
@@ -927,9 +927,9 @@ export default function Home({
               isDarkMode={isDarkMode}
               tone="danger"
               icon={<AlertCircle className="w-4 h-4" />}
-              title="文档拉取失败"
+              title="暂时无法更新书架"
               description={explainDocumentsError(documentsError)}
-              actionLabel="重新拉取文档"
+              actionLabel="重试"
               onAction={() => void handleRefreshAndReplay()}
             />
           )}

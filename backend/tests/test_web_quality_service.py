@@ -58,7 +58,9 @@ Please enable JavaScript to continue. Checking your browser before accessing the
             quality=quality,
         )
 
-        self.assertIn("网页导入已降级保存", markdown)
+        self.assertIn("未能抓取完整网页正文，仅保留了抓取记录。", markdown)
+        self.assertIn("- 原因：", markdown)
+        self.assertIn("- 原因码：not_found", markdown)
         self.assertIn("not_found", markdown)
         self.assertIn("https://example.com/missing", markdown)
 

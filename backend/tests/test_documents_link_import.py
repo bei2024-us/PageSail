@@ -186,7 +186,9 @@ class ImportLinkDocumentApiTest(unittest.TestCase):
         self.assertEqual(payload["rag_error_code"], "quality_degraded_skipped")
         self.assertIsNone(payload["vector_chunk_count"])
         self.assertEqual(fake_client.table_client.last_insert_payload["parse_status"], "degraded")
-        self.assertIn("网页导入已降级保存", fake_client.table_client.last_insert_payload["raw_content"])
+        self.assertIn("未能抓取完整网页正文，仅保留了抓取记录。", fake_client.table_client.last_insert_payload["raw_content"])
+        self.assertIn("- 原因：", fake_client.table_client.last_insert_payload["raw_content"])
+        self.assertIn("- 原因码：login_required", fake_client.table_client.last_insert_payload["raw_content"])
         # WF-Q2: 降级原因/原因码结构化落库，不再只藏在占位正文里。
         self.assertEqual(fake_client.table_client.last_insert_payload["quality_status"], "degraded")
         self.assertEqual(fake_client.table_client.last_insert_payload["quality_reason_code"], "login_required")

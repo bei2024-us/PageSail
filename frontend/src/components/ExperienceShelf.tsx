@@ -68,7 +68,7 @@ export function ExperienceShelf({
           <p className="mt-1 text-xs sm:text-sm" style={{ color: 'var(--ps-ink-secondary)' }}>
             {ready
               ? '从一次价格异常或一道翻译题开始，体验跨文档自动联想。'
-              : '一键添加六篇自编资料。会写入当前云端设备并触发索引。'}
+              : '一键添入六篇示例文章，方便先体验阅读与关联功能。'}
           </p>
         </div>
 

@@ -7,7 +7,6 @@ type TextFoldStreamBannerProps = {
   aiCount: number;
   foldableCount: number;
   isStale: boolean;
-  modelName: string | null;
   allowRemoteFetch: boolean;
   generatingFolds: boolean;
   overrideCount: number;
@@ -21,16 +20,16 @@ const LEVEL_META: Record<
   { label: string; hint: string }
 > = {
   l2_takeaway: {
-    label: 'L2 主线',
-    hint: '点击段落就地展开承重句或原文',
+    label: '要点',
+    hint: '轻点段落可展开关键句或原文',
   },
   l3_brief: {
-    label: 'L3 承重句',
-    hint: '逐字原文摘取，点击展开全文',
+    label: '关键句',
+    hint: '轻点段落可展开完整正文',
   },
   l4_full: {
-    label: 'L4 原文',
-    hint: '已有段落处于单段折叠状态',
+    label: '原文',
+    hint: '部分段落已单独收起',
   },
 };
 
@@ -39,7 +38,6 @@ export const TextFoldStreamBanner: React.FC<TextFoldStreamBannerProps> = ({
   aiCount,
   foldableCount,
   isStale,
-  modelName,
   allowRemoteFetch,
   generatingFolds,
   overrideCount,
@@ -75,28 +73,28 @@ export const TextFoldStreamBanner: React.FC<TextFoldStreamBannerProps> = ({
               className="ps-tag"
               style={{ backgroundColor: 'var(--ps-surface-tint)', color: 'var(--ps-ink-muted)' }}
             >
-              离线本地规则
+              离线预览
             </span>
           ) : isStale ? (
             <span
               className="ps-tag"
               style={{ backgroundColor: 'var(--ps-warn-soft)', color: 'var(--ps-warn)' }}
             >
-              原文已更新，建议重新分析
+              正文已更新，建议重新梳理
             </span>
           ) : hasAiCache ? (
             <span
               className="ps-tag"
               style={{ backgroundColor: 'var(--ps-accent-soft)', color: 'var(--ps-accent)' }}
             >
-              AI 已缓存{modelName ? ` · ${modelName}` : ''} · {aiCount}/{foldableCount} 段
+              已梳理 {aiCount}/{foldableCount} 段
             </span>
           ) : (
             <span
               className="ps-tag"
               style={{ backgroundColor: 'var(--ps-surface-tint)', color: 'var(--ps-ink-muted)' }}
             >
-              规则预览（未调用 AI）
+              快速预览
             </span>
           )}
           <span className="hidden sm:inline text-[11.5px]" style={{ color: 'var(--ps-ink-muted)' }}>
@@ -132,12 +130,12 @@ export const TextFoldStreamBanner: React.FC<TextFoldStreamBannerProps> = ({
                 <Sparkles className="h-3 w-3" />
               )}
               {generatingFolds
-                ? '正在全篇分析…'
+                ? '正在梳理段落…'
                 : isStale || needsPartialOrRefresh
-                  ? '重新分析'
+                  ? '重新梳理'
                   : hasAiCache
-                    ? '重新分析'
-                    : 'AI 语义分析'}
+                    ? '重新梳理'
+                    : '联网梳理要点'}
             </button>
           ) : null}
         </div>

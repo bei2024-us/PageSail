@@ -133,7 +133,7 @@ export default function QuickLookupSheet({
       }
       return `自定义模型（${byokConfig.model} @ ${host}）`;
     }
-    return '平台默认模型（如未配置则需先在设置中填写 BYOK）';
+    return '默认模型（未开启时可在设置中配置自定义模型）';
   }, [byokConfig]);
 
   const folderOptions = useMemo(
@@ -549,7 +549,7 @@ export default function QuickLookupSheet({
               <p className="line-clamp-3 break-words rounded bg-[var(--ps-surface-tint)] px-2 py-1 opacity-85">
                 将仅发送：{query.trim().slice(0, 3000)}
               </p>
-              <p className="opacity-80">译文仅在本次会话内存中展示，不入书架、不写数据库、不建向量索引。</p>
+              <p className="opacity-80">译文仅在本次打开时显示，不存入书架，也不会加入搜索。</p>
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   aria-label="临时翻译目标语言"
@@ -607,7 +607,7 @@ export default function QuickLookupSheet({
               <p className="line-clamp-3 break-words rounded bg-[var(--ps-surface-tint)] px-2 py-1 opacity-85">
                 将仅发送：{query.trim().slice(0, 8000)}
               </p>
-              <p className="opacity-80">仅在内存中提取任务与截止时间提醒，不自动保存、不写库、不建向量索引。</p>
+              <p className="opacity-80">仅在本次会话提取待办与时间提醒，不会自动保存，也不存入书架。</p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
