@@ -114,3 +114,19 @@ test('MathRichText renders real-world arXiv/LaTeXML and MinerU formulas without 
   assert.equal((usdMath.match(/class="katex"/g) || []).length, 1);
   assert.match(usdMath, /USD\$/);
 });
+
+test('MathRichText lifts dark-mode authored colors while preserving light-mode originals', () => {
+  const sample = '$$\\theta_{\\text{new}}={\\color[rgb]{0.25,0.1,1}\\text{GradientDescent.step}}(\\theta) + {\\color[rgb]{0,0,0.5}\\text{TGD}}$$';
+  const lightHtml = renderToStaticMarkup(<MathRichText text={sample} darkMode={false} />);
+  const darkHtml = renderToStaticMarkup(<MathRichText text={sample} darkMode={true} />);
+
+  const lightVisible = lightHtml.replace(/<span class="katex-mathml">[\s\S]*?<\/span>/g, '');
+  const darkVisible = darkHtml.replace(/<span class="katex-mathml">[\s\S]*?<\/span>/g, '');
+
+  assert.match(lightVisible, /#401aff/i);
+  assert.match(lightVisible, /#000080/i);
+  assert.doesNotMatch(darkVisible, /#401aff/i);
+  assert.doesNotMatch(darkVisible, /#000080/i);
+  assert.match(darkHtml, /class="katex"/);
+  assert.doesNotMatch(darkHtml, /katex-error/);
+});

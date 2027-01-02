@@ -298,6 +298,17 @@ def test_study_guide_preserves_long_formula_and_word_boundaries():
     f_item = next(item for item in mixed_items if item["level"] == "formula")
     assert f_item["title"] == "$$\nx=y\n$$"
 
+    # Standalone \[...\] display formula is also classified as formula and preserved by _brief.
+    bracket_formula = "\\[\nE = mc^2\n\\]"
+    malformed_bracket = "\\[Note] Proof. Second. Third."
+    bracket_md = f"# Doc\n\n## Energy\n\n{bracket_formula}\n\n{malformed_bracket}"
+    assert guides._brief(bracket_formula) == bracket_formula
+    assert guides._brief(malformed_bracket) == "\\[Note] Proof. Second."
+    _, bracket_items, _ = guides.build_rule_study_guide("Doc", bracket_md)
+    formula_items_b = [item for item in bracket_items if item["level"] == "formula"]
+    assert len(formula_items_b) == 1
+    assert formula_items_b[0]["title"] == bracket_formula
+
 
 @pytest.mark.parametrize("change", ["gone", "deleting"])
 def test_document_disappears_during_generation(env, monkeypatch, change):

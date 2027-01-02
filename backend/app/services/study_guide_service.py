@@ -107,7 +107,7 @@ def _safe_excerpt(text: str, max_len: int) -> str:
 
 
 def _brief(text: str) -> str:
-    if text.startswith(("$$", "```")):
+    if text.startswith(("$$", "```")) or _extract_first_display_math(text) is not None:
         return text
     count = start = 0
     for match in _SENTENCE_END.finditer(text):
@@ -166,7 +166,8 @@ def build_study_materials(title: str, markdown_text: str, *, structured_blocks_m
                 if not _HEADING.match(following):
                     summary = following
             skeleton.append(dict(heading=heading[2].strip(), summary=_safe_excerpt(summary, 200), **location))
-        if block.startswith("$$"):
+        first_math = _extract_first_display_math(block)
+        if first_math is not None:
             level, reason = "formula", "核对公式中的变量、条件与推导。"
         elif _HARD.search(block):
             level, reason = "hard", "梳理定义、前提和推理步骤。"
@@ -175,7 +176,6 @@ def build_study_materials(title: str, markdown_text: str, *, structured_blocks_m
         else:
             level = None
         if level == "formula":
-            first_math = _extract_first_display_math(block)
             if first_math and len(first_math) <= _MAX_FORMULA_TITLE_LEN:
                 label = first_math
             else:

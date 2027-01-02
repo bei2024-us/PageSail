@@ -61,6 +61,160 @@ const PROSE_CONNECTOR_RE =
   /\s+(?:to|and|or|from|is|are|with|for|the|in|on|at)\b/i;
 const TEXT_COMMAND_NAMES = new Set(['text', 'textrm', 'textbf', 'textit']);
 const COLOR_COMMAND_NAMES = new Set(['color', 'textcolor', 'colorbox']);
+const DARK_FORMULA_SURFACE_RGB: [number, number, number] = [42, 39, 33]; // #2A2721 (worst-case dark formula card)
+const DARK_MIN_CONTRAST = 4.5;
+const DARK_TARGET_CONTRAST = 4.8;
+const NAMED_COLOR_HEX = new Map<string, string>([
+  ['black', '#000000'],
+  ['navy', '#000080'],
+  ['darkblue', '#00008b'],
+  ['mediumblue', '#0000cd'],
+  ['blue', '#0000ff'],
+  ['darkgreen', '#006400'],
+  ['green', '#008000'],
+  ['forestgreen', '#228b22'],
+  ['darkred', '#8b0000'],
+  ['maroon', '#800000'],
+  ['red', '#ff0000'],
+  ['purple', '#800080'],
+  ['indigo', '#4b0082'],
+  ['midnightblue', '#191970'],
+  ['teal', '#008080'],
+  ['brown', '#a52a2a'],
+  ['darkslateblue', '#483d8b'],
+  ['darkviolet', '#9400d3'],
+  ['crimson', '#dc143c'],
+  ['olive', '#808000'],
+  ['slate', '#708090'],
+  ['gray', '#808080'],
+  ['grey', '#808080'],
+  ['dimgray', '#696969'],
+  ['dimgrey', '#696969'],
+]);
+
+function readSimpleColorBraceSpec(latex: string, openBrace: number): { spec: string; closeBrace: number } | null {
+  if (latex[openBrace] !== '{') return null;
+  const maxLen = Math.min(latex.length, openBrace + 34);
+  for (let i = openBrace + 1; i < maxLen; i += 1) {
+    const ch = latex[i];
+    if (ch === '}') {
+      return i > openBrace + 1 ? { spec: latex.slice(openBrace + 1, i), closeBrace: i } : null;
+    }
+    if (ch === '{' || ch === '\\' || ch === '\n' || ch === '\r') {
+      return null;
+    }
+  }
+  return null;
+}
+
+function hexToRgb(hex: string): [number, number, number] | null {
+  const cleaned = hex.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+    return [
+      parseInt(cleaned[0] + cleaned[0], 16),
+      parseInt(cleaned[1] + cleaned[1], 16),
+      parseInt(cleaned[2] + cleaned[2], 16),
+    ];
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+    return [
+      parseInt(cleaned.slice(0, 2), 16),
+      parseInt(cleaned.slice(2, 4), 16),
+      parseInt(cleaned.slice(4, 6), 16),
+    ];
+  }
+  return null;
+}
+
+function srgbChannelToLinear(channel: number): number {
+  const c = channel / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  return (
+    0.2126 * srgbChannelToLinear(r) +
+    0.7152 * srgbChannelToLinear(g) +
+    0.0722 * srgbChannelToLinear(b)
+  );
+}
+
+function contrastRatio(a: [number, number, number], b: [number, number, number]): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  const light = Math.max(la, lb);
+  const dark = Math.min(la, lb);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+function rgbToHsl([r, g, b]: [number, number, number]): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+  else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+  else h = ((rn - gn) / d + 4) / 6;
+  return [h, s, l];
+}
+
+function hueToRgb(p: number, q: number, tInput: number): number {
+  let t = tInput;
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}
+
+function hslToRgb([h, s, l]: [number, number, number]): [number, number, number] {
+  if (s === 0) {
+    const v = clampByte(l * 255);
+    return [v, v, v];
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    clampByte(hueToRgb(p, q, h + 1 / 3) * 255),
+    clampByte(hueToRgb(p, q, h) * 255),
+    clampByte(hueToRgb(p, q, h - 1 / 3) * 255),
+  ];
+}
+
+/**
+ * Lifts low-contrast authored KaTeX foreground colors for dark surfaces while
+ * preserving hue. Returns null if the color token is unrecognized.
+ */
+function liftColorForDarkMode(rawColor: string): string | null {
+  const trimmed = rawColor.trim();
+  const rgb = hexToRgb(trimmed) ?? hexToRgb(NAMED_COLOR_HEX.get(trimmed.toLowerCase()) || '');
+  if (!rgb) return null;
+  if (contrastRatio(rgb, DARK_FORMULA_SURFACE_RGB) >= DARK_MIN_CONTRAST) {
+    return trimmed;
+  }
+  const [h, s, l] = rgbToHsl(rgb);
+  let low = Math.max(l, 0);
+  let high = 0.94;
+  let best = hslToRgb([h, s, high]);
+  for (let iter = 0; iter < 12; iter += 1) {
+    const mid = (low + high) / 2;
+    const candidate = hslToRgb([h, s, mid]);
+    if (contrastRatio(candidate, DARK_FORMULA_SURFACE_RGB) >= DARK_TARGET_CONTRAST) {
+      best = candidate;
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+  return rgbToHex(best[0], best[1], best[2]);
+}
 const MATH_ONLY_IN_TEXT_NAMES = new Set([
   'leq', 'le', 'geq', 'ge', 'neq', 'ne', 'approx', 'equiv', 'sim', 'simeq',
   'times', 'cdot', 'pm', 'mp', 'in', 'notin', 'subset', 'subseteq',
@@ -199,16 +353,17 @@ function stripTextCommandInteriors(latex: string): string {
  * 2. Strips LaTeXML \penalty hints while preserving TeX control-word boundaries.
  * 3. Wraps leaked math-only operator commands inside \text{...} with \(...\) (never $...$).
  */
-function sanitizeKatexLatex(latex: string): string {
+function sanitizeKatexLatex(latex: string, darkMode = false): string {
   if (!latex.includes('\\')) return latex;
   let out = '';
   let i = 0;
   let textDepth = 0;
+  let inNestedTextParenMath = false;
   let braceDepth = 0;
   let lastWasControlWord = false;
-  let parenSearchFailed = false;
   let dollarSearchFailed = false;
   const textDepthStack: number[] = [];
+  const colorboxDepthStack: number[] = [];
 
   while (i < latex.length) {
     if (latex[i] === '\\' && i + 1 < latex.length) {
@@ -220,15 +375,19 @@ function sanitizeKatexLatex(latex: string): string {
         i += 2;
         continue;
       }
-      if (next === '(' && textDepth > 0 && !parenSearchFailed) {
-        const close = findUnescaped(latex, '\\)', i + 2);
-        if (close >= 0) {
-          out += latex.slice(i, close + 2);
-          lastWasControlWord = false;
-          i = close + 2;
-          continue;
-        }
-        parenSearchFailed = true;
+      if (next === '(' && textDepth > 0 && !inNestedTextParenMath) {
+        inNestedTextParenMath = true;
+        out += '\\(';
+        lastWasControlWord = false;
+        i += 2;
+        continue;
+      }
+      if (next === ')' && inNestedTextParenMath) {
+        inNestedTextParenMath = false;
+        out += '\\)';
+        lastWasControlWord = false;
+        i += 2;
+        continue;
       }
       if (!/[A-Za-z]/.test(next)) {
         out += latex.slice(i, i + 2);
@@ -241,8 +400,8 @@ function sanitizeKatexLatex(latex: string): string {
       while (j < latex.length && /[A-Za-z]/.test(latex[j])) j += 1;
       const cmd = latex.slice(i + 1, j);
 
-      // Inside \text{...}: wrap bare math-only operators with \(...\).
-      if (textDepth > 0 && MATH_ONLY_IN_TEXT_NAMES.has(cmd)) {
+      // Inside \text{...} (and NOT already inside nested \(...\)): wrap bare math-only operators.
+      if (textDepth > 0 && !inNestedTextParenMath && MATH_ONLY_IN_TEXT_NAMES.has(cmd)) {
         out += `\\(\\${cmd}\\)`;
         lastWasControlWord = false;
         i = j;
@@ -295,8 +454,11 @@ function sanitizeKatexLatex(latex: string): string {
         continue;
       }
 
-      // Convert xcolor optional color models (\color[model]{spec}, \textcolor, \colorbox).
+      // Convert xcolor optional color models (\color[model]{spec}, \textcolor, \colorbox)
+      // and lift low-contrast foreground colors (\color, \textcolor) in dark mode when NOT inside a \colorbox.
       if (COLOR_COMMAND_NAMES.has(cmd)) {
+        const isForeground = cmd === 'color' || cmd === 'textcolor';
+        const allowLift = darkMode && isForeground && colorboxDepthStack.length === 0;
         let k = j;
         while (k < latex.length && /\s/.test(latex[k])) k += 1;
         if (latex[k] === '[') {
@@ -312,7 +474,10 @@ function sanitizeKatexLatex(latex: string): string {
                   const specRaw = latex.slice(m + 1, closeBrace);
                   const resolved = resolveXcolorArg(modelRaw, specRaw);
                   if (resolved) {
-                    out += `\\${cmd}{${resolved}}`;
+                    const finalColor = allowLift
+                      ? (liftColorForDarkMode(resolved) ?? resolved)
+                      : resolved;
+                    out += `\\${cmd}{${finalColor}}`;
                     lastWasControlWord = false;
                   } else if (
                     closeBrace + 1 < latex.length &&
@@ -322,9 +487,51 @@ function sanitizeKatexLatex(latex: string): string {
                     out += ' ';
                     lastWasControlWord = false;
                   }
+                  let afterColor = closeBrace + 1;
+                  if (cmd === 'colorbox') {
+                    while (afterColor < latex.length && /\s/.test(latex[afterColor])) afterColor += 1;
+                    if (latex[afterColor] === '{') {
+                      braceDepth += 1;
+                      colorboxDepthStack.push(braceDepth);
+                      out += latex.slice(closeBrace + 1, afterColor + 1);
+                      lastWasControlWord = false;
+                      i = afterColor + 1;
+                      continue;
+                    }
+                  }
                   i = closeBrace + 1;
                   continue;
                 }
+              }
+            }
+          }
+        } else if (darkMode && latex[k] === '{') {
+          if (cmd === 'colorbox') {
+            const parsedBg = readSimpleColorBraceSpec(latex, k);
+            if (parsedBg) {
+              out += latex.slice(i, parsedBg.closeBrace + 1);
+              lastWasControlWord = false;
+              let afterBg = parsedBg.closeBrace + 1;
+              while (afterBg < latex.length && /\s/.test(latex[afterBg])) afterBg += 1;
+              if (latex[afterBg] === '{') {
+                braceDepth += 1;
+                colorboxDepthStack.push(braceDepth);
+                out += latex.slice(parsedBg.closeBrace + 1, afterBg + 1);
+                i = afterBg + 1;
+                continue;
+              }
+              i = parsedBg.closeBrace + 1;
+              continue;
+            }
+          } else if (allowLift) {
+            const parsed = readSimpleColorBraceSpec(latex, k);
+            if (parsed) {
+              const lifted = liftColorForDarkMode(parsed.spec);
+              if (lifted !== null) {
+                out += `\\${cmd}{${lifted}}`;
+                lastWasControlWord = false;
+                i = parsed.closeBrace + 1;
+                continue;
               }
             }
           }
@@ -360,6 +567,9 @@ function sanitizeKatexLatex(latex: string): string {
         textDepthStack.pop();
         textDepth = textDepthStack.length;
       }
+      if (colorboxDepthStack.length > 0 && colorboxDepthStack[colorboxDepthStack.length - 1] === braceDepth) {
+        colorboxDepthStack.pop();
+      }
       braceDepth = Math.max(0, braceDepth - 1);
       out += '}';
       lastWasControlWord = false;
@@ -383,8 +593,8 @@ function appendMathToken(result: string, token: string): string {
   return `${result}${token}`;
 }
 
-function formatSanitizedInlineMath(rawInner: string, ensureGenuine = false): string {
-  const sanitized = sanitizeKatexLatex(rawInner).trim();
+function formatSanitizedInlineMath(rawInner: string, ensureGenuine = false, darkMode = false): string {
+  const sanitized = sanitizeKatexLatex(rawInner, darkMode).trim();
   if (!sanitized) return '';
   if (ensureGenuine && /^\d[\d,.]*$/.test(sanitized)) return sanitized;
   return `$${sanitized}$`;
@@ -433,13 +643,13 @@ function trimEquationTrailing(raw: string): string {
   return s.trim();
 }
 
-function tryUnwrapInlineCodeMath(codeToken: string): string | null {
+function tryUnwrapInlineCodeMath(codeToken: string, darkMode = false): string | null {
   if (!codeToken.startsWith('`') || !codeToken.endsWith('`') || codeToken.length < 3) return null;
   const inner = codeToken.slice(1, -1).trim();
   if (!inner || inner.includes('\n') || inner.includes('://') || /\bwww\./i.test(inner)) return null;
   if (inner.includes('"') || inner.includes("'") || CODE_KEYWORD_RE.test(inner) || PATH_LIKE_RE.test(inner)) return null;
   if (SNAKE_CASE_RE.test(inner) || !EXPLICIT_LATEX_CMD_RE.test(inner)) return null;
-  return formatSanitizedInlineMath(formatBareLatex(inner)) || null;
+  return formatSanitizedInlineMath(formatBareLatex(inner), false, darkMode) || null;
 }
 
 function transformPlainGaps(text: string, transformer: (gap: string) => string): string {
@@ -530,7 +740,7 @@ function readEnvironment(text: string, start: number): number {
   return end < 0 ? -1 : end + close.length;
 }
 
-function normalizeScannedText(raw: string, inline: boolean): string {
+function normalizeScannedText(raw: string, inline: boolean, darkMode: boolean): string {
   if (!raw) return '';
   let result = '';
   let plainStart = 0;
@@ -570,14 +780,14 @@ function normalizeScannedText(raw: string, inline: boolean): string {
       flushPlain(i);
       token = raw.slice(i, end);
       if (token.startsWith('`')) {
-        const unwrapped = tryUnwrapInlineCodeMath(token);
+        const unwrapped = tryUnwrapInlineCodeMath(token, darkMode);
         result = unwrapped ? appendMathToken(result, unwrapped) : `${result}${token}`;
       } else if (token.startsWith('$$') || token.startsWith('\\[')) {
-        const inner = sanitizeKatexLatex(token.slice(2, -2));
+        const inner = sanitizeKatexLatex(token.slice(2, -2), darkMode);
         if (!inner.trim()) {
           // Skip empty sanitized display math blocks instead of emitting dangling `$$`.
         } else if (inline) {
-          result = appendMathToken(result, formatSanitizedInlineMath(inner.replace(/\s*\n\s*/g, ' ')));
+          result = appendMathToken(result, formatSanitizedInlineMath(inner.replace(/\s*\n\s*/g, ' '), false, darkMode));
         } else {
           const lineStart = raw.lastIndexOf('\n', i - 1) + 1;
           const nextNewline = raw.indexOf('\n', end);
@@ -592,9 +802,9 @@ function normalizeScannedText(raw: string, inline: boolean): string {
           }
         }
       } else if (token.startsWith('\\(')) {
-        result = appendMathToken(result, formatSanitizedInlineMath(token.slice(2, -2)));
+        result = appendMathToken(result, formatSanitizedInlineMath(token.slice(2, -2), false, darkMode));
       } else if (token.startsWith('\\begin{')) {
-        const sanitized = sanitizeKatexLatex(token);
+        const sanitized = sanitizeKatexLatex(token, darkMode);
         const content = sanitized.replace(/\s*\n\s*/g, ' ').trim();
         result = appendMathToken(result, inline ? (content ? `$${content}$` : '') : `$$\n${sanitized}\n$$`);
       } else result += token;
@@ -614,7 +824,7 @@ function normalizeScannedText(raw: string, inline: boolean): string {
         const inner = raw.slice(i + 1, close);
         if (isGenuineInlineMath(inner)) {
           flushPlain(i);
-          result = appendMathToken(result, formatSanitizedInlineMath(inner, true));
+          result = appendMathToken(result, formatSanitizedInlineMath(inner, true, darkMode));
           i = close + 1;
           plainStart = i;
           continue;
@@ -643,9 +853,9 @@ function normalizeScannedText(raw: string, inline: boolean): string {
   return result;
 }
 
-export function normalizeMathText(raw: string, options?: { inline?: boolean }): string {
+export function normalizeMathText(raw: string, options?: { inline?: boolean; darkMode?: boolean }): string {
   if (!raw) return '';
-  return normalizeScannedText(raw, Boolean(options?.inline));
+  return normalizeScannedText(raw, Boolean(options?.inline), Boolean(options?.darkMode));
 }
 
 function protectedTokenEnd(text: string, start: number): number {

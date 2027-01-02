@@ -9,11 +9,13 @@ import { cn } from '../lib/utils';
 import { normalizeMathText } from '../lib/mathText';
 import { readerSanitizeSchema } from '../lib/readerSanitizeSchema';
 import { sanitizeExternalHref } from '../lib/safeUrl';
+import { useAppStore } from '../store/useAppStore';
 
 export type MathRichTextProps = {
   text: string;
   inline?: boolean;
   compact?: boolean;
+  darkMode?: boolean;
   className?: string;
   components?: Pick<Components, 'img' | 'p'>;
 };
@@ -60,10 +62,16 @@ export const MathRichText: React.FC<MathRichTextProps> = ({
   text,
   inline = false,
   compact = false,
+  darkMode,
   className,
   components,
 }) => {
-  const normalized = useMemo(() => normalizeMathText(text, { inline }), [text, inline]);
+  const storeIsDarkMode = useAppStore((state) => state.theme === 'dark');
+  const effectiveDarkMode = darkMode ?? storeIsDarkMode;
+  const normalized = useMemo(
+    () => normalizeMathText(text, { inline, darkMode: effectiveDarkMode }),
+    [text, inline, effectiveDarkMode],
+  );
 
   if (!normalized) return null;
 

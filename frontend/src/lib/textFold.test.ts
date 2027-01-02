@@ -282,4 +282,22 @@ test('resolveStudyDifficultyCard recovers chopped cached formulas and preserves 
     blocksById,
   );
   assert.equal(bracketMath.formulaMarkdown, '\\[x=y\\]');
+
+  // Standalone \[...\] block is preserved by extractCoreSentences & classified as formula in local fallback map.
+  const bracketBlock = '\\[\nE = mc^2\n\\]';
+  assert.equal(extractCoreSentences(bracketBlock, 1), bracketBlock);
+  const bracketMap = buildLocalFallbackStudyMap('Physics', [
+    { id: 'rvp-bm', kind: 'paragraph', markdown: bracketBlock, plainText: 'E = mc^2' },
+    { id: 'rvp-prose', kind: 'paragraph', markdown: 'Proof uses \\[x\\] here.', plainText: 'Proof uses x here.' },
+    { id: 'rvp-code', kind: 'paragraph', markdown: '```\n\\[x\\]\n```', plainText: '\\[x\\]' },
+  ]);
+  const bracketFormulas = bracketMap.difficulty_items.filter((item) => item.level === 'formula');
+  assert.equal(bracketFormulas.length, 1);
+  assert.equal(bracketFormulas[0].title, bracketBlock);
+
+  // Environment variables ($API_KEY, $OPENAI_API_KEY, $HOME) are never truncated, while $A_1/$x_{new} still are.
+  assert.equal(stripDanglingTruncatedMath('Use $API_KEY here'), 'Use $API_KEY here');
+  assert.equal(stripDanglingTruncatedMath('Set $OPENAI_API_KEY and $HOME.'), 'Set $OPENAI_API_KEY and $HOME.');
+  assert.equal(stripDanglingTruncatedMath('Update $A_1 + \\frac{1'), 'Update…');
+  assert.equal(stripDanglingTruncatedMath('Update $x_{new}'), 'Update…');
 });
